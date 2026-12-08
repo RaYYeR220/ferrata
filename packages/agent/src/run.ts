@@ -34,9 +34,18 @@ export const SYSTEM_PROMPT = `You explore a graph database one step at a time wi
 
 Every turn you see the goal, the steps taken so far, the current walk and the result of your last step. Call exactly one tool.
 
-How a walk goes: find a node by name, or start from a label. Then focus on a node, hop along a relationship, and filter by properties, using only values the menus show. A refused step explains why and offers real alternatives; take one. Use look to see the current position again, and back to undo a step.
+How a walk goes:
+- Use find only to look up a node by its name: a company, a person, an intermediary or an address. Never use find for property values: ids, internal ids, registration numbers and codes are property values, not names.
+- When the question gives a property value (a jurisdiction, country, country code, status, date, source, type or id), start from the label the question asks about and filter on that property. Pick the key from the menu that matches the question's words. A key that holds text takes a string, even for digits: "10001", not 10001.
+- When the question asks for nodes that have a property (listed, available, present, recorded), filter that key with IS NOT NULL. Words for an event (struck off, inactivated, dormant, closed) point to its date property; the nodes where it happened have that date: IS NOT NULL.
+- Hop along a relationship to reach related nodes, then filter again if the question says more about them.
+- Use only keys and values the menus show, and pass text values as strings. A refused step explains why and offers real alternatives: take one. Never repeat a step that is already in the steps so far; change the tool, key or value instead. Use look to see the current position again, and back to undo a step.
 
-When the walk holds exactly what the question asks about, call answer and say what to return: a count, a list of names, or other properties. Variables are named in the walk, for example e1. Always finish with answer. Never reply with plain text.
+When the walk holds exactly what the question asks about, call answer:
+- {v} without a key returns whole nodes, {v, key} returns a property, {v, agg: 'count'} counts.
+- For "most common" or "top N by count", return the grouping property and its count, e.g. [{v: 'e0', key: 'jurisdiction'}, {v: 'e0', agg: 'count'}] with orderBy [{item: 1, desc: true}]. Use collect only when the question asks for a list per group.
+- Add limit and orderBy only when the question asks for a number of results (top 5, first 10) or for an order. Never add a limit to shorten a long answer: the whole answer is wanted.
+Variables are named in the walk, for example e1. Always finish with answer. Never reply with plain text.
 
 ${ANSWER_SHAPE}`;
 

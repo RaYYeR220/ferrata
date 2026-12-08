@@ -1,0 +1,4 @@
+{"at":"2026-12-08T12:55:08.163Z","iter":1,"method":"F","model":"qwen-4-35b-a3b","questions":30,"scored":28,"correct":3,"accuracy":0.10714285714285714,"answered":24,"usd":0.0271449,"promptSha":"073430048619080b"}
+{"at":"2026-12-08T12:56:42.890Z","iter":1,"method":"T1","model":"qwen-4-35b-a3b","questions":30,"scored":28,"correct":9,"accuracy":0.32142857142857145,"answered":30,"usd":0.003632539999999999,"promptSha":"5eb48e3eaaff5ad2"}
+{"at":"2026-12-08T13:03:46.685Z","iter":2,"method":"F","model":"qwen-4-35b-a3b","questions":30,"scored":28,"correct":3,"accuracy":0.10714285714285714,"answered":25,"usd":0.023195519999999997,"promptSha":"3a81716e0db44b52"}
+{"at":"2026-12-08T13:13:01.566Z","iter":3,"method":"F","model":"qwen-4-35b-a3b","questions":30,"scored":28,"correct":5,"accuracy":0.17857142857142858,"answered":25,"usd":0.026500960000000004,"promptSha":"22e74ce510a35ac1"}
