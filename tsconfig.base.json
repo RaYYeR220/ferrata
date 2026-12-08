@@ -1,0 +1,27 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2022"],
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "declaration": true,
+    "isolatedModules": true,
+    "resolveJsonModule": true,
+    "forceConsistentCasingInFileNames": true,
+    "types": ["node"],
+    "baseUrl": ".",
+    "paths": {
+      "@ferrata/core": ["packages/core/src/index.ts"],
+      "@ferrata/engine-native": ["packages/engine-native/src/index.ts"],
+      "@ferrata/engine-wasm": ["packages/engine-wasm/src/index.ts"],
+      "@ferrata/engine-http": ["packages/engine-http/src/index.ts"],
+      "@ferrata/agent": ["packages/agent/src/index.ts"],
+      "@ferrata/eval": ["eval/src/index.ts"],
+      "ferrata": ["apps/cli/src/index.ts"]
+    }
+  }
+}

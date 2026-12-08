@@ -1,0 +1,7 @@
+node_modules/
+dist/
+.env
+*.log
+eval/.cache/
+apps/web/test-results/
+**/.relate.writer
