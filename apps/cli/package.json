@@ -16,6 +16,11 @@
   "dependencies": {
     "@ferrata/agent": "*",
     "@ferrata/core": "*",
+    "@ferrata/engine-native": "*",
+    "@ferrata/engine-wasm": "*",
     "@modelcontextprotocol/sdk": "^1.32.2"
+  },
+  "devDependencies": {
+    "@ferrata/engine-http": "*"
   }
 }

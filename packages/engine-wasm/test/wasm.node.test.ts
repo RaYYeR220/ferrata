@@ -1,0 +1,238 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { gzipSync } from 'node:zlib';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { initSync } from '@relate/relate-wasm';
+import { buildCatalog, Cursor, loadCatalog, recordWalk, type Engine } from '@ferrata/core';
+import { openFixture } from '../../core/test/fixture/open';
+import { bootSeed, createHost, type FromWorker } from '../src/worker';
+import { encodeSeed, exportSeedParts, openWasm, QueryTimeoutError, type SeedManifest, type WorkerLike } from '../src/index';
+
+const require = createRequire(import.meta.url);
+const dirs: string[] = [];
+let fixture: Engine;
+let seedUrl: string;
+let manifest: SeedManifest;
+const readBytes = async (url: string) => new Uint8Array(readFileSync(fileURLToPath(url)));
+
+/** Every data node of the fixture, by label. */
+async function wholeFixture(e: Engine): Promise<Map<string, number[]>> {
+  const r = await e.query('MATCH (n) WHERE n.node_id IS NOT NULL RETURN labels(n)[0] AS l, n.node_id AS id');
+  const sel = new Map<string, number[]>();
+  for (const row of r.rows) (sel.get(String(row.l)) ?? sel.set(String(row.l), []).get(String(row.l))!).push(Number(row.id));
+  return sel;
+}
+
+function writeSeed(parts: Awaited<ReturnType<typeof exportSeedParts>>): { url: string; manifest: SeedManifest } {
+  const enc = encodeSeed(parts, (s) => gzipSync(s), { fileRows: 10 });
+  const dir = mkdtempSync(join(tmpdir(), 'ferrata-seed-'));
+  dirs.push(dir);
+  for (const f of enc.files) writeFileSync(join(dir, f.path), f.data);
+  writeFileSync(join(dir, 'manifest.json'), JSON.stringify(enc.manifest));
+  return { url: pathToFileURL(dir + '/').href, manifest: enc.manifest };
+}
+
+beforeAll(async () => {
+  initSync({ module: readFileSync(require.resolve('@relate/relate-wasm/relate_bg.wasm')) });
+  fixture = await openFixture();
+  ({ url: seedUrl, manifest } = writeSeed(await exportSeedParts(fixture, await wholeFixture(fixture))));
+});
+afterAll(async () => {
+  await fixture.close();
+  for (const d of dirs) rmSync(d, { recursive: true, force: true });
+});
+
+const canonicalCount = async (engine: Engine) => {
+  const c = new Cursor(engine, (await loadCatalog(engine)) ?? (await buildCatalog(engine)));
+  const f = await c.find('MOSSACK FONSECA & CO.');
+  if (!f.ok) throw new Error(f.refusal.message);
+  const panama = f.hits.find((h) => h.props.countries === 'Panama')!;
+  for (const step of [
+    () => c.focus(panama.nodeId),
+    () => c.hop('intermediary_of', 'out'),
+    () => c.filter('jurisdiction', '=', 'BVI'),
+    () => c.filter('status', '=', 'Shelf company'),
+  ]) {
+    const r = await step();
+    if (!r.ok) throw new Error(r.refusal.message);
+  }
+  const a = await c.answer({ return: [{ v: 'e1', agg: 'count' }] });
+  if (!a.ok) throw new Error(a.refusal.message);
+  return Number(Object.values(a.result.rows[0] ?? {})[0]);
+};
+
+describe('wasm engine', () => {
+  it('wasm engine loads seed and finds namesakes', async () => {
+    const progress: number[] = [];
+    const { engine, info } = await bootSeed({ seedUrl, readBytes, onProgress: (n) => progress.push(n) });
+    expect(engine.kind).toBe('wasm');
+    expect(engine.readOnly).toBe(true);
+    expect(info).toMatchObject({ nodes: manifest.nodes, rels: manifest.rels });
+    expect(manifest.nodes).toBe(Number((await fixture.query('MATCH (n) RETURN count(n) AS c')).rows[0]!.c));
+    expect(progress.at(-1)).toBe(manifest.nodes + manifest.rels);
+
+    const cat = await loadCatalog(engine);
+    expect(cat?.labels).toEqual((await buildCatalog(fixture)).labels);
+    const r = await new Cursor(engine, cat!).find('MOSSACK FONSECA & CO.');
+    if (!r.ok) throw new Error(r.refusal.message);
+    expect(r.hits.map((h) => h.nodeId)).toEqual([3001, 3002]);
+    expect(r.hits.map((h) => h.degree)).toEqual([8, 2]);
+    await engine.close();
+  });
+
+  it('answers the canonical walk as the native fixture does', async () => {
+    const { engine } = await bootSeed({ seedUrl, readBytes });
+    expect(await canonicalCount(engine)).toBe(3);
+    expect(await canonicalCount(fixture)).toBe(3);
+    const p = await engine.profile!('MATCH (e:Entity) RETURN count(e) AS c');
+    expect(p.rows).toEqual([{ c: 10 }]);
+    expect(p.dbHits).toBeGreaterThan(0);
+    await engine.close();
+  });
+
+  it('refuses writes once loaded', async () => {
+    const { engine } = await bootSeed({ seedUrl, readBytes });
+    await expect(engine.query('CREATE (:Entity {node_id: 1})')).rejects.toThrow(/read-only/);
+    await expect(engine.query("MATCH (n:Entity) WHERE n.name = 'x' DETACH DELETE n")).rejects.toThrow(/read-only/);
+    // A write keyword inside a string literal is only a value.
+    expect((await engine.query('MATCH (n:Entity) WHERE n.name = $n RETURN count(n) AS c', { n: 'CREATE' })).rows).toEqual([{ c: 0 }]);
+    await engine.close();
+  });
+
+  it('seed export is deterministic and keeps the walk ledger', async () => {
+    const e = await openFixture();
+    const emb = new Float32Array(384).map((_, i) => (i % 7) / 7);
+    await recordWalk(
+      e,
+      {
+        goal: 'shelf companies of Mossack', method: 'human', outcome: 'answered', ms: 12, usd: 0,
+        steps: [{ i: 0, op: 'find', args: { text: 'MOSSACK' }, ok: true, frontier: 2, menuSize: 10, sawNodeIds: [3001, 3002], ms: 3 }],
+        pattern: { anchor: { v: 'i0', label: 'Intermediary', filters: [], nodeId: 3001 }, hops: [] },
+        answerNodeIds: [1001, 1002],
+      },
+      emb,
+    );
+    // Only Mossack's own neighbourhood is selected; the ledger brings in what it saw (3002) and answered with.
+    const sel = new Map([['Intermediary', [3001]], ['Entity', [1001]]]);
+    const a = await exportSeedParts(e, sel, { ledger: true });
+    const b = await exportSeedParts(e, sel, { ledger: true });
+    const ea = encodeSeed(a, (s) => gzipSync(s));
+    const eb = encodeSeed(b, (s) => gzipSync(s));
+    expect(eb.manifest).toEqual(ea.manifest);
+    expect(eb.files.map((f) => Buffer.from(f.data).toString('base64'))).toEqual(ea.files.map((f) => Buffer.from(f.data).toString('base64')));
+    expect(ea.manifest.labels).toEqual({ Entity: 2, Intermediary: 2, Route: 1, Step: 1, Walk: 1 });
+    expect(ea.manifest.relTypes).toMatchObject({ ANSWERED_WITH: 2, FOLLOWED: 1, SAW: 2, STEP: 1, intermediary_of: 2, same_name_as: 1 });
+
+    const { url } = writeSeed(a);
+    const { engine } = await bootSeed({ seedUrl: url + 'manifest.json', readBytes });
+    const saw = await engine.query('MATCH (w:Walk)-[:STEP]->(:Step)-[:SAW]->(i:Intermediary) RETURN w.goal AS g, i.node_id AS id ORDER BY id');
+    expect(saw.rows).toEqual([{ g: 'shelf companies of Mossack', id: 3001 }, { g: 'shelf companies of Mossack', id: 3002 }]);
+    const route = await engine.query('MATCH (:Walk)-[:FOLLOWED]->(r:Route) RETURN r.goalEmbedding AS v, r.uses AS u');
+    expect((route.rows[0]!.v as { values: number[] }).values).toHaveLength(384);
+    const walk = await engine.query('MATCH (w:Walk) RETURN w.usd AS usd, w.ms AS ms');
+    expect(walk.rows).toEqual([{ usd: 0, ms: 12 }]);
+    const keys = await engine.query("CALL db.schema.nodeTypeProperties() YIELD propertyName WHERE propertyName = '_sid' RETURN count(*) AS c");
+    expect(keys.rows).toEqual([{ c: 0 }]);
+    await engine.close();
+    await e.close();
+  });
+
+  it('keeps nodes with two labels, selected under either', async () => {
+    const e = await openFixture();
+    await e.query("CREATE (:Intermediary:Officer {node_id: 9001, name: 'DUAL ROLE LTD.'})");
+    await e.query('MATCH (d {node_id: 9001}), (x:Entity {node_id: 1001}) CREATE (d)-[:officer_of {link: $l}]->(x), (d)-[:intermediary_of]->(x)', { l: 'director of' });
+    await e.query('MATCH (d {node_id: 9001}), (i:Intermediary {node_id: 3001}) CREATE (i)-[:similar]->(d)');
+    // Under both labels at once, as a slice that adds every Intermediary and an officer neighbourhood would.
+    const sel = new Map([['Officer', [9001]], ['Intermediary', [3001, 9001]], ['Entity', [1001]]]);
+    const parts = await exportSeedParts(e, sel);
+    expect(parts.nodes.map((n) => [n.label, n.labels ?? null, n.rows.length])).toEqual([
+      ['Entity', null, 1],
+      ['Intermediary', null, 1],
+      ['Intermediary', ['Intermediary', 'Officer'], 1],
+    ]);
+    const { url, manifest: m } = writeSeed(parts);
+    expect(m.nodes).toBe(3);
+    expect(m.labels).toEqual({ Entity: 1, Intermediary: 2, Officer: 1 });
+    const { engine } = await bootSeed({ seedUrl: url, readBytes });
+    const r = await engine.query(
+      'MATCH (d:Officer {node_id: 9001}) RETURN labels(d) AS ls, COUNT { (d)-[:officer_of]->() } AS o, COUNT { (d)-[:intermediary_of]->() } AS i, COUNT { (d)<-[:similar]-() } AS s',
+    );
+    expect(r.rows).toEqual([{ ls: ['Intermediary', 'Officer'], o: 1, i: 1, s: 1 }]);
+    await engine.close();
+    await e.close();
+  });
+
+  it('worker host answers queries and reports errors', async () => {
+    const out: FromWorker[] = [];
+    const host = createHost((m) => out.push(m), { initWasm: async () => undefined, readBytes });
+    await host({ type: 'query', id: 1, cypher: 'RETURN 1 AS n' });
+    expect(out.pop()).toMatchObject({ type: 'error', id: 1, error: expect.stringMatching(/not ready/) });
+    await host({ type: 'open', seedUrl });
+    expect(out.filter((m) => m.type === 'progress').length).toBeGreaterThan(0);
+    expect(out.at(-1)).toMatchObject({ type: 'ready', info: { nodes: manifest.nodes } });
+    await host({ type: 'query', id: 2, cypher: 'MATCH (n:Intermediary) RETURN count(n) AS c' });
+    expect(out.at(-1)).toEqual({ type: 'result', id: 2, columns: ['c'], rows: [{ c: 3 }] });
+    await host({ type: 'query', id: 3, cypher: 'MATCH (n RETURN n' });
+    expect(out.at(-1)).toMatchObject({ type: 'error', id: 3, trap: false });
+    await host({ type: 'query', id: 4, cypher: 'RETURN 2 AS n' });
+    expect(out.at(-1)).toMatchObject({ type: 'result', id: 4, rows: [{ n: 2 }] });
+  });
+});
+
+/** A worker that boots at once and answers queries through `answer` (or never, when it returns undefined). */
+function fakeWorkers(answer: (gen: number, cypher: string) => FromWorker | undefined) {
+  const made: { terminated: boolean }[] = [];
+  const spawn = (): WorkerLike => {
+    const gen = made.length;
+    const state = { terminated: false };
+    made.push(state);
+    const w: WorkerLike = {
+      onmessage: null,
+      onerror: null,
+      terminate: () => {
+        state.terminated = true;
+      },
+      postMessage: (m) => {
+        setTimeout(() => {
+          if (state.terminated) return;
+          if (m.type === 'open') w.onmessage?.({ data: { type: 'ready', info: { nodes: 1, rels: 0, source: null, loadMs: 0, buildMs: 0 } } });
+          else if (m.type === 'query') {
+            const r = answer(gen, m.cypher);
+            if (r) w.onmessage?.({ data: { ...r, id: m.id } as FromWorker });
+          }
+        }, 1);
+      },
+    };
+    return w;
+  };
+  return { spawn, made };
+}
+
+describe('wasm watchdog', () => {
+  it('terminates an overrunning worker, returns a timeout error and serves the next query from a fresh one', async () => {
+    const { spawn, made } = fakeWorkers((gen) => (gen === 0 ? undefined : { type: 'result', id: 0, columns: ['n'], rows: [{ n: gen }] }));
+    const engine = await openWasm({ seedUrl: 'file:///seed/', spawn, timeoutMs: 50 });
+    const err = await engine.query('MATCH (n) RETURN n').catch((e) => e);
+    expect(err).toBeInstanceOf(QueryTimeoutError);
+    expect(err.code).toBe('timeout');
+    expect(made[0]!.terminated).toBe(true);
+    expect(await engine.query('RETURN 1 AS n')).toEqual({ columns: ['n'], rows: [{ n: 1 }] });
+    expect(made).toHaveLength(2);
+    await engine.close();
+  });
+
+  it('replaces a worker whose WASM instance trapped', async () => {
+    let calls = 0;
+    const { spawn, made } = fakeWorkers((gen) =>
+      gen === 0 && calls++ === 0 ? { type: 'error', id: 0, error: 'unreachable', trap: true } : { type: 'result', id: 0, columns: ['n'], rows: [{ n: gen }] },
+    );
+    const engine = await openWasm({ seedUrl: 'file:///seed/', spawn, timeoutMs: 1000 });
+    await expect(engine.query('RETURN 1 AS n')).rejects.toThrow(/unreachable/);
+    expect(made[0]!.terminated).toBe(true);
+    expect((await engine.query('RETURN 1 AS n')).rows).toEqual([{ n: 1 }]);
+    await engine.close();
+  });
+});

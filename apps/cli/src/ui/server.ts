@@ -1,0 +1,298 @@
+// `ferrata ui`: the web app plus an engine transport for it, on 127.0.0.1.
+// The page runs the cursor; this server only runs the statements it compiles, on a read-only handle,
+// and (with --record) writes walks to the ledger through core's recordWalk/confirmWalk.
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { extname, join, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { confirmWalk, embed, ensureLedgerSchema, EXCLUDED_LABELS, loadCatalog, recordWalk, type Engine, type WalkRecord } from '@ferrata/core';
+import { openNative } from '@ferrata/engine-native';
+import { isWriteStatement, WRITE_CLASS } from '@ferrata/engine-wasm';
+
+export const DEFAULT_UI_PORT = 4747;
+/** Per-statement bound on the store the server opens itself. */
+const STATEMENT_TIMEOUT_MS = 15_000;
+const MAX_BODY = 4_000_000;
+const MAX_CYPHER = 100_000;
+
+export interface UiOptions {
+  /** The store directory; ignored when `engine` is given. Default stores/offshoreleaks. */
+  store?: string;
+  /** An engine the caller opened (tests). */
+  engine?: Engine;
+  /** Open the store writable and accept /ledger writes. */
+  record?: boolean;
+  /** 0 picks a free port. Default 4747. */
+  port?: number;
+  /** The built web app. Default apps/web/dist. */
+  webDir?: string;
+  /** Reported by /meta. Default: 'slice' when the store has the slice.json `ferrata seed` writes, else 'full'. */
+  mode?: 'full' | 'slice';
+  /** Goal embedding for recorded routes. Default core's local model. */
+  embed?: (text: string) => Promise<Float32Array>;
+  log?: (msg: string) => void;
+}
+
+export interface UiServer {
+  url: string;
+  port: number;
+  meta: { mode: 'full' | 'slice'; nodes: number; rels: number; record: boolean };
+  close(): Promise<void>;
+}
+
+class HttpError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+  }
+}
+
+const LOCAL_HOST = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i;
+const LOCAL_ORIGIN = /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i;
+
+const TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.mjs': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.map': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.webp': 'image/webp',
+  '.ico': 'image/x-icon',
+  '.woff2': 'font/woff2',
+  '.woff': 'font/woff',
+  '.txt': 'text/plain; charset=utf-8',
+  '.md': 'text/markdown; charset=utf-8',
+  '.wasm': 'application/wasm',
+  '.gz': 'application/gzip',
+  '.onnx': 'application/octet-stream',
+};
+
+/** JSON for engine values: bigints as numbers (strings past 2^53), typed arrays as arrays. */
+const replacer = (_k: string, v: unknown) => {
+  if (typeof v === 'bigint') return Number.isSafeInteger(Number(v)) ? Number(v) : v.toString();
+  if (ArrayBuffer.isView(v)) return Array.from(v as unknown as ArrayLike<number>);
+  return v;
+};
+
+function send(res: ServerResponse, status: number, body: unknown) {
+  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+  res.end(JSON.stringify(body, replacer));
+}
+
+async function readJson(req: IncomingMessage): Promise<unknown> {
+  const chunks: Buffer[] = [];
+  let n = 0;
+  for await (const c of req) {
+    n += (c as Buffer).length;
+    if (n > MAX_BODY) throw new HttpError(413, 'request body too large');
+    chunks.push(c as Buffer);
+  }
+  const text = Buffer.concat(chunks).toString('utf8');
+  try {
+    return text ? JSON.parse(text) : undefined;
+  } catch {
+    throw new HttpError(400, 'request body is not valid JSON');
+  }
+}
+
+const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
+
+function defaultWebDir(): string {
+  const here = (p: string) => fileURLToPath(new URL(p, import.meta.url));
+  const candidates = [here('../../../web/dist/'), here('../../web/dist/'), join(process.cwd(), 'apps', 'web', 'dist')];
+  return candidates.find((d) => existsSync(join(d, 'index.html'))) ?? candidates[0]!;
+}
+
+const count = async (engine: Engine, cypher: string) => Number((await engine.query(cypher)).rows[0]?.c ?? 0);
+
+/**
+ * Data totals: every node less the catalog's and the ledger's own (catalog label counts would count an
+ * Intermediary:Officer node twice), and the catalog's relationship total (all relationships without one).
+ */
+async function dataSize(engine: Engine): Promise<{ nodes: number; rels: number }> {
+  let nodes = await count(engine, 'MATCH (n) RETURN count(n) AS c');
+  const labels = (await engine.query('CALL db.labels() YIELD label RETURN label')).rows.map((r) => String(r.label));
+  for (const l of labels.filter((x) => EXCLUDED_LABELS.has(x))) {
+    nodes -= await count(engine, `MATCH (n:\`${l.replace(/`/g, '``')}\`) RETURN count(n) AS c`);
+  }
+  const cat = await loadCatalog(engine);
+  const rels = cat ? cat.relTypes.reduce((s, r) => s + r.count, 0) : await count(engine, 'MATCH ()-[r]->() RETURN count(r) AS c');
+  return { nodes, rels };
+}
+
+const OUTCOMES = new Set(['answered', 'gave_up', 'step_cap', 'error']);
+
+/** The walk a page sends, checked enough that recordWalk sees the shape it expects. */
+function walkFrom(body: unknown): WalkRecord {
+  if (!isObject(body)) throw new HttpError(400, 'expected a JSON object');
+  const { goal, steps, outcome, ms, pattern } = body;
+  if (typeof goal !== 'string' || goal.length === 0 || goal.length > 2000) throw new HttpError(400, 'goal must be a non-empty string');
+  if (!Array.isArray(steps) || steps.length > 500 || !steps.every((s) => isObject(s) && Number.isInteger(s.i) && typeof s.op === 'string')) {
+    throw new HttpError(400, 'steps must be a list of {i, op, ...}');
+  }
+  if (typeof outcome !== 'string' || !OUTCOMES.has(outcome)) throw new HttpError(400, `outcome must be one of ${[...OUTCOMES].join(', ')}`);
+  if (typeof ms !== 'number' || !Number.isFinite(ms)) throw new HttpError(400, 'ms must be a number');
+  if (pattern !== null && pattern !== undefined && !isObject(pattern)) throw new HttpError(400, 'pattern must be an object or null');
+  const method = body.method ?? 'human';
+  if (method !== 'human' && method !== 'ferrata') throw new HttpError(400, "method must be 'human' or 'ferrata'");
+  const answerNodeIds = Array.isArray(body.answerNodeIds) ? body.answerNodeIds.filter((x): x is number => Number.isInteger(x)) : undefined;
+  return {
+    ...(body as unknown as WalkRecord),
+    goal,
+    method,
+    outcome: outcome as WalkRecord['outcome'],
+    ms,
+    pattern: (pattern ?? null) as WalkRecord['pattern'],
+    steps: steps as unknown as WalkRecord['steps'],
+    ...(answerNodeIds ? { answerNodeIds } : {}),
+  };
+}
+
+/** Starts the UI server. Opens the store (read-only unless `record`) when no engine is given. */
+export async function startUi(o: UiOptions = {}): Promise<UiServer> {
+  const log = o.log ?? ((m: string) => process.stderr.write(`ferrata ui: ${m}\n`));
+  const record = o.record ?? false;
+  const store = o.store ?? 'stores/offshoreleaks';
+  const owned = !o.engine;
+  const engine = o.engine ?? openNative(store, { readOnly: !record, timeoutMs: STATEMENT_TIMEOUT_MS });
+  if (record) {
+    if (engine.readOnly) throw new Error('--record needs a writable store; this one is open read-only');
+    await ensureLedgerSchema(engine);
+  }
+  const mode = o.mode ?? (!o.engine && existsSync(join(store, 'slice.json')) ? 'slice' : 'full');
+  const meta = { mode, ...(await dataSize(engine)), record };
+  const webDir = resolve(o.webDir ?? defaultWebDir());
+  const embedGoal = o.embed ?? embed;
+  let warnedEmbed = false;
+
+  const query = async (req: IncomingMessage, res: ServerResponse) => {
+    const body = await readJson(req);
+    if (!isObject(body) || typeof body.cypher !== 'string' || body.cypher.trim() === '') throw new HttpError(400, 'expected {cypher, params?}');
+    if (body.cypher.length > MAX_CYPHER) throw new HttpError(413, 'statement too long');
+    if (body.params !== undefined && !isObject(body.params)) throw new HttpError(400, 'params must be an object');
+    const cypher = body.cypher;
+    // The handle is read-only already; the regex is a second wall, and the only one while recording.
+    if (WRITE_CLASS.test(cypher) || (!engine.readOnly && isWriteStatement(cypher))) {
+      return send(res, 403, { error: 'write statements are refused: this endpoint is read-only' });
+    }
+    const params = body.params as Record<string, unknown> | undefined;
+    try {
+      if (body.profile === true && engine.profile) {
+        const p = await engine.profile(cypher, params);
+        return send(res, 200, { columns: Object.keys(p.rows[0] ?? {}), rows: p.rows, dbHits: p.dbHits, ms: p.ms });
+      }
+      const r = await engine.query(cypher, params);
+      return send(res, 200, { columns: r.columns, rows: r.rows });
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      // A write that slipped past the regex meets the read-only handle.
+      if (/read.?only/i.test(msg)) return send(res, 403, { error: `refused: ${msg}` });
+      return send(res, 400, { error: msg });
+    }
+  };
+
+  const ledgerWalk = async (req: IncomingMessage, res: ServerResponse) => {
+    const walk = walkFrom(await readJson(req));
+    let embedding: Float32Array | undefined;
+    if (walk.outcome === 'answered' && walk.pattern) {
+      try {
+        embedding = await embedGoal(walk.goal);
+      } catch (e) {
+        if (!warnedEmbed) log(`goal embedding unavailable, recording without a route: ${e instanceof Error ? e.message : String(e)}`);
+        warnedEmbed = true;
+      }
+    }
+    const r = await recordWalk(engine, walk, embedding);
+    send(res, 200, r);
+  };
+
+  const ledgerConfirm = async (res: ServerResponse, walkId: string) => {
+    if (!(await confirmWalk(engine, walkId))) return send(res, 404, { error: `no recorded walk with id ${walkId}` });
+    send(res, 200, { walkId, confirmed: true });
+  };
+
+  const serveStatic = (res: ServerResponse, pathname: string) => {
+    if (!existsSync(join(webDir, 'index.html'))) {
+      res.writeHead(pathname === '/' ? 200 : 404, { 'content-type': 'text/plain; charset=utf-8' });
+      res.end(
+        pathname === '/'
+          ? `Ferrata UI: the web app is not built yet (expected ${webDir}).\n` +
+              `Build it with \`npm run build -w apps/web\`. The engine is up: GET /meta, POST /query.\n`
+          : 'not found\n',
+      );
+      return;
+    }
+    let file = resolve(webDir, '.' + pathname);
+    if (file !== webDir && !file.startsWith(webDir + sep)) return send(res, 404, { error: 'not found' });
+    if (existsSync(file) && statSync(file).isDirectory()) file = join(file, 'index.html');
+    if (!existsSync(file)) {
+      // App routes (/app, /eval) are the single page; a missing asset is a 404.
+      if (extname(pathname) !== '') return send(res, 404, { error: 'not found' });
+      file = join(webDir, 'index.html');
+    }
+    const type = TYPES[extname(file).toLowerCase()] ?? 'application/octet-stream';
+    res.writeHead(200, { 'content-type': type, 'cache-control': file.endsWith('index.html') ? 'no-cache' : 'public, max-age=300' });
+    res.end(readFileSync(file));
+  };
+
+  const handle = async (req: IncomingMessage, res: ServerResponse) => {
+    // DNS-rebinding guard: only loopback names, and no foreign browser origins.
+    const origin = req.headers.origin;
+    if (!LOCAL_HOST.test(req.headers.host ?? '') || (origin !== undefined && !LOCAL_ORIGIN.test(origin))) {
+      return send(res, 403, { error: 'forbidden host or origin' });
+    }
+    const url = new URL(req.url ?? '/', 'http://127.0.0.1');
+    let pathname: string;
+    try {
+      pathname = decodeURIComponent(url.pathname);
+    } catch {
+      return send(res, 400, { error: 'bad path' });
+    }
+    const m = req.method ?? 'GET';
+    if (pathname === '/meta') return m === 'GET' ? send(res, 200, meta) : send(res, 405, { error: 'method not allowed' });
+    if (pathname === '/query') return m === 'POST' ? query(req, res) : send(res, 405, { error: 'method not allowed' });
+    if (pathname.startsWith('/ledger/')) {
+      if (m !== 'POST') return send(res, 405, { error: 'method not allowed' });
+      if (!record) return send(res, 403, { error: 'the ledger is read-only; start `ferrata ui --record` to record walks' });
+      if (pathname === '/ledger/walk') return ledgerWalk(req, res);
+      const c = /^\/ledger\/confirm\/([^/]+)$/.exec(pathname);
+      if (c) return ledgerConfirm(res, c[1]!);
+      return send(res, 404, { error: 'not found' });
+    }
+    if (m !== 'GET' && m !== 'HEAD') return send(res, 405, { error: 'method not allowed' });
+    return serveStatic(res, pathname);
+  };
+
+  const http: Server = createServer((req, res) => {
+    handle(req, res).catch((e) => {
+      const status = e instanceof HttpError ? e.status : 500;
+      if (!(e instanceof HttpError)) log(`request failed: ${e instanceof Error ? e.stack ?? e.message : String(e)}`);
+      if (!res.headersSent) send(res, status, { error: e instanceof HttpError ? e.message : 'internal error' });
+      else res.end();
+    });
+  });
+  try {
+    await new Promise<void>((ok, fail) => {
+      http.once('error', fail);
+      http.listen(o.port ?? DEFAULT_UI_PORT, '127.0.0.1', () => ok());
+    });
+  } catch (e) {
+    if (owned) await engine.close();
+    throw e;
+  }
+  const port = (http.address() as { port: number }).port;
+  return {
+    url: `http://127.0.0.1:${port}`,
+    port,
+    meta,
+    close: async () => {
+      http.closeAllConnections?.();
+      await new Promise<void>((r) => http.close(() => r()));
+      if (owned) await engine.close();
+    },
+  };
+}
