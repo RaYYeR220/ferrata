@@ -169,6 +169,54 @@ describe('native engine', () => {
     expect(rows).toEqual([{ goal: 'session one', steps: 4 }, { goal: 'session two', steps: 4 }]);
   });
 
+  it('a transaction body that never settles is rolled back by the watchdog, and the others go on (8d round 1)', async () => {
+    const e = openNative(':memory:', { txBodyMs: 200 });
+    let resume!: () => void;
+    let late: Promise<unknown> | undefined;
+    const tx = e.transaction!(async (t) => {
+      await t.query('CREATE (:Watch8d {n: 1})');
+      await new Promise<void>((r) => (resume = r)); // never settles on its own
+      late = t.query('CREATE (:Watch8d {n: 2})');
+      await late;
+    });
+    const plain = e.query('MATCH (w:Watch8d) RETURN count(w) AS c');
+    await expect(tx).rejects.toThrow(/transaction body ran past 200 ms; rolled back/);
+    expect((await plain).rows[0]?.c).toBe(0);
+    // The expired body's later statement is refused, not run outside the transaction.
+    resume();
+    await new Promise((r) => setTimeout(r, 20));
+    await expect(late!).rejects.toThrow(/transaction ended/);
+    expect((await e.query('MATCH (w:Watch8d) RETURN count(w) AS c')).rows[0]?.c).toBe(0);
+    expect(await e.transaction!(async (t) => (await t.query('RETURN 1 AS x')).rows[0]?.x)).toBe(1);
+  });
+
+  it('a commit that fails releases the gate; a waiting plain query and profile then run (8d round 1)', async () => {
+    const e = await openFixture();
+    const tx = e.transaction!(async (t) => {
+      await t.query('CREATE (:Fail8d {n: 1})');
+      // A failing statement inside the transaction makes Relate refuse the commit.
+      await t.query('RETURN nosuchfunction(1)').catch(() => undefined);
+      return 'body done';
+    });
+    const plain = e.query('MATCH (f:Fail8d) RETURN count(f) AS c');
+    const prof = e.profile!('MATCH (f:Fail8d) RETURN count(f) AS c');
+    await expect(tx).rejects.toThrow(/rollback required/);
+    expect((await plain).rows[0]?.c).toBe(0);
+    expect((await prof).rows[0]?.c).toBe(0);
+  });
+
+  it('profile from another session waits for an open transaction too (8d round 1)', async () => {
+    const e = await openFixture();
+    const tx = e.transaction!(async (t) => {
+      await t.query('CREATE (:Prof8d {n: 1})');
+      await new Promise((r) => setTimeout(r, 30));
+      await t.query('CREATE (:Prof8d {n: 2})');
+    });
+    const prof = e.profile!('MATCH (p:Prof8d) RETURN count(p) AS c');
+    await tx;
+    expect((await prof).rows[0]?.c).toBe(2);
+  });
+
   it('profile returns dbHits', async () => {
     const e = await openFixture();
     expect(e.profile).toBeDefined();

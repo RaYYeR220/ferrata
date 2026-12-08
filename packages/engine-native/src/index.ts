@@ -9,7 +9,15 @@ export interface OpenNativeOptions {
   readOnly?: boolean;
   /** Per-statement timeout in ms. Default 30000. */
   timeoutMs?: number;
+  /** A transaction body running longer than this is rolled back and its transaction() rejects. Default TX_BODY_MS. */
+  txBodyMs?: number;
 }
+
+/**
+ * A transaction body (the callback of transaction()) may run this long; past it the transaction is rolled back,
+ * the statements of other sessions waiting for it go ahead, and transaction() rejects. A ledger write takes ms.
+ */
+export const TX_BODY_MS = 60_000;
 
 type Conn = ReturnType<Database['connect']>;
 type Params = Record<string, unknown> | undefined;
@@ -31,13 +39,17 @@ const asParams = (p: Params) => p as Record<string, ParamValue> | undefined;
  * for or open, and run concurrently with each other otherwise. Statements stay on the one connection: `fn` gets
  * this engine, as before, and its statements (wrapping engines included) run inside the transaction.
  */
-function wrap(conn: Conn, readOnly: boolean, close: () => void): Engine {
+function wrap(conn: Conn, readOnly: boolean, close: () => void, txBodyMs: number): Engine {
   let inFlight = 0;
   const drained: (() => void)[] = [];
   /** The transaction queue: each one starts after the previous has finished. */
   let txQueue: Promise<unknown> = Promise.resolve();
-  /** Set while a transaction's callback runs: its statements run inside it; a nested transaction() fails fast. */
-  const inTx = new AsyncLocalStorage<boolean>();
+  /**
+   * The transaction whose callback is running in this async context: its statements run inside it; a nested
+   * transaction() fails fast. `open` turns false when it has ended (committed, rolled back or expired), so a
+   * late statement of an expired body is refused instead of running outside it.
+   */
+  const inTx = new AsyncLocalStorage<{ open: boolean }>();
   /** Transactions asked for and not finished; `settled` resolves when that count drops back to 0. */
   let pending = 0;
   let settled: Promise<void> = Promise.resolve();
@@ -47,9 +59,16 @@ function wrap(conn: Conn, readOnly: boolean, close: () => void): Engine {
    * A statement from outside every transaction waits while one is asked for or open: on the one connection it
    * would run inside that transaction (seeing its uncommitted writes, and failing it if the statement fails:
    * "transaction failed; rollback required"). A transaction's own statements (its async context) run at once.
+   *
+   * Deadlock hazard: a transaction body must not await a promise started outside it that runs a statement
+   * (a memoized or shared in-flight query, e.g. a memoEngine cache entry created by another session). That
+   * statement is gated behind this very transaction, and the body would wait for it forever; the body
+   * watchdog (TX_BODY_MS) then rolls the transaction back.
    */
   async function gated<R>(fn: () => Promise<R>): Promise<R> {
-    if (!inTx.getStore()) while (pending > 0) await settled;
+    const tx = inTx.getStore();
+    if (tx && !tx.open) throw new Error('transaction ended: a statement of its body ran after it was committed, rolled back or expired');
+    if (!tx) while (pending > 0) await settled;
     return run(fn);
   }
 
@@ -63,6 +82,18 @@ function wrap(conn: Conn, readOnly: boolean, close: () => void): Engine {
   }
   /** Settles when the queries in flight have finished. Callers re-check inFlight and act in the same tick. */
   const drain = () => new Promise<void>((resolve) => drained.push(resolve));
+
+  /** The body's result, or a rejection once it has run longer than txBodyMs (it is then rolled back). */
+  function watched<T>(body: Promise<T>): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const expiry = new Promise<never>((_, reject) => {
+      timer = setTimeout(
+        () => reject(new Error(`transaction body ran past ${txBodyMs} ms; rolled back (a body must not await a promise that never settles)`)),
+        txBodyMs,
+      );
+    });
+    return Promise.race([body, expiry]).finally(() => clearTimeout(timer));
+  }
 
   const engine: Engine = {
     kind: 'native',
@@ -85,17 +116,19 @@ function wrap(conn: Conn, readOnly: boolean, close: () => void): Engine {
       // From now on statements from outside wait (gated); the ones already in flight finish first.
       if (pending++ === 0) settled = new Promise<void>((resolve) => (release = resolve));
       const mine = txQueue.then(async () => {
+        const token = { open: true };
         try {
           // Each check of inFlight and the synchronous begin/commit/rollback after it run in one tick, so no
           // query can start in between.
           while (inFlight > 0) await drain();
           conn.begin();
           try {
-            const out = await inTx.run(true, () => fn(engine));
+            const out = await watched(inTx.run(token, () => fn(engine)));
             while (inFlight > 0) await drain();
             conn.commit();
             return out;
           } catch (e) {
+            token.open = false;
             while (inFlight > 0) await drain();
             try {
               conn.rollback();
@@ -105,6 +138,7 @@ function wrap(conn: Conn, readOnly: boolean, close: () => void): Engine {
             throw e;
           }
         } finally {
+          token.open = false;
           if (--pending === 0) release();
         }
       });
@@ -145,7 +179,7 @@ export function openNative(path: string, opts: OpenNativeOptions = {}): Engine {
     // The 1.5.0 client has no explicit close; the handle is released when it is collected.
     // Flush a writer so nothing is lost if the process exits right after.
     if (!readOnly) db.checkpoint();
-  });
+  }, opts.txBodyMs ?? TX_BODY_MS);
 }
 
 function isGenericInternal(e: unknown): boolean {
