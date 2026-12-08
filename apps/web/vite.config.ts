@@ -1,0 +1,26 @@
+import { fileURLToPath } from 'node:url';
+import react from '@vitejs/plugin-react';
+import { defineConfig } from 'vite';
+
+const here = (p: string) => fileURLToPath(new URL(p, import.meta.url));
+
+// One build, two hosts: `ferrata ui` serves it at / and GitHub Pages under /ferrata/. The default base is
+// relative ('./'), which works at any directory root; FERRATA_BASE pins it (e.g. FERRATA_BASE=/ferrata/).
+export default defineConfig({
+  base: process.env.FERRATA_BASE ?? './',
+  plugins: [react()],
+  resolve: {
+    alias: [
+      // Workspace packages compile from source (as in tests), so the engine's worker is bundled by Vite.
+      { find: /^@ferrata\/core$/, replacement: here('../../packages/core/src/index.ts') },
+      { find: /^@ferrata\/engine-wasm$/, replacement: here('../../packages/engine-wasm/src/index.ts') },
+      { find: /^@ferrata\/engine-http$/, replacement: here('../../packages/engine-http/src/index.ts') },
+      // Core's goal embedding (and its 27 MB model runtime) is never used in the page: routes show by signature.
+      { find: /^@huggingface\/transformers$/, replacement: here('./src/stub/transformers.ts') },
+      { find: /^node:url$/, replacement: here('./src/stub/node-url.ts') },
+    ],
+  },
+  worker: { format: 'es' },
+  build: { target: 'es2022', outDir: 'dist', emptyOutDir: true, chunkSizeWarningLimit: 800 },
+  preview: { host: '127.0.0.1' },
+});

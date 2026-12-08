@@ -1,0 +1,30 @@
+{
+  "name": "@ferrata/web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "dev": "vite",
+    "results": "node scripts/copy-results.mjs",
+    "build": "node scripts/copy-results.mjs && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p e2e/tsconfig.json",
+    "lint": "npm run typecheck",
+    "e2e": "npm run build && playwright test"
+  },
+  "dependencies": {
+    "@ferrata/core": "*",
+    "@ferrata/engine-http": "*",
+    "@ferrata/engine-wasm": "*",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.65.2",
+    "@types/react": "^19.3.3",
+    "@types/react-dom": "^19.2.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "vite": "^8.4.1"
+  }
+}

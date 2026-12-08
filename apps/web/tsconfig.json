@@ -1,0 +1,19 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "types": ["vite/client"],
+    "jsx": "react-jsx",
+    "declaration": false,
+    "paths": {
+      "@ferrata/core": ["packages/core/src/index.ts"],
+      "@ferrata/engine-http": ["packages/engine-http/src/index.ts"],
+      // engine-wasm's source (seed.ts: DecompressionStream) does not check under the DOM lib's stream types;
+      // its built declarations do. Vite still compiles the source (vite.config.ts).
+      "@ferrata/engine-wasm": ["packages/engine-wasm/dist/index.d.ts"]
+    }
+  },
+  "include": ["src"],
+  "exclude": ["dist", "node_modules"]
+}

@@ -1,0 +1,73 @@
+/*
+ * Design tokens. The workbench reads colour, type, radius, spacing and motion only from these variables,
+ * so an art direction re-skins it by replacing this file (or overriding :root) without touching components.
+ * Neutral chassis: hairlines, no shadows, one accent, one refusal red.
+ */
+:root {
+  /* colour */
+  --c-bg: #fafaf8;
+  --c-surface: #ffffff;
+  --c-sunken: #f3f3f0;
+  --c-fg: #121212;
+  --c-fg-2: #45453f;
+  --c-muted: #86867e;
+  --c-hairline: #e3e3de;
+  --c-hairline-strong: #c9c9c2;
+  --c-accent: #2347c5;
+  --c-accent-ink: #ffffff;
+  --c-accent-soft: #eef1fb;
+  --c-refuse: #c4271f;
+  --c-refuse-soft: #fcefee;
+  --c-ok: #2c7a3f;
+  --c-ok-soft: #edf6ef;
+  --c-pending: #b3b3aa;
+  --c-bar: #2347c5;
+
+  /* type */
+  --f-ui: 'Inter', 'Inter Variable', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif;
+  --f-display: var(--f-ui);
+  --f-mono: 'JetBrains Mono', 'Geist Mono', ui-monospace, 'SF Mono', 'Cascadia Mono', Menlo, Consolas, monospace;
+  --fs-2xs: 10.5px;
+  --fs-xs: 11.5px;
+  --fs-sm: 12.5px;
+  --fs-md: 13.5px;
+  --fs-lg: 16px;
+  --fs-xl: 22px;
+  --fs-2xl: 34px;
+  --fw-regular: 400;
+  --fw-medium: 500;
+  --fw-strong: 600;
+  --lh: 1.45;
+  --tracking-caps: 0.06em;
+
+  /* shape and space */
+  --radius-sm: 3px;
+  --radius: 5px;
+  --radius-pill: 999px;
+  --hair: 1px;
+  --s1: 4px;
+  --s2: 8px;
+  --s3: 12px;
+  --s4: 16px;
+  --s5: 24px;
+  --s6: 32px;
+
+  /* layout */
+  --w-left: 280px;
+  --w-right: 420px;
+  --h-top: 48px;
+
+  /* motion */
+  --ease: cubic-bezier(0.16, 1, 0.3, 1);
+  --t-fast: 180ms;
+  --t: 420ms;
+  --t-slow: 760ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --t-fast: 0ms;
+    --t: 0ms;
+    --t-slow: 0ms;
+  }
+}
