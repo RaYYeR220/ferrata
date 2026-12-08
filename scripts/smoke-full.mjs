@@ -46,7 +46,7 @@ function traced(inner) {
 const oneLine = (cypher) => cypher.replace(/\s+/g, ' ').slice(0, 400);
 
 /** Runs one op, prints its timing and summary, enforces the budgets. An engine error is reported, not fatal. */
-async function step(name, fn, { look = false, budget = 0 } = {}) {
+async function step(name, fn, { look = false, budget = 0, slowOk = false } = {}) {
   trace = [];
   const t0 = performance.now();
   let out;
@@ -64,7 +64,7 @@ async function step(name, fn, { look = false, budget = 0 } = {}) {
   if (look && ms > LOOK_MS) flags.push(`OVER ${LOOK_MS} ms`);
   if (budget && ms > budget) flags.push(`OVER ${budget} ms`);
   if (menu && c > MENU_CHARS) flags.push(`MENU OVER ${MENU_CHARS} chars`);
-  if (ms > SLOW_MS) flags.push(`SLOW > ${SLOW_MS} ms`);
+  if (ms > SLOW_MS && !slowOk) flags.push(`SLOW > ${SLOW_MS} ms`);
   let summary = '';
   if (menu) {
     const at = menu.at;
@@ -248,6 +248,70 @@ if (panama) {
   const n = Number(Object.values(a.result.rows[0] ?? {})[0]);
   console.log(`  answer = ${n}`);
   must(n === 612, `focus walk answered ${n}, expected 612`);
+}
+
+// ------------------------------------------------------------------ eval failures (Task 8c)
+// Steps of the small-tier eval walks that timed out or hit Relate's 256 MB value limit. Each must now
+// answer (no engine error, no too_costly refusal).
+{
+  const accepted = async (name, fn, opts) => {
+    const r = await step(name, fn, opts);
+    must(!!r?.ok, `${name}: ${r ? `refused ${r.refusal?.code}: ${r.refusal?.message}` : 'engine error'}`);
+    return r?.ok ? r : null;
+  };
+  // 30692 / 30941: SAM entities -> their addresses <- every entity there (a hub's paths multiply).
+  {
+    const c = new Cursor(engine, catalog);
+    await step("start('Entity')  [8c 30692]", () => c.start('Entity'));
+    await accepted("filter('jurisdiction','=','SAM')", () => c.filter('jurisdiction', '=', 'SAM'));
+    await accepted("hop('registered_address','out','Address')", () => c.hop('registered_address', 'out', 'Address'));
+    const r = await accepted("hop('registered_address','in','Entity')  [hop by hop]", () => c.hop('registered_address', 'in', 'Entity'));
+    if (r) console.log(`  ${r.menu.at.size}${r.menu.at.sizeCapped ? '+' : ''} entities`);
+    await accepted('look()           [8c 30692]', () => c.look(), { look: true });
+  }
+  // 30891: SAM entities <- Mossack Fonseca intermediaries -> all their entities.
+  {
+    const c = new Cursor(engine, catalog);
+    await step("start('Entity')  [8c 30891]", () => c.start('Entity'));
+    await accepted("filter('jurisdiction','=','SAM')", () => c.filter('jurisdiction', '=', 'SAM'));
+    // Known slow path, not one of the eval's failures (v1 6.2 s, 8c 5.8 s): the exact hop list expands every edge
+    // of the 1,469 intermediaries, hubs included.
+    await accepted("hop('intermediary_of','in','Intermediary')", () => c.hop('intermediary_of', 'in', 'Intermediary'), { slowOk: true });
+    await accepted("filter('name','CONTAINS','MOSSACK FONSECA')", () => c.filter('name', 'CONTAINS', 'MOSSACK FONSECA'));
+    await accepted("hop('intermediary_of','out','Entity')  [hop by hop]", () => c.hop('intermediary_of', 'out', 'Entity'));
+  }
+  // 31390: a DISTINCT answer on the last node of a walk whose paths multiply is read hop by hop.
+  {
+    const c = new Cursor(engine, catalog);
+    await step("start('Entity')  [8c 31390]", () => c.start('Entity'));
+    await accepted("hop('intermediary_of','in','Intermediary')", () => c.hop('intermediary_of', 'in', 'Intermediary'));
+    await accepted("filter('status','=','ACTIVE')", () => c.filter('status', '=', 'ACTIVE'));
+    await accepted("hop('intermediary_of','out','Entity')", () => c.hop('intermediary_of', 'out', 'Entity'));
+    const a = await accepted('answer(DISTINCT e2.country_codes)', () => c.answer({ return: [{ v: 'e2', key: 'country_codes' }], distinct: true }), { slowOk: true });
+    if (a) console.log(`  ${a.result.rows.length} rows; ${a.result.cypher.split('\n').length} lines of cypher`);
+  }
+  // 44585: top officers by entity count (an ordered aggregate over ~750k groups sorts in a WITH).
+  {
+    const c = new Cursor(engine, catalog);
+    await step("start('Officer')  [8c 44585]", () => c.start('Officer'));
+    await accepted("hop('officer_of','out','Entity')", () => c.hop('officer_of', 'out', 'Entity'));
+    const a = await accepted('answer(o0.name, count(e1)) top 3', () =>
+      c.answer({ return: [{ v: 'o0', key: 'name' }, { v: 'e1', agg: 'count' }], orderBy: [{ item: 1, desc: true }], limit: 3 }),
+    { slowOk: true });
+    if (a) {
+      console.log(`  ${JSON.stringify(a.result.rows)}`);
+      must(a.result.rows[0]?.o0_name === 'THE BEARER', 'top officer is not THE BEARER');
+    }
+  }
+  // 21336: 175,888 whole Bahamas Leaks entities (over 256 MB in one value) come back in pages.
+  {
+    const c = new Cursor(engine, catalog);
+    await step("start('Entity')  [8c 21336]", () => c.start('Entity'));
+    await accepted("filter('sourceID','=','Bahamas Leaks')", () => c.filter('sourceID', '=', 'Bahamas Leaks'));
+    // Slow by design: ~176k whole nodes decode at ~0.3 ms each.
+    const a = await accepted('answer(e0)  [whole nodes, paged]', () => c.answer({ return: [{ v: 'e0' }] }), { slowOk: true });
+    if (a) must(a.result.rows.length === 175888, `paged answer has ${a.result.rows.length} rows, expected 175,888`);
+  }
 }
 
 // ------------------------------------------------------------------ connect
