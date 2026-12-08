@@ -246,9 +246,9 @@ describe('veniceFetch', () => {
     expect(sent.venice_parameters).toEqual({ include_venice_system_prompt: false, disable_thinking: true });
   });
 
-  it('retries 429 but not other failures', async () => {
+  it('retries 429 and gateway errors but not other failures', async () => {
     let n = 0;
-    const inner = (async () => new Response('{}', { status: n++ < 2 ? 429 : 200 })) as typeof fetch;
+    const inner = (async () => new Response('{}', { status: [429, 502, 200][n++] })) as typeof fetch;
     const r = await veniceFetch(inner, { backoffMs: 1 })('https://x', { method: 'POST', body: '{}' });
     expect(r.status).toBe(200);
     expect(n).toBe(3);

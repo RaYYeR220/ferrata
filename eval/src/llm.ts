@@ -1,6 +1,7 @@
 import { openAiCompatible, VENICE_BASE_URL, type LlmClient } from '@ferrata/agent';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const RETRY_STATUS = new Set([429, 502, 503, 504]);
 
 /**
  * The fetch the small tier uses for Venice:
@@ -8,8 +9,8 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
  * - Venice's own system prompt is turned off, so every method sees only its own prompt;
  * - thinking is turned off for reasoning models (one setting for every method; otherwise a reasoning model
  *   spends the 800-token reply budget on hidden reasoning);
- * - HTTP 429 (rate limit, nothing billed) is retried with backoff. Nothing else is retried: a paid
- *   request that timed out is not sent again.
+ * - HTTP 429 (rate limit) and 502/503/504 (gateway errors: no completion came back, so nothing was billed) are
+ *   retried with backoff. Nothing else is retried: a paid request that timed out is not sent again.
  */
 export function veniceFetch(inner: typeof fetch = fetch, o: { retries?: number; backoffMs?: number } = {}): typeof fetch {
   const retries = o.retries ?? 5;
@@ -29,7 +30,7 @@ export function veniceFetch(inner: typeof fetch = fetch, o: { retries?: number; 
     }
     for (let attempt = 0; ; attempt++) {
       const res = await inner(input, { ...init, body });
-      if (res.status !== 429 || attempt >= retries) return res;
+      if (!RETRY_STATUS.has(res.status) || attempt >= retries) return res;
       const after = Number(res.headers.get('retry-after'));
       await sleep(Number.isFinite(after) && after > 0 ? after * 1000 : backoff * 2 ** attempt);
     }
