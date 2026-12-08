@@ -7,7 +7,7 @@ export interface McpCmdOptions {
   record?: boolean;
 }
 
-/** `ferrata mcp`: the MCP server on stdio (Claude Code) or `--http <port>`. Runs until the transport closes. */
+/** `ferrata mcp`: the MCP server (stdio or HTTP) for any MCP client; `--http <port>` serves HTTP. Runs until the transport closes. */
 export async function mcp(o: McpCmdOptions): Promise<number> {
   let port: number | undefined;
   if (o.http !== undefined) {

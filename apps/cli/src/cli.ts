@@ -43,7 +43,7 @@ export function buildProgram(run: (code: number) => void): Command {
 
   program
     .command('mcp')
-    .description('MCP server for Claude Code (stdio, or --http <port>)')
+    .description('MCP server (stdio or HTTP) for any MCP client')
     .option(storeOpt, storeDesc)
     .option('--http <port>', 'serve streamable HTTP on 127.0.0.1:<port> instead of stdio')
     .option('--record', 'open the store writable and record walks')
