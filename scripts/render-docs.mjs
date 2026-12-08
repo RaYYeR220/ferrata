@@ -131,8 +131,10 @@ export function collect(root) {
       if (isNum(m.meanTokensIn)) set(`${p}.tokensIn`, int(m.meanTokensIn), src);
       if (isNum(m.meanTokensOut)) set(`${p}.tokensOut`, int(m.meanTokensOut), src);
       if (isNum(m.meanMs)) set(`${p}.seconds`, `${(m.meanMs / 1000).toFixed(1)} s`, src);
-      if (isNum(m.totalUsd)) set(`${p}.usd`, usd(m.totalUsd), src);
-      if (isNum(m.meanUsd)) set(`${p}.usdPerQ`, usd(m.meanUsd), src);
+      // A run billed to a subscription (every line on the set says so, and nothing was charged) has no per-call price.
+      const subscription = m.totalUsd === 0 && setIds && existsSync(join(root, jsonlRel)) && billedTo(readFileSync(join(root, jsonlRel), 'utf8'), setIds) === 'subscription';
+      if (isNum(m.totalUsd)) set(`${p}.usd`, subscription ? SUBSCRIPTION : usd(m.totalUsd), subscription ? jsonlRel : src);
+      if (isNum(m.meanUsd)) set(`${p}.usdPerQ`, subscription ? SUBSCRIPTION : usd(m.meanUsd), subscription ? jsonlRel : src);
       if (Array.isArray(r.models) && r.models.length) set(`${p}.model`, r.models.join(', '), src);
       set(`${p}.n`, int(m.n), src);
       const all = r.goldOk;
@@ -266,6 +268,24 @@ export function collect(root) {
     : PENDING, dsrc);
 
   return { values, problems, docs: Array.isArray(facts.render?.docs) ? facts.render.docs : DEFAULT_DOCS };
+}
+
+const SUBSCRIPTION = '$0 (subscription)';
+
+/** The `costNote` every latest line on the set carries (e.g. 'subscription' for the strong tier), else null. */
+function billedTo(text, ids) {
+  const latest = new Map();
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    try {
+      const c = JSON.parse(line);
+      if (ids.has(c.qid)) latest.set(c.qid, c);
+    } catch {
+      // not a result line
+    }
+  }
+  const notes = new Set([...latest.values()].map((c) => c.costNote ?? null));
+  return latest.size && notes.size === 1 ? [...notes][0] : null;
 }
 
 const listJoin = (xs) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);

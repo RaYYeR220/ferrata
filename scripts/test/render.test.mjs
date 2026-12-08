@@ -29,7 +29,9 @@ const F_LINES = [
 const jsonl = (lines) => lines.map((l) => JSON.stringify(l) + '\n').join('');
 const sha = (s) => createHash('sha256').update(s).digest('hex');
 
-function fixture({ readme, pinF, parts } = {}) {
+const T1_SUB = ['q1', 'q2', 'q3', 'q4'].map((qid, i) => ({ qid, method: 'T1', tier: 'strong', model: 'm-strong', cypher: 'MATCH (n) RETURN n', correct: i < 2, usd: 0, costNote: 'subscription' }));
+
+function fixture({ readme, pinF, parts, strong } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'render-docs-'));
   const put = (rel, body) => {
     mkdirSync(dirname(join(root, rel)), { recursive: true });
@@ -39,8 +41,10 @@ function fixture({ readme, pinF, parts } = {}) {
     results: {
       'small-T1': { tier: 'small', method: 'T1', split: 'test', models: ['m-small'], headline: metrics({ correct: 2, accuracy: 0.5, produced: 4, producedRate: 1, hallucinated: 1, hallucinationRate: 0.25 }) },
       'small-F': { tier: 'small', method: 'F', split: 'test', models: ['m-small'], headline: metrics({ correct: 1, accuracy: 0.25, produced: 2, producedRate: 0.5, hallucinated: 0, hallucinationRate: 0, methodErrors: 1 }) },
+      ...(strong ? { 'strong-T1': { tier: 'strong', method: 'T1', split: 'test', models: ['m-strong'], headline: metrics({ correct: 2, accuracy: 0.5, produced: 4, producedRate: 1, hallucinated: 0, hallucinationRate: 0, meanUsd: 0, totalUsd: 0 }) } } : {}),
     },
   });
+  if (strong) put('eval/results/strong-T1.jsonl', jsonl(T1_SUB));
   put('eval/results/small-F.jsonl', jsonl(F_LINES));
   put('eval/gold/headline-set.json', { test: { size: 4, total: 5, items: ['q1', 'q2', 'q3', 'q4'].map((id) => ({ id, headline: true })).concat([{ id: 'q5', headline: false }]) } });
   put('scripts/facts.json', {
@@ -51,6 +55,7 @@ function fixture({ readme, pinF, parts } = {}) {
       columns: {
         v1: { label: 'v1', summary: 'eval/results/summary.json', runs: { T1: 'small-T1', F: 'small-F' } },
         v2: { label: 'v2', summary: 'eval/results/v2/summary.json', runs: { T1: 'small-T1', F: 'small-F' } },
+        ...(strong ? { strong: { label: 'Strong', summary: 'eval/results/summary.json', runs: { T1: 'strong-T1' } } } : {}),
       },
     },
     measured: { openFull: '30–40 s' },
@@ -182,4 +187,15 @@ test('the at-a-glance counts: where the walks stopped, and the verdict in a few 
   assert.equal(short, 'lower than one-shot text2cypher');
   assert.equal(s1, 'complete');
   assert.match(s2, /^in progress/);
+});
+
+test('a run billed to a subscription shows its cost as such, not as a dollar amount', (t) => {
+  const root = fixture({ strong: true, readme: '<!-- num:strong.T1.usd -->?<!-- /num -->|<!-- num:strong.T1.usdPerQ -->?<!-- /num -->|<!-- num:v1.T1.usd -->?<!-- /num -->\n' });
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  assert.equal(run(root).code, 0);
+  const [total, perQ, small] = readme(root).trim().split('|').map((x) => x.replace(/<!--[^>]*-->/g, ''));
+  assert.equal(total, '$0 (subscription)');
+  assert.equal(perQ, '$0 (subscription)');
+  assert.equal(small, '$0.004');
+  assert.equal(run(root, '--check').code, 0);
 });
