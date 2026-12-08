@@ -4,17 +4,139 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { CallToolRequestSchema, isInitializeRequest, ListResourcesRequestSchema, ListToolsRequestSchema, ReadResourceRequestSchema } from '@modelcontextprotocol/sdk/types.js';
-import type { Catalog, Engine } from '@ferrata/core';
+import type { Catalog, Engine, WalkState } from '@ferrata/core';
 import { toolDefs, WalkSession } from './session';
 
-export interface McpOptions {
+export interface OpenedStore {
   engine: Engine;
   catalog: Catalog;
+}
+
+export interface McpOptions {
+  /** An open store; or leave these out and pass `open`. */
+  engine?: Engine;
+  catalog?: Catalog;
+  /**
+   * Opens the store in the background: the transport is up and answers `initialize` and `tools/list` at once, and
+   * tool calls wait for the store. A full store takes ~30 s to open (a synchronous native call that holds the event
+   * loop) plus its name index, longer than an MCP client waits for `initialize`.
+   */
+  open?: () => Promise<OpenedStore>;
   transport: 'stdio' | { http: number };
   record: boolean;
   /** Tags the stdio session (HTTP sessions use ?run=<id>). */
   runId?: string;
   log?: (msg: string) => void;
+  /** How long a tool call waits for a store that is still opening before answering "still opening". Default 30 s. */
+  readyWaitMs?: number;
+}
+
+/** Answered to a tool call while the store is still opening: the client should call again. */
+export class StoreNotReady extends Error {}
+
+const READY_WAIT_MS = 30_000;
+/** Opening starts this long after the client listed the tools, so that answer is written before the open blocks. */
+const AFTER_LIST_MS = 100;
+const AFTER_INIT_MS = 1_500;
+const FALLBACK_MS = 5_000;
+
+/** The store behind the server, opened once, when the client is connected (or when a tool call needs it). */
+class StoreGate {
+  private promise: Promise<OpenedStore> | null = null;
+  private value: OpenedStore | null = null;
+  private failure: Error | null = null;
+  private t0 = 0;
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private due = Infinity;
+
+  constructor(
+    private readonly open: () => Promise<OpenedStore>,
+    private readonly prepare: (s: OpenedStore) => Promise<void>,
+    private readonly log: (msg: string) => void,
+  ) {}
+
+  begin(): Promise<OpenedStore> {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+    if (!this.promise) {
+      this.t0 = Date.now();
+      this.promise = (async () => {
+        const s = await this.open();
+        await this.prepare(s);
+        return s;
+      })();
+      this.promise.then(
+        (v) => (this.value = v),
+        (e) => {
+          this.failure = e instanceof Error ? e : new Error(String(e));
+          this.log(`could not open the store: ${this.failure.message}`);
+        },
+      );
+    }
+    return this.promise;
+  }
+
+  /** Starts opening in `ms`, unless it already started or is due sooner. */
+  soon(ms: number): void {
+    if (this.promise || Date.now() + ms >= this.due) return;
+    if (this.timer) clearTimeout(this.timer);
+    this.due = Date.now() + ms;
+    this.timer = setTimeout(() => void this.begin().catch(() => undefined), ms);
+    this.timer.unref?.();
+  }
+
+  /** The open store; waits up to `waitMs` for it, then refuses with how long it has been opening. */
+  async get(waitMs: number): Promise<OpenedStore> {
+    if (this.value) return this.value;
+    if (this.failure) throw this.failure;
+    const p = this.begin();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([p.then(() => undefined, () => undefined), new Promise<void>((r) => (timer = setTimeout(r, waitMs)))]);
+    clearTimeout(timer);
+    if (this.value) return this.value;
+    if (this.failure) throw this.failure;
+    throw new StoreNotReady(
+      `The store is still opening (${Math.round((Date.now() - this.t0) / 1000)} s so far; the full graph takes about a minute ` +
+        `to open and index its names, the slice a few seconds). Call the tool again shortly.`,
+    );
+  }
+
+  close(): void {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+  }
+}
+
+/** One client's walk. Its WalkSession is made once the store is open. */
+class SessionSlot {
+  private s: WalkSession | null = null;
+
+  constructor(
+    readonly runId: string | undefined,
+    private readonly gate: StoreGate,
+    private readonly make: (store: OpenedStore) => WalkSession,
+    private readonly waitMs: number,
+  ) {}
+
+  async call(tool: string, args: unknown): Promise<unknown> {
+    const store = await this.gate.get(this.waitMs);
+    this.s ??= this.make(store);
+    return this.s.call(tool, args);
+  }
+
+  snapshot(): ReturnType<WalkSession['snapshot']> {
+    const empty: WalkState = { goal: '', steps: [], pattern: null, cypher: null, frontier: null };
+    return this.s ? this.s.snapshot() : { state: empty };
+  }
+
+  dispose(): void {
+    this.s?.dispose();
+  }
+}
+
+export interface McpHooks {
+  /** After the client listed the tools. */
+  onListTools?: () => void;
 }
 
 const CATALOG_URI = 'ferrata://catalog';
@@ -36,11 +158,21 @@ export function catalogMarkdown(c: Catalog): string {
   return lines.join('\n');
 }
 
-/** An MCP server bound to one walk session. */
-export function createMcpServer(session: WalkSession, catalog?: Catalog): Server {
+/**
+ * An MCP server bound to one walk session. `catalog` may be a function when the store is still opening: the
+ * resource then waits for it, as tool calls do.
+ */
+export function createMcpServer(
+  session: Pick<WalkSession, 'call'>,
+  catalog?: Catalog | (() => Promise<Catalog>),
+  hooks: McpHooks = {},
+): Server {
   const server = new Server({ name: 'ferrata', version: '0.1.0' }, { capabilities: { tools: {}, resources: {} } });
   const defs = toolDefs();
-  server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: defs }));
+  server.setRequestHandler(ListToolsRequestSchema, async () => {
+    hooks.onListTools?.();
+    return { tools: defs };
+  });
   server.setRequestHandler(CallToolRequestSchema, async (req) => {
     const { name, arguments: args } = req.params;
     if (!TOOL_NAMES.has(name)) return { isError: true, content: [{ type: 'text', text: `unknown tool: ${name}` }] };
@@ -48,6 +180,7 @@ export function createMcpServer(session: WalkSession, catalog?: Catalog): Server
       const out = await session.call(name, args);
       return { content: [{ type: 'text', text: JSON.stringify(out, (_k, v) => (typeof v === 'bigint' ? Number(v) : v)) }] };
     } catch (e) {
+      if (e instanceof StoreNotReady) return { isError: true, content: [{ type: 'text', text: e.message }] };
       return { isError: true, content: [{ type: 'text', text: `${name} failed: ${e instanceof Error ? e.message : String(e)}` }] };
     }
   });
@@ -57,7 +190,8 @@ export function createMcpServer(session: WalkSession, catalog?: Catalog): Server
     }));
     server.setRequestHandler(ReadResourceRequestSchema, async (req) => {
       if (req.params.uri !== CATALOG_URI) throw new Error(`unknown resource: ${req.params.uri}`);
-      return { contents: [{ uri: CATALOG_URI, mimeType: 'text/markdown', text: catalogMarkdown(catalog) }] };
+      const c = typeof catalog === 'function' ? await catalog() : catalog;
+      return { contents: [{ uri: CATALOG_URI, mimeType: 'text/markdown', text: catalogMarkdown(c) }] };
     });
   }
   return server;
@@ -101,20 +235,42 @@ const rpcError = (res: ServerResponse, status: number, message: string) =>
 export async function startMcp(o: McpOptions): Promise<{ close(): Promise<void>; url?: string; port?: number }> {
   const log = o.log ?? stderr;
   const transport = o.transport;
-  await WalkSession.prepare(o.engine, o.record);
-  const mk = (runId?: string) => new WalkSession({ engine: o.engine, catalog: o.catalog, record: o.record, runId, log });
+  const waitMs = o.readyWaitMs ?? READY_WAIT_MS;
+  let open = o.open;
+  if (!open) {
+    if (!o.engine || !o.catalog) throw new Error('startMcp needs an open store (engine and catalog) or open()');
+    const store = { engine: o.engine, catalog: o.catalog };
+    open = async () => store;
+  }
+  const gate = new StoreGate(open, (s) => WalkSession.prepare(s.engine, o.record), log);
+  // An open store is ready before the transport starts, as before; `open` runs in the background.
+  if (!o.open) await gate.begin();
+  const slot = (runId?: string) =>
+    new SessionSlot(runId, gate, (s) => new WalkSession({ engine: s.engine, catalog: s.catalog, record: o.record, runId, log }), waitMs);
+  const catalog = async () => (await gate.get(waitMs)).catalog;
+  const hooks: McpHooks = { onListTools: () => gate.soon(AFTER_LIST_MS) };
+  const serverFor = (session: SessionSlot) => {
+    const server = createMcpServer(session, catalog, hooks);
+    server.oninitialized = () => gate.soon(AFTER_INIT_MS);
+    return server;
+  };
 
   if (transport === 'stdio') {
-    const session = mk(o.runId ?? process.env.FERRATA_RUN);
-    const server = createMcpServer(session, o.catalog);
+    const server = serverFor(slot(o.runId ?? process.env.FERRATA_RUN));
     await server.connect(new StdioServerTransport());
-    return { close: () => server.close() };
+    gate.soon(FALLBACK_MS);
+    return {
+      close: async () => {
+        gate.close();
+        await server.close();
+      },
+    };
   }
 
   const live = new Map<string, { transport: StreamableHTTPServerTransport; server: Server }>();
   /** Live runs hold their session; finished runs keep only a capped snapshot. Oldest are dropped first. */
-  const runs = new Map<string, { session?: WalkSession; done?: ReturnType<WalkSession['snapshot']> }>();
-  const remember = (id: string, entry: { session?: WalkSession; done?: ReturnType<WalkSession['snapshot']> }) => {
+  const runs = new Map<string, { session?: SessionSlot; done?: ReturnType<SessionSlot['snapshot']> }>();
+  const remember = (id: string, entry: { session?: SessionSlot; done?: ReturnType<SessionSlot['snapshot']> }) => {
     runs.delete(id);
     runs.set(id, entry);
     while (runs.size > MAX_RUNS) {
@@ -151,8 +307,8 @@ export async function startMcp(o: McpOptions): Promise<{ close(): Promise<void>;
       if (sid || !isInitializeRequest(body)) return rpcError(res, 400, sid ? 'unknown session' : 'no session id; send initialize first');
       const runId = url.searchParams.get('run') ?? undefined;
       if (runId && runs.get(runId)?.session) return rpcError(res, 409, `run ${runId} is already live`);
-      const session = mk(runId);
-      const server = createMcpServer(session, o.catalog);
+      const session = slot(runId);
+      const server = serverFor(session);
       const transport = new StreamableHTTPServerTransport({
         sessionIdGenerator: randomUUID,
         onsessioninitialized: (id) => {
@@ -188,10 +344,12 @@ export async function startMcp(o: McpOptions): Promise<{ close(): Promise<void>;
     http.listen(transport.http, '127.0.0.1', () => resolve());
   });
   const port = (http.address() as { port: number }).port;
+  gate.soon(FALLBACK_MS);
   return {
     port,
     url: `http://127.0.0.1:${port}`,
     close: async () => {
+      gate.close();
       await Promise.allSettled([...live.values()].map((l) => l.server.close()));
       live.clear();
       http.closeAllConnections?.();

@@ -246,3 +246,61 @@ describe('mcp hardening', () => {
     }
   });
 });
+
+describe('mcp startup', () => {
+  // A full store takes ~30 s to open plus its name index: longer than a client waits for initialize.
+  it('answers initialize and lists tools at once while the store is still opening; tool calls wait for it', async () => {
+    let release!: () => void;
+    const opened = new Promise<void>((r) => (release = r));
+    let opens = 0;
+    const h = await startMcp({
+      open: async () => {
+        opens++;
+        await opened;
+        return { engine, catalog };
+      },
+      transport: { http: 0 }, record: false, log: () => {}, readyWaitMs: 150,
+    });
+    try {
+      const c = new Client({ name: 't', version: '0' });
+      const t0 = performance.now();
+      await c.connect(new StreamableHTTPClientTransport(new URL(`${h.url}/mcp`)));
+      const { tools } = await c.listTools();
+      expect(performance.now() - t0).toBeLessThan(1000);
+      expect(tools.length).toBe(13);
+
+      const early = await c.callTool({ name: 'start', arguments: { label: 'Entity' } });
+      expect(early.isError).toBe(true);
+      expect(JSON.stringify(early.content)).toMatch(/still opening/);
+
+      release();
+      expect((await call(c, 'start', { label: 'Entity' })).ok).toBe(true);
+      const res = await c.readResource({ uri: 'ferrata://catalog' });
+      expect(JSON.stringify(res.contents)).toMatch(/Entity/);
+      expect(opens).toBe(1);
+      await c.close();
+    } finally {
+      await h.close();
+    }
+  });
+
+  it('a store that cannot open is reported on every tool call, and the server keeps answering', async () => {
+    const h = await startMcp({
+      open: async () => { throw new Error('store is held by another writer; rerun read-only or stop it'); },
+      transport: { http: 0 }, record: false, log: () => {}, readyWaitMs: 150,
+    });
+    try {
+      const c = new Client({ name: 't', version: '0' });
+      await c.connect(new StreamableHTTPClientTransport(new URL(`${h.url}/mcp`)));
+      for (let i = 0; i < 2; i++) {
+        const r = await c.callTool({ name: 'look', arguments: {} });
+        expect(r.isError).toBe(true);
+        expect(JSON.stringify(r.content)).toMatch(/another writer/);
+      }
+      expect((await c.listTools()).tools.length).toBe(13);
+      await c.close();
+    } finally {
+      await h.close();
+    }
+  });
+});
