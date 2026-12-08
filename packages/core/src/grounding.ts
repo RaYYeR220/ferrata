@@ -183,7 +183,7 @@ interface RelUse {
 interface KeyUse {
   target: Target;
   key: string;
-  literals: string[]; // string literals it is compared with via =, <> or IN
+  literals: string[]; // string literals it is compared with via = or IN (<> is a harmless query, never a violation)
   ref: string;
 }
 interface Pending {
@@ -358,27 +358,28 @@ function analyze(cypher: string, cat: Catalog, checkValues: boolean): { violatio
     // Property map { key: value, ... }: only when it opens with `key :` (or is empty); otherwise a subquery block.
     if (isP(t, '{')) {
       const first = toks[i + 1];
-      const isMap = isP(first, '}') || ((first?.k === 'word' || first?.k === 'str') && isP(toks[i + 2], ':'));
+      const isMap = isP(first, '}') || isP(first, '.') || ((first?.k === 'word' || first?.k === 'str') && isP(toks[i + 2], ':'));
       if (isMap) {
         const close = matching(toks, i);
         const owner = braceOwner.get(i);
         let k = i + 1;
         while (close > 0 && k < close) {
           const key = toks[k]!;
-          if (!isP(toks[k + 1], ':')) break;
-          skipColon.add(k + 1);
           let depth = 0;
-          let e = k + 2;
+          let e = k;
           for (; e < close; e++) {
             const x = toks[e]!;
             if (x.k === 'p' && OPENERS[x.v]) depth++;
             else if (x.k === 'p' && CLOSERS.has(x.v)) depth--;
             else if (depth === 0 && isP(x, ',')) break;
           }
-          if (owner) {
-            const v = toks.slice(k + 2, e);
-            const lit = v.length === 1 && v[0]!.k === 'str' ? [v[0]!.v] : [];
-            keyUses.push({ target: owner, key: key.v, literals: lit, ref: key.v });
+          if ((key.k === 'word' || key.k === 'str') && isP(toks[k + 1], ':')) {
+            skipColon.add(k + 1);
+            if (owner) {
+              const v = toks.slice(k + 2, e);
+              const lit = v.length === 1 && v[0]!.k === 'str' ? [v[0]!.v] : [];
+              keyUses.push({ target: owner, key: key.v, literals: lit, ref: key.v });
+            }
           }
           k = e + 1;
         }
@@ -401,7 +402,7 @@ function analyze(cypher: string, cat: Catalog, checkValues: boolean): { violatio
       const literals: string[] = [];
       const a = toks[i + 3];
       const b = toks[i + 4];
-      if ((isP(a, '=') || (isP(a, '<>'))) && b?.k === 'str' && !isP(toks[i + 5], '+')) literals.push(b.v);
+      if (isP(a, '=') && b?.k === 'str' && !isP(toks[i + 5], '+')) literals.push(b.v);
       else if (isWord(a, 'IN') && isP(b, '[')) {
         let k = i + 5;
         const lits: string[] = [];
@@ -412,7 +413,7 @@ function analyze(cypher: string, cat: Catalog, checkValues: boolean): { violatio
           k++;
         }
         if (pure) literals.push(...lits);
-      } else if (isP(toks[i - 1], '=') || isP(toks[i - 1], '<>')) {
+      } else if (isP(toks[i - 1], '=')) {
         if (toks[i - 2]?.k === 'str' && !isP(toks[i - 3], '+') && !isP(toks[i - 3], '.')) literals.push(toks[i - 2]!.v);
       }
       keyUses.push({ target: { kind: 'var', name: t.v }, key, literals, ref: `${t.v}.${key}` });

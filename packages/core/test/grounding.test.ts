@@ -51,7 +51,7 @@ RETURN count(DISTINCT e) AS n`;
     expect(checkGrounding("MATCH (e:Entity) WHERE e.jurisdiction IN ['BVI', 'XYZ'] RETURN e", cat).violations).toHaveLength(1);
     expect(checkGrounding("MATCH (e:Entity {jurisdiction: 'BVI'}) RETURN e", cat).ok).toBe(true);
     expect(checkGrounding("MATCH (e:Entity {jurisdiction: 'Nowhere'}) RETURN e", cat).ok).toBe(false);
-    expect(checkGrounding("MATCH (e:Entity) WHERE e.jurisdiction <> 'Nowhere' RETURN e", cat).ok).toBe(false);
+    expect(checkGrounding("MATCH (e:Entity) WHERE e.jurisdiction <> 'Nowhere' RETURN e", cat).ok).toBe(true);
     expect(checkGrounding("MATCH (e:Entity) WHERE e.jurisdiction = 'Nowhere' RETURN e", cat, { checkValues: false }).ok).toBe(true);
   });
 
@@ -100,6 +100,12 @@ RETURN o.name, e.name, a.address, ms ORDER BY e.name LIMIT 10`;
     const q3 = `MATCH p = (a:Entity)-[:similar]-(b:Entity) WHERE a.node_id < b.node_id RETURN count(p) AS c`;
     const q4 = `MATCH (e:Entity) WHERE COUNT { (e)<-[:officer_of]-() } > 1 AND e:Entity RETURN e.jurisdiction, e.incorporation_date`;
     for (const q of [q1, q2, q3, q4]) expect(checkGrounding(q, cat)).toEqual({ ok: true, violations: [] });
+  });
+
+  it('map projections are not label predicates', () => {
+    expect(checkGrounding('MATCH (e:Entity) RETURN e { .name, c: e.countries }', cat).violations.map((v) => v.kind)).toEqual(['prop_key']);
+    expect(checkGrounding('MATCH (e:Entity) RETURN e { .*, c: toLower(e.name) }', cat).ok).toBe(true);
+    expect(checkGrounding('MATCH (e:Entity) RETURN e { .name, c: e.jurisdiction }', cat).ok).toBe(true);
   });
 
   it('reports syntax problems', () => {
