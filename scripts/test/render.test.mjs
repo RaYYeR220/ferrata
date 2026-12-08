@@ -199,3 +199,21 @@ test('a run billed to a subscription shows its cost as such, not as a dollar amo
   assert.equal(small, '$0.004');
   assert.equal(run(root, '--check').code, 0);
 });
+
+test('a column may name a .v2 run: its numbers come from that run and its own JSONL', (t) => {
+  const root = fixture({ readme: '<!-- num:sv2.F.acc -->?<!-- /num -->|<!-- num:sv2.F.outcomes -->?<!-- /num -->|<!-- num:sv2.state -->?<!-- /num -->\n' });
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const summaryPath = join(root, 'eval/results/summary.json');
+  const s = JSON.parse(readFileSync(summaryPath, 'utf8'));
+  s.results['small-F.v2'] = { tier: 'small', method: 'F', split: 'test', models: ['m-small'], headline: metrics({ correct: 3, accuracy: 0.75, produced: 4, producedRate: 1, hallucinated: 0, hallucinationRate: 0 }) };
+  writeFileSync(summaryPath, JSON.stringify(s));
+  writeFileSync(join(root, 'eval/results/small-F.v2.jsonl'), jsonl(F_LINES.map((l) => ({ ...l, cypher: 'MATCH (n) RETURN n', error: undefined, outcome: 'answered' }))));
+  const facts = JSON.parse(readFileSync(join(root, 'scripts/facts.json'), 'utf8'));
+  facts.eval.columns.sv2 = { label: 'sv2', summary: 'eval/results/summary.json', runs: { T1: 'small-T1', F: 'small-F.v2' } };
+  writeFileSync(join(root, 'scripts/facts.json'), JSON.stringify(facts));
+  assert.equal(run(root).code, 0);
+  const [acc, outcomes, state] = readme(root).trim().split('|').map((x) => x.replace(/<!--[^>]*-->/g, ''));
+  assert.equal(acc, '75.0%');
+  assert.match(outcomes, /^4 of 4 produced a query/);
+  assert.equal(state, 'complete');
+});

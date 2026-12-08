@@ -59,6 +59,12 @@
     "label": "Strong",
     "summary": "eval/results/summary.json",
     "runs": { "T1": "strong-T1", "T2": "strong-T2", "F": "strong-F" }
+   },
+   "strongV2": {
+    "label": "Strong · v2",
+    "note": "Same model, caps and isolation as Strong; Ferrata's MCP server now carries the evaluated agent's own tool descriptions and serves its system prompt as the server instructions. The baselines do not use Ferrata's MCP server, so v2 compares against the same T1 and T2 runs.",
+    "summary": "eval/results/summary.json",
+    "runs": { "T1": "strong-T1", "T2": "strong-T2", "F": "strong-F.v2" }
    }
   }
  }
