@@ -7,7 +7,7 @@ import { ANSWER_SHAPE, SYSTEM_PROMPT, type LlmClient, type LlmTurn } from '@ferr
 import { T1_INSTRUCTION, loadT1Prompt } from '../src/methods/t1';
 import { T2_SYSTEM } from '../src/methods/t2';
 import { openFixture } from '../../packages/core/test/fixture/open';
-import { openBudget, runEval, type Candidate, type Method } from '../src/run';
+import { openBudget, resultsDir, runEval, runOutputs, type Candidate, type Method } from '../src/run';
 import { writeSummary } from '../src/report';
 import { veniceFetch } from '../src/llm';
 import { schemaFromCatalog } from '../src/methods/t2';
@@ -308,5 +308,15 @@ describe('writeSummary', () => {
     await writeSummary(res);
     expect(readFileSync(join(res, 'summary.json'), 'utf8')).toBe(first);
     expect(JSON.parse(first).generatedAt).toBe('2026-12-08T15:01:38.111Z');
+  });
+});
+
+describe('runOutputs', () => {
+  it('writes the committed runs by default and a scratch file with --out, never both', () => {
+    expect(runOutputs('F', false)).toEqual({ test: join(resultsDir(), 'small-F.jsonl'), train: join(resultsDir(), 'small-FR-train.jsonl') });
+    expect(runOutputs('T1', true).test).toBe(join(resultsDir(), 'small-T1-repeat.jsonl'));
+    const out = runOutputs('FR', false, join(dir, 'scratch', 'fr.jsonl'));
+    expect(out).toEqual({ test: join(dir, 'scratch', 'fr.jsonl'), train: join(dir, 'scratch', 'fr-train.jsonl') });
+    expect(runOutputs('F', false, 'rerun/f.jsonl').test).toBe(join(process.cwd(), 'rerun', 'f.jsonl'));
   });
 });

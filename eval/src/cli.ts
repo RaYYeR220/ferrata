@@ -4,6 +4,7 @@
 //   fetch-gold [--split test|train-sample|all]
 //   pilot [--store <dir>] [--fresh]
 //   run --tier small --method T1|T2|F|FR [--model <id>] [--record] [--store <dir>] [--fresh] [--repeat] [--limit <n>] [--ids a,b]
+//       [--out <file>]   a scratch re-run: write there, not over the committed eval/results run
 //   tune --iter <n> [--method F,T1]   (ruling R3: the fixed 30-question train subset only)
 //   report
 //   balance
@@ -17,7 +18,7 @@ import { fetchGold } from './gold';
 import { evalRoot, goldPath, loadQuestions, TUNE_SEED, TUNE_SIZE, tuningSubset, type Split } from './questions';
 import { loadT1Prompt } from './methods/t1';
 import type { GoldEntry, Question } from './types';
-import { budgetPath, CAP_USD, loadHeadline, openBudget, readBudgetFile, resultsDir, runEval, runPilot, SMALL_MODELS, type Candidate, type Method } from './run';
+import { budgetPath, CAP_USD, loadHeadline, openBudget, readBudgetFile, resultsDir, runEval, runOutputs, runPilot, SMALL_MODELS, type Candidate, type Method } from './run';
 import { writeSummary } from './report';
 import { veniceBalance, veniceKey, veniceLlm } from './llm';
 
@@ -124,6 +125,9 @@ async function run(args: string[]): Promise<number> {
   const record = has(args, '--record');
   if (record && !(method === 'F' || method === 'FR')) throw new Error('--record applies to F and FR');
   const repeat = has(args, '--repeat');
+  const outs = runOutputs(method, repeat, flag(args, '--out'));
+  mkdirSync(dirname(outs.test), { recursive: true });
+  console.log(`writing ${outs.test}${method === 'FR' && !repeat ? ` (train pass: ${outs.train})` : ''}`);
   const model = flag(args, '--model') ?? chosenModel();
   const key = veniceKey();
   const before = await balance(key, 'before', `run ${method}`);
@@ -138,7 +142,7 @@ async function run(args: string[]): Promise<number> {
     // Routes are learned on the train sample only: a walk is a win when it scores correct against the train gold.
     const train = await runEval({
       ...common, questions: pick(loadQuestions('train-sample'), args), gold: loadGold('train-sample'),
-      out: join(resultsDir(), 'small-FR-train.jsonl'), record: true, learn: true,
+      out: outs.train, record: true, learn: true,
     });
     stopped = train.some((c) => c.error === 'budget');
     console.log(`FR train pass: ${train.filter((c) => c.win).length} wins of ${train.length}`);
@@ -147,7 +151,7 @@ async function run(args: string[]): Promise<number> {
     const test = loadQuestions('test');
     const cands = await runEval({
       ...common, questions: repeat ? headlineFirst(test, REPEAT_N) : pick(test, args), gold: loadGold('test'),
-      out: join(resultsDir(), `small-${method}${repeat ? '-repeat' : ''}.jsonl`), record: record && !repeat,
+      out: outs.test, record: record && !repeat,
     });
     stopped = cands.some((c) => c.error === 'budget');
     console.log(`${method}: correct ${cands.filter((c) => c.correct).length}/${cands.length}, spent ${usd(cands.reduce((s, c) => s + c.usd, 0))}`);

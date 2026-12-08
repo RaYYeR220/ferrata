@@ -1,5 +1,5 @@
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import type { Budget, LlmClient } from '@ferrata/agent';
 import {
   checkGroundingVerified,
@@ -229,6 +229,22 @@ export async function runEval(o: RunOptions): Promise<Candidate[]> {
 // ---------------------------------------------------------------- sets and pilot
 
 export const resultsDir = (): string => join(evalRoot, 'results');
+
+/**
+ * Where `eval run` writes. By default the committed runs in eval/results (`--fresh` truncates them), which is how the
+ * reported runs were made. `out` (the `--out <file>` flag) sends a re-run to a scratch file instead, relative paths
+ * from the current directory; FR's train pass goes next to it as `<name>-train.jsonl`.
+ */
+export function runOutputs(method: Method, repeat: boolean, out?: string): { test: string; train: string } {
+  if (out) {
+    const test = resolve(out);
+    return { test, train: test.replace(/(\.jsonl)?$/i, '-train.jsonl') };
+  }
+  return {
+    test: join(resultsDir(), `small-${method}${repeat ? '-repeat' : ''}.jsonl`),
+    train: join(resultsDir(), 'small-FR-train.jsonl'),
+  };
+}
 export const budgetPath = (): string => join(evalRoot, '.cache', 'budget.json');
 export const SMALL_MODELS = ['llama-3.2-3b', 'qwen-4-35b-a3b'] as const;
 export const CAP_USD = 20;
