@@ -20,7 +20,7 @@ afterAll(() => {
 describe('native engine', () => {
   it('queries rows', async () => {
     const e = await openFixture();
-    // Brief asked for count(all Intermediary) === 2; the controller ruling adds a third, differently named one.
+    // The fixture has two Intermediaries named exactly 'MOSSACK FONSECA & CO.' and a third, differently named one.
     const r = await e.query('MATCH (n:Intermediary {name: $n}) RETURN count(n) AS c', { n: 'MOSSACK FONSECA & CO.' });
     expect(r.columns).toEqual(['c']);
     expect(r.rows[0]?.c).toBe(2);
