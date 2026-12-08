@@ -1,4 +1,4 @@
-import { capAnswer, type Budget, type LlmClient } from '@ferrata/agent';
+import { ANSWER_SHAPE, capAnswer, type Budget, type LlmClient } from '@ferrata/agent';
 import type { Catalog, Engine, QueryResult } from '@ferrata/core';
 import { errText, normalizeResult } from '../exec';
 import { maskLiterals } from '../score';
@@ -15,6 +15,7 @@ export const T2_SYSTEM = [
     'read_cypher runs one read-only Cypher statement and returns at most 50 rows, or the error.',
   `You may make at most ${T2_MAX_TOOL_CALLS} tool calls.`,
   'Finish by replying with the one Cypher statement that answers the question, in a ```cypher fenced block.',
+  ANSWER_SHAPE,
 ].join('\n');
 
 const LIMIT_REACHED = `The limit of ${T2_MAX_TOOL_CALLS} tool calls is reached. Reply now with the final Cypher statement in a \`\`\`cypher fenced block.`;

@@ -2,6 +2,7 @@ Generate Cypher statement to query a graph database.
 Use only the provided relationship types and properties in the schema.
 Do not use any other relationship types or properties that are not provided.
 Reply with exactly one Cypher statement in a ```cypher fenced block.
+Return whole nodes when the question asks for entities, officers, intermediaries or addresses; return a property only when the question names that property; keep every matching row unless the question asks for distinct/unique values or a count.
 
 Schema:
 Node properties:

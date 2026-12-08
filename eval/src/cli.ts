@@ -4,15 +4,18 @@
 //   fetch-gold [--split test|train-sample|all]
 //   pilot [--store <dir>] [--fresh]
 //   run --tier small --method T1|T2|F|FR [--model <id>] [--record] [--store <dir>] [--fresh] [--repeat] [--limit <n>] [--ids a,b]
+//   tune --iter <n> [--method F,T1]   (ruling R3: the fixed 30-question train subset only)
 //   report
 //   balance
 // The small tier calls Venice (VENICE_API_KEY) under the shared $20 cap kept in eval/.cache/budget.json.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { DEFAULT_PRICES } from '@ferrata/agent';
+import { createHash } from 'node:crypto';
+import { cursorTools, DEFAULT_PRICES, SYSTEM_PROMPT } from '@ferrata/agent';
 import { loadCatalog, type Catalog, type Engine } from '@ferrata/core';
 import { fetchGold } from './gold';
-import { evalRoot, goldPath, loadQuestions, type Split } from './questions';
+import { evalRoot, goldPath, loadQuestions, TUNE_SEED, TUNE_SIZE, tuningSubset, type Split } from './questions';
+import { loadT1Prompt } from './methods/t1';
 import type { GoldEntry, Question } from './types';
 import { budgetPath, CAP_USD, loadHeadline, openBudget, readBudgetFile, resultsDir, runEval, runPilot, SMALL_MODELS, type Candidate, type Method } from './run';
 import { writeSummary } from './report';
@@ -143,7 +146,7 @@ async function run(args: string[]): Promise<number> {
   if (!stopped) {
     const test = loadQuestions('test');
     const cands = await runEval({
-      ...common, questions: repeat ? test.slice(0, REPEAT_N) : pick(test, args), gold: loadGold('test'),
+      ...common, questions: repeat ? headlineFirst(test, REPEAT_N) : pick(test, args), gold: loadGold('test'),
       out: join(resultsDir(), `small-${method}${repeat ? '-repeat' : ''}.jsonl`), record: record && !repeat,
     });
     stopped = cands.some((c) => c.error === 'budget');
@@ -154,6 +157,55 @@ async function run(args: string[]): Promise<number> {
   console.log(`this process spent ${usd(budget.spent())}; shared total ${usd(budget.totalSpent())}; Venice delta ${before != null && after != null ? usd(before - after) : 'n/a'}`);
   await engine.close();
   return stopped ? 3 : 0;
+}
+
+/** The variance repeat runs the first N headline questions. */
+function headlineFirst(test: Question[], n: number): Question[] {
+  const head = loadHeadline('test');
+  return test.filter((q) => head.has(q.id)).slice(0, n);
+}
+
+const sha = (s: string) => createHash('sha256').update(s).digest('hex').slice(0, 16);
+
+/** Ruling R3: run F (and T1 once) on the fixed 30-question train subset; never touches test questions. */
+async function tune(args: string[]): Promise<number> {
+  const iter = flag(args, '--iter');
+  if (!iter) throw new Error('--iter <n> is required');
+  const methods = (flag(args, '--method') ?? 'F').split(',') as Method[];
+  if (!methods.every((m) => m === 'F' || m === 'T1')) throw new Error('tune runs F and/or T1');
+  const model = flag(args, '--model') ?? chosenModel();
+  const key = veniceKey();
+  const before = await balance(key, 'before', `tune ${iter}`);
+  const budget = openBudget(budgetPath(), CAP_USD);
+  const gold = loadGold('train-sample');
+  const questions = tuningSubset(loadQuestions('train-sample'), new Set(gold.filter((g) => g.status === 'ok').map((g) => g.id)));
+  const dir = join(resultsDir(), 'tuning');
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(
+    join(dir, 'subset.json'),
+    JSON.stringify({ rule: 'train-sample questions with gold status ok, sorted by id, seededSample(n, seed) (mulberry32 Fisher-Yates)', seed: TUNE_SEED, size: TUNE_SIZE, ids: questions.map((q) => q.id) }, null, 1) + '\n',
+  );
+  const { engine, catalog } = await openStore(resolve(flag(args, '--store') ?? join(evalRoot, '..', 'stores', 'offshoreleaks')), true);
+  for (const method of methods) {
+    const llm = veniceLlm({ model, apiKey: key, toolChoice: method === 'F' ? 'required' : 'auto' });
+    const cands = await runEval({
+      tier: 'small', method, questions, gold, engine, catalog, llm, budget, record: false, resume: !has(args, '--fresh'),
+      out: join(dir, `${method}-iter${iter}.jsonl`), onCandidate: progress,
+    });
+    const scored = cands.filter((c) => c.reason !== 'unverifiable' && c.error !== 'budget');
+    const row = {
+      at: new Date().toISOString(), iter: Number(iter), method, model, questions: cands.length, scored: scored.length,
+      correct: scored.filter((c) => c.correct).length, accuracy: scored.length ? scored.filter((c) => c.correct).length / scored.length : null,
+      answered: cands.filter((c) => c.cypher).length, usd: cands.reduce((s, c) => s + c.usd, 0),
+      promptSha: method === 'F' ? sha(SYSTEM_PROMPT + JSON.stringify(cursorTools({ routes: false }))) : sha(loadT1Prompt()),
+    };
+    appendFileSync(join(dir, 'iterations.jsonl'), JSON.stringify(row) + '\n');
+    console.log(`TUNE iter ${iter} ${method}: train accuracy ${row.correct}/${row.scored}, produced ${row.answered}/${row.questions}, ${usd(row.usd)}`);
+  }
+  const after = await balance(key, 'after', `tune ${iter}`);
+  console.log(`this process spent ${usd(budget.spent())}; Venice delta ${before != null && after != null ? usd(before - after) : 'n/a'}`);
+  await engine.close();
+  return 0;
 }
 
 async function main(argv: string[]): Promise<number> {
@@ -173,6 +225,8 @@ async function main(argv: string[]): Promise<number> {
       return pilot(rest);
     case 'run':
       return run(rest);
+    case 'tune':
+      return tune(rest);
     case 'report':
       await writeSummary(resultsDir());
       console.log(`-> ${join(resultsDir(), 'summary.json')}`);

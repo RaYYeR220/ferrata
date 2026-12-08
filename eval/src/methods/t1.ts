@@ -1,15 +1,16 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { Budget, LlmClient } from '@ferrata/agent';
+import { ANSWER_SHAPE, type Budget, type LlmClient } from '@ferrata/agent';
 import { evalRoot } from '../questions';
 import { extractCypher, Meter, methodError, type MethodOutput } from './common';
 
-/** Neo4j's text2cypher instruction, plus the one line that asks for a fenced block so the query can be read back. */
+/** Neo4j's text2cypher instruction, a line asking for a fenced block (so the query can be read back), and the shared answer-shape line (R2). */
 export const T1_INSTRUCTION = [
   'Generate Cypher statement to query a graph database.',
   'Use only the provided relationship types and properties in the schema.',
   'Do not use any other relationship types or properties that are not provided.',
   'Reply with exactly one Cypher statement in a ```cypher fenced block.',
+  ANSWER_SHAPE,
 ].join('\n');
 export const T1_QUESTION_SLOT = '{question}';
 const MAX_TOKENS = 800;

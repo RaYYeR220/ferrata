@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { parquetReadObjects } from 'hyparquet';
 import { compressors } from 'hyparquet-compressors';
 import type { Question } from '../src/types';
+import { seededSample } from '../src/questions';
 
 export const DATASET_SHA = 'd88b8a7d477c8c1809218f6c566bd31f1ad1e504';
 export const ALIAS = 'neo4jlabs_demo_db_offshoreleaks';
@@ -23,28 +24,7 @@ export function unescapeCypher(s: string): string {
   return s.replace(/\\n/g, '\n').replace(/\\"/g, '"');
 }
 
-/** mulberry32: small deterministic 32-bit PRNG. */
-export function mulberry32(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-/** Fisher-Yates over the id-sorted list with mulberry32(seed); first n items, re-sorted by id. */
-export function seededSample<T extends { id: string }>(items: T[], n: number, seed: number): T[] {
-  const arr = [...items].sort((a, b) => (a.id < b.id ? -1 : 1));
-  const rnd = mulberry32(seed);
-  for (let i = arr.length - 1; i > 0; i--) {
-    const j = Math.floor(rnd() * (i + 1));
-    [arr[i], arr[j]] = [arr[j]!, arr[i]!];
-  }
-  return arr.slice(0, n).sort((a, b) => (a.id < b.id ? -1 : 1));
-}
+export { mulberry32, seededSample } from '../src/questions';
 
 async function load(split: string, cacheDir: string): Promise<Question[]> {
   mkdirSync(cacheDir, { recursive: true });

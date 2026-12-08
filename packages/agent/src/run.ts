@@ -26,13 +26,19 @@ export interface AgentResult {
   error?: string;
 }
 
+/** The answer-shape instruction every eval method shares, word for word (ruling R2 in eval/questions/SOURCE.md). */
+export const ANSWER_SHAPE =
+  'Return whole nodes when the question asks for entities, officers, intermediaries or addresses; return a property only when the question names that property; keep every matching row unless the question asks for distinct/unique values or a count.';
+
 export const SYSTEM_PROMPT = `You explore a graph database one step at a time with the tools provided. You never write queries.
 
 Every turn you see the goal, the steps taken so far, the current walk and the result of your last step. Call exactly one tool.
 
 How a walk goes: find a node by name, or start from a label. Then focus on a node, hop along a relationship, and filter by properties, using only values the menus show. A refused step explains why and offers real alternatives; take one. Use look to see the current position again, and back to undo a step.
 
-When the walk holds exactly what the question asks about, call answer and say what to return: a count, a list of names, or other properties. Variables are named in the walk, for example e1. Always finish with answer. Never reply with plain text.`;
+When the walk holds exactly what the question asks about, call answer and say what to return: a count, a list of names, or other properties. Variables are named in the walk, for example e1. Always finish with answer. Never reply with plain text.
+
+${ANSWER_SHAPE}`;
 
 const MAX_RESULT_CHARS = 6500;
 const MAX_TOKENS = 800;

@@ -3,7 +3,9 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'no
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildCatalog, type Catalog, type Engine } from '@ferrata/core';
-import type { LlmClient, LlmTurn } from '@ferrata/agent';
+import { ANSWER_SHAPE, SYSTEM_PROMPT, type LlmClient, type LlmTurn } from '@ferrata/agent';
+import { T1_INSTRUCTION, loadT1Prompt } from '../src/methods/t1';
+import { T2_SYSTEM } from '../src/methods/t2';
 import { openFixture } from '../../packages/core/test/fixture/open';
 import { openBudget, runEval, type Candidate, type Method } from '../src/run';
 import { writeSummary } from '../src/report';
@@ -207,6 +209,16 @@ describe('extractCypher', () => {
     expect(extractCypher('```python\nprint(1)\n```')).toBeNull();
     expect(extractCypher('The answer is 5.')).toBeNull();
     expect(extractCypher(null)).toBeNull();
+  });
+});
+
+describe('answer shape (R2)', () => {
+  it('the same sentence ends the T1 instruction, the T2 system prompt and the agent system prompt', () => {
+    expect(ANSWER_SHAPE).toMatch(/^Return whole nodes when the question asks for entities/);
+    expect(T1_INSTRUCTION.endsWith(ANSWER_SHAPE)).toBe(true);
+    expect(T2_SYSTEM.endsWith(ANSWER_SHAPE)).toBe(true);
+    expect(SYSTEM_PROMPT.includes(ANSWER_SHAPE)).toBe(true);
+    expect(loadT1Prompt()).toContain(ANSWER_SHAPE);
   });
 });
 
