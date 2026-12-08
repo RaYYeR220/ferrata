@@ -1,32 +1,43 @@
 /*
- * Design tokens. The workbench reads colour, type, radius, spacing and motion only from these variables,
- * so an art direction re-skins it by replacing this file (or overriding :root) without touching components.
- * Neutral chassis: hairlines, no shadows, one accent, one refusal red.
+ * Design tokens, shared by the landing and the workbench. Components read colour, type, radius, spacing and
+ * motion only from these variables, so the art direction lives here.
+ * One visual language: a warm near-black ground, ink in four strengths, hairlines instead of shadows, one amber
+ * accent, a refusal red that is never the accent, Readex Pro for display and UI, JetBrains Mono for data only.
+ * Radius identity: sharp 2px everywhere, full pills only on buttons and chips.
+ * Every text colour below clears 4.5:1 on --c-bg, --c-surface and --c-sunken.
  */
 :root {
-  /* colour */
-  --c-bg: #fafaf8;
-  --c-surface: #ffffff;
-  --c-sunken: #f3f3f0;
-  --c-fg: #121212;
-  --c-fg-2: #45453f;
-  --c-muted: #86867e;
-  --c-hairline: #e3e3de;
-  --c-hairline-strong: #c9c9c2;
-  --c-accent: #2347c5;
-  --c-accent-ink: #ffffff;
-  --c-accent-soft: #eef1fb;
-  --c-refuse: #c4271f;
-  --c-refuse-soft: #fcefee;
-  --c-ok: #2c7a3f;
-  --c-ok-soft: #edf6ef;
-  --c-pending: #b3b3aa;
-  --c-bar: #2347c5;
+  color-scheme: dark;
+
+  /* colour: ground and surfaces */
+  --c-bg: #0d0c0a;
+  --c-surface: #131210;
+  --c-sunken: #191815;
+  --c-raised: #1e1c18;
+  /* ink: 100 / 78 / 58 (muted, still 5.3:1 on --c-sunken) */
+  --c-fg: #f1ece3;
+  --c-fg-2: #c0bbb3;
+  --c-muted: #938f88;
+  /* hairlines (10% / 18% ink, solid so they read the same on every surface) */
+  --c-hairline: #24221e;
+  --c-hairline-strong: #36332e;
+  /* accent: amber, used sparingly; ink on accent is the ground */
+  --c-accent: #f5a524;
+  --c-accent-deep: #c98212;
+  --c-accent-ink: #0d0c0a;
+  --c-accent-soft: #2a200e;
+  /* refusal: red dot + struck text, never the accent */
+  --c-refuse: #ef5a5f;
+  --c-refuse-soft: #2b1314;
+  --c-ok: #62c08f;
+  --c-ok-soft: #13241b;
+  --c-pending: #5e5a54;
+  --c-bar: #a8741d;
 
   /* type */
-  --f-ui: 'Inter', 'Inter Variable', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', sans-serif;
+  --f-ui: 'Readex Pro', 'Readex Pro Fallback', ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   --f-display: var(--f-ui);
-  --f-mono: 'JetBrains Mono', 'Geist Mono', ui-monospace, 'SF Mono', 'Cascadia Mono', Menlo, Consolas, monospace;
+  --f-mono: 'JetBrains Mono', ui-monospace, 'SF Mono', 'Cascadia Mono', Menlo, Consolas, monospace;
   --fs-2xs: 10.5px;
   --fs-xs: 11.5px;
   --fs-sm: 12.5px;
@@ -34,15 +45,17 @@
   --fs-lg: 16px;
   --fs-xl: 22px;
   --fs-2xl: 34px;
+  --fw-light: 300;
   --fw-regular: 400;
   --fw-medium: 500;
   --fw-strong: 600;
   --lh: 1.45;
   --tracking-caps: 0.06em;
+  --tracking-display: -0.035em;
 
   /* shape and space */
-  --radius-sm: 3px;
-  --radius: 5px;
+  --radius-sm: 2px;
+  --radius: 2px;
   --radius-pill: 999px;
   --hair: 1px;
   --s1: 4px;
