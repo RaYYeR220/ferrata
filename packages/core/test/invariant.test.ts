@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { buildCatalog, Cursor, frontierCypher, isWholeLabel, lastVar, type Catalog, type Engine, type Menu, type StepResult } from '@ferrata/core';
+import { buildCatalog, Cursor, frontierCypher, isWholeLabel, lastVar, checkGrounding, type Catalog, type Engine, type Menu, type StepResult } from '@ferrata/core';
 import { openFixture } from './fixture/open';
 
 let engine: Engine;
@@ -50,7 +50,7 @@ async function exists(pattern: NonNullable<ReturnType<Cursor['state']>['pattern'
 
 /**
  * Seeded random walks whose every move is read off the current menu. After every accepted step:
- * (a) the frontier exists (LIMIT 1), and the compiled count matches the menu's size, or exceeds it
+ * (b) checkGrounding(state().cypher) is ok. (a) the frontier exists (LIMIT 1), and the compiled count matches the menu's size, or exceeds it
  * when the menu says sizeCapped. Refused steps leave the pattern unchanged.
  */
 async function walks(n: number, seed: number, opts: ConstructorParameters<typeof Cursor>[2]) {
@@ -90,6 +90,9 @@ async function walks(n: number, seed: number, opts: ConstructorParameters<typeof
       if (res.menu.at.sizeCapped) expect(count).toBeGreaterThan(res.menu.at.size);
       else expect(res.menu.at.size).toBe(count);
       expect(after.frontier).toBe(res.menu.at.size);
+      // (b) the compiled Cypher is grounded in the catalog.
+      const g = checkGrounding(after.cypher!, cat);
+      expect(g.violations).toEqual([]);
       expect(res.menu.at.label).toBe(lastVar(after.pattern!).label);
       expect(JSON.stringify(res.menu).length).toBeLessThanOrEqual(6000);
       menu = res.menu;
@@ -115,6 +118,4 @@ describe('compile invariant', () => {
     expect(sampled).toBeGreaterThan(20);
   }, 120_000);
 
-  // Task 6 adds checkGrounding; enable this then.
-  it.todo('(b) checkGrounding(state().cypher) returns ok:true after every accepted step');
 });
