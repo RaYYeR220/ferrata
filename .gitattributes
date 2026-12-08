@@ -1,0 +1,5 @@
+* text=auto eol=lf
+*.parquet binary
+*.onnx binary
+stores/** binary
+models/** binary
