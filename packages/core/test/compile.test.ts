@@ -92,4 +92,27 @@ describe('compile', () => {
     const res = await engine.query(cypher, params);
     expect(Object.values(res.rows[0] ?? {})).toEqual([3]);
   });
+
+  it('default return without an answer is pinned', () => {
+    expect(compile(canonical()).cypher.split(String.fromCharCode(10)).pop()).toBe('RETURN e1.node_id AS e1_node_id');
+  });
+
+  it('rejects bad aliases, collisions, ranges and empty returns', () => {
+    const e1 = { v: 'e1' };
+    expect(() => compile(canonical(), { return: [{ ...e1, agg: 'count' }, { ...e1, agg: 'count', distinct: true }] })).toThrow(/duplicate/);
+    expect(() => compile(canonical(), { return: [{ ...e1, key: 'first name' }, { ...e1, key: 'first_name' }] })).toThrow(/duplicate/);
+    expect(() => compile(canonical(), { return: [{ ...e1, agg: 'count', as: 'e1_node_id' }, { ...e1, key: 'node_id' }] })).toThrow(/duplicate/);
+    expect(() => compile(canonical(), { return: [{ ...e1, as: 'a b' }] })).toThrow(/invalid alias/);
+    expect(() => compile(canonical(), { return: [e1], orderBy: [{ item: 3 }] })).toThrow(/out of range/);
+    expect(() => compile(canonical(), { return: [] })).toThrow();
+  });
+
+  it('rejects non-whitelisted op, agg, dir and bad variable names', () => {
+    const bad = (mut: (p: Pattern) => void) => { const p = canonical(); mut(p); return () => compile(p); };
+    expect(bad((p) => { p.anchor.filters[0]!.op = '= 1 OR 1=1 //' as never; })).toThrow(/operator/);
+    expect(bad((p) => { p.hops[0]!.dir = 'sideways' as never; })).toThrow(/direction/);
+    expect(bad((p) => { p.anchor.v = 'i0) DETACH DELETE (x'; })).toThrow(/variable/);
+    expect(bad((p) => { p.hops[0]!.r = 'r1]-()'; })).toThrow(/variable/);
+    expect(() => compile(canonical(), { return: [{ v: 'e1', agg: 'drop' as never }] })).toThrow(/aggregate/);
+  });
 });

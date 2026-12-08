@@ -12,6 +12,26 @@ function alias(name: string): string {
   return name;
 }
 
+function varName(name: string, what: string): string {
+  if (typeof name !== 'string' || !IDENT.test(name)) throw new Error(`invalid ${what}: ${String(name)}`);
+  return name;
+}
+
+const OPS: ReadonlySet<string> = new Set(['=', '<>', 'IN', 'CONTAINS', 'STARTS WITH', '>', '>=', '<', '<=', 'IS NULL', 'IS NOT NULL']);
+const AGGS: ReadonlySet<string> = new Set(['count', 'collect', 'min', 'max', 'sum', 'avg']);
+
+function checkPattern(p: Pattern): void {
+  varName(p.anchor.v, 'variable');
+  const seen = new Set([p.anchor.v]);
+  for (const h of p.hops) {
+    if (h.dir !== 'out' && h.dir !== 'in') throw new Error(`invalid direction: ${String(h.dir)}`);
+    for (const name of [varName(h.r, 'relationship variable'), varName(h.target.v, 'variable')]) {
+      if (seen.has(name)) throw new Error(`duplicate variable: ${name}`);
+      seen.add(name);
+    }
+  }
+}
+
 class Params {
   readonly values: Record<string, unknown> = {};
   add(value: unknown): string {
@@ -22,6 +42,7 @@ class Params {
 }
 
 function filterSql(owner: string, f: Filter, params: Params): string {
+  if (!OPS.has(f.op)) throw new Error(`invalid operator: ${String(f.op)}`);
   const lhs = `${owner}.${ident(f.key)}`;
   if (f.op === 'IS NULL' || f.op === 'IS NOT NULL') return `${lhs} ${f.op}`;
   if (f.op === 'IN' && !Array.isArray(f.value)) throw new Error('IN needs an array value');
@@ -50,23 +71,33 @@ function matchWhere(p: Pattern, params: Params): { match: string; where: string 
 }
 
 function itemExpr(it: ReturnItem): { expr: string; as: string } {
+  varName(it.v, 'return variable');
+  if (it.agg !== undefined && !AGGS.has(it.agg)) throw new Error(`invalid aggregate: ${String(it.agg)}`);
   const base = it.key ? `${it.v}.${ident(it.key)}` : it.v;
   const baseName = it.key ? `${it.v}_${it.key}` : it.v;
   const expr = it.agg ? `${it.agg}(${it.distinct ? 'DISTINCT ' : ''}${base})` : base;
-  const name = it.as ?? (it.agg ? `${it.agg}_${baseName}` : baseName);
-  return { expr, as: alias(name.replace(/[^A-Za-z0-9_]/g, '_')) };
+  if (it.as !== undefined) return { expr, as: alias(it.as) };
+  return { expr, as: alias((it.agg ? `${it.agg}_${baseName}` : baseName).replace(/[^A-Za-z0-9_]/g, '_')) };
 }
 
 function assemble(match: string, where: string, tail: string[]): string {
   return [match, where, ...tail].filter((l) => l.length > 0).join('\n');
 }
 
+/** Without an AnswerSpec the query ends `RETURN <last>.node_id AS <last>_node_id`. */
 export function compile(p: Pattern, a?: AnswerSpec): { cypher: string; params: Record<string, unknown> } {
+  checkPattern(p);
+  if (a && a.return.length === 0) throw new Error('answer needs at least one return item');
   const params = new Params();
   const { match, where } = matchWhere(p, params);
   const last = lastVar(p).v;
-  const items = a && a.return.length ? a.return : [{ v: last, key: 'node_id' } as ReturnItem];
+  const items = a ? a.return : [{ v: last, key: 'node_id' } as ReturnItem];
   const rendered = items.map(itemExpr);
+  const aliases = new Set<string>();
+  for (const r of rendered) {
+    if (aliases.has(r.as)) throw new Error(`duplicate return alias: ${r.as}`);
+    aliases.add(r.as);
+  }
   const tail = [`RETURN ${a?.distinct ? 'DISTINCT ' : ''}${rendered.map((r) => `${r.expr} AS ${r.as}`).join(', ')}`];
   if (a?.orderBy?.length) {
     const parts = a.orderBy.map((o) => {
@@ -84,6 +115,7 @@ export function compile(p: Pattern, a?: AnswerSpec): { cypher: string; params: R
 }
 
 export function frontierCypher(p: Pattern): { cypher: string; params: Record<string, unknown> } {
+  checkPattern(p);
   const params = new Params();
   const { match, where } = matchWhere(p, params);
   const last = lastVar(p).v;
