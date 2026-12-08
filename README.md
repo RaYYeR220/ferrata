@@ -1,0 +1,274 @@
+# Ferrata
+
+**A graph-walking cursor for AI agents over Relate: instead of writing Cypher, the agent picks every step from a menu the store serves, so it cannot invent schema or values; the walk compiles to one parameterised Cypher query and can be recorded in the same store, linked to the data it touched.**
+
+Live demo, no install: <!-- num:links.pagesApp.link -->[https://rayyer220.github.io/ferrata/app/](https://rayyer220.github.io/ferrata/app/)<!-- /num --> · Review in 5 minutes: [JUDGES.md](JUDGES.md) · Every claim and its evidence: [CLAIMS.md](CLAIMS.md) · Rubric map: [CHALLENGE_CHECKLIST.md](CHALLENGE_CHECKLIST.md)
+
+<!-- Numbers sit between num markers and are filled from the data by `node scripts/render-docs.mjs`; `--check` fails when one is stale. -->
+
+## Use case
+
+An investigative journalist has a leak on a laptop: companies, the people behind them, the firms that set them up, their addresses. The data is sensitive, so it stays offline and gets questioned with a small or local model, by someone who does not write Cypher.
+
+Asking a model to write Cypher over that graph fails quietly, in two ways:
+
+- **It guesses values.** Entities store their jurisdiction as `'BVI'`, not `'British Virgin Islands'`. A query with the guessed value runs, returns nothing, and an empty result reads like an answer.
+- **It picks the wrong node.** In the ICIJ Offshore Leaks graph, <!-- num:story.namesakes -->37<!-- /num --> nodes have names starting with "MOSSACK FONSECA", and <!-- num:story.exact -->2<!-- /num --> are named exactly `MOSSACK FONSECA & CO.`. The Panama one is the intermediary of <!-- num:story.panamaEdges -->4,364<!-- /num --> companies (`intermediary_of` edges); the other, of <!-- num:story.otherEdges -->1<!-- /num -->. A query that matches `{name: 'MOSSACK FONSECA & CO.'}` and takes `LIMIT 1` can land on either.
+
+Ferrata hands the model (or you, in the workbench) a cursor instead of a query box. At every step the store serves a menu of what really exists: relationship types by direction and target label with counts, property values with counts, and sample nodes. The cursor accepts only choices from that menu. A guess is refused, with the real alternative:
+
+> <!-- num:story.refusal -->Entity has no jurisdiction 'British Virgin Islands'. 'British Virgin Islands' is a value of jurisdiction_description; those nodes have jurisdiction 'BVI'. Real values: 'BVI' (1372). Try filter('jurisdiction', '=', 'BVI').<!-- /num -->
+
+The question *"<!-- num:story.question -->Who holds the shares in Mossack Fonseca’s BVI shelf companies?<!-- /num -->"*, walked step by step:
+
+| Step | What the store offers | Frontier after the step |
+|---|---|---|
+| `find('MOSSACK FONSECA & CO.')` | every exact namesake with its degree, so the walker chooses | — |
+| `focus(<the Panama node>)` | one real node | <!-- num:story.sizes.1 -->1<!-- /num --> Intermediary |
+| `hop('intermediary_of', 'out')` | `intermediary_of → Entity`, with counts | <!-- num:story.sizes.2 -->4,364<!-- /num --> Entities |
+| `filter('jurisdiction', '=', 'BVI')` | the jurisdiction facet of those companies | <!-- num:story.sizes.3 -->1,372<!-- /num --> |
+| `filter('status', '=', 'Shelf company')` | the status facet of what is left | <!-- num:story.sizes.4 -->612<!-- /num --> |
+| `hop('officer_of', 'in')` | `officer_of ← Officer` | <!-- num:story.sizes.5 -->3<!-- /num --> Officers |
+| `answer(...)` | rows, the compiled query and its PROFILE | |
+
+The walk compiles to one statement, exactly as the compiler emits it, with every value as a parameter (<!-- num:story.params -->`$p0 = 'MOSSACK FONSECA & CO.'`, `$p1 = 'Panama'`, `$p2 = 'BVI'`, `$p3 = 'Shelf company'`<!-- /num -->):
+
+<!-- num:story.cypher -->
+```cypher
+MATCH (i0:Intermediary)-[r1:intermediary_of]->(e1:Entity)<-[r2:officer_of]-(o2:Officer)
+WHERE i0.name = $p0 AND i0.countries = $p1 AND e1.jurisdiction = $p2 AND e1.status = $p3
+RETURN o2.name AS o2_name, count(DISTINCT e1) AS count_e1
+ORDER BY count_e1 DESC, o2_name
+LIMIT 50
+```
+<!-- /num -->
+
+The answer: <!-- num:story.officers -->FIRST SHAREHOLDERS LIMITED (363), CUSTODIAN LTD. (5) and CONSTANT LTD. (1)<!-- /num -->, each with the number of those shelf companies it is recorded as shareholder of.
+
+Why this data: the Panama Papers graph is the best-known investigative use of a graph database, and Neo4j publishes a text-to-Cypher benchmark written for exactly this database, so the approach can be measured against writing Cypher (see [Results](#results)).
+
+## How it uses Relate
+
+**Mode: directory.** `stores/offshoreleaks/` is a Relate <!-- num:relate.version -->1.5.0<!-- /num --> directory store (native directory layout: Parquet parts, a manifest and a WAL), committed to this repository. `stores/offshoreleaks-slice/` is a smaller directory store cut from it.
+
+### Why this mode
+
+- **The whole graph fits in git as is.** The full store is <!-- num:store.mb -->171.0 MB<!-- /num --> of Parquet in <!-- num:store.parts -->12<!-- /num --> parts, the largest <!-- num:store.maxPartMb -->30.3 MB<!-- /num -->. A single `.rl` file would put the whole graph in one file, past GitHub's 100 MB per-file limit; the directory layout keeps every file small, so a plain `git clone` brings the graph, with no LFS and no download step.
+- **Many readers beside one writer.** Ferrata opens the store read-only for everything except building it and recording walks. The one process that records (any Ferrata command run with `--record`, such as `ferrata mcp --record`) is the store's single writer, and read-only openers keep working next to it: the workbench, the eval, or `relate query --read-only=live`, which follows the writer's commits. A `.rl` file opens only while no writer holds it.
+- **A fresh clone opens.** The WAL segment and the lock files are part of the store and are committed with it, so the clone opens read-only without a rebuild, and read-only opens never write to it.
+
+### What the graph models
+
+**The data:** the ICIJ Offshore Leaks Database (Panama, Paradise and Pandora Papers, Bahamas Leaks, Offshore Leaks), <!-- num:store.nodes -->1,969,309<!-- /num --> nodes and <!-- num:store.rels -->3,273,524<!-- /num --> relationships, pulled with `relate pull` from Neo4j's public demo server.
+
+| Label | A node is |
+|---|---|
+| `Entity` | an offshore company, trust or fund: `jurisdiction`, `status`, incorporation and inactivation dates, `service_provider`, … |
+| `Officer` | a person or company with a role in an entity |
+| `Intermediary` | the law firm, bank or agent that set an entity up |
+| `Address` | a registered address |
+| `Other` | other records from the leaks |
+
+| Relationship | Means |
+|---|---|
+| `(:Officer)-[:officer_of]->(:Entity)` | a role, in `link` ("shareholder of", "director of", …), with `start_date` and `end_date` |
+| `(:Intermediary)-[:intermediary_of]->(:Entity)` | the intermediary set up or served the entity |
+| `registered_address` | a node and its `Address` |
+| `same_name_as`, `similar`, `same_as`, `same_company_as`, `same_id_as`, `similar_company_as`, `probably_same_officer_as`, `same_address_as`, `same_intermediary_as`, `connected_to`, `underlying` | ICIJ's own links between likely duplicates and related records |
+
+**Ferrata's own nodes, in the same store:**
+
+```
+(:FerrataCatalog)-[:HAS]->(:FLabel {name, count})
+                 -[:HAS]->(:FRelType {type, from, to, count})          one per (type, start label, end label) present
+                 -[:HAS]->(:FProp {owner, key, kind, fill, top, …})     enum values with counts, examples for text
+(:Walk {goal, method, model, outcome, cypher, params, steps, ms, …})
+   -[:STEP {i}]->(:Step {op, args, ok, refused, frontier, ms})-[:SAW]->(data node)
+   -[:ANSWERED_WITH]->(data node)
+   -[:FOLLOWED]->(:Route {signature, template, goal, goalEmbedding, uses, wins})
+VECTOR INDEX route_goal ON Route.goalEmbedding    384-d, embedded locally with all-MiniLM-L6-v2
+```
+
+The catalog is built once by `ferrata build`; the cursor reads it for menus and for checking every step. The ledger is connected context: each walk points at the data nodes it passed through and the nodes it answered with, so walks can be queried like the data. For example, which intermediaries agents walk through most:
+
+```cypher
+MATCH (w:Walk)-[:STEP]->(:Step)-[:SAW]->(i:Intermediary)
+RETURN i.name AS intermediary, count(DISTINCT w) AS walks
+ORDER BY walks DESC LIMIT 10
+```
+
+A walk that answered becomes a `Route` (its compiled template, values as holes). `routes()` recalls up to three confirmed routes for a similar goal through `SEARCH … VECTOR INDEX route_goal`. A route gains a win only when a person confirms the answer (the workbench's confirm button, or `confirm` over MCP) or, in the eval, when the train split's gold confirms it; an agent never confirms its own answer.
+
+### How a walk works
+
+The tools are `find`, `start`, `focus`, `look`, `filter`, `hop`, `filter_rel`, `back`, `connect`, `answer` and `routes` (MCP adds `confirm` and `reset`). **No tool accepts Cypher.**
+
+1. Every menu is a query against the store, with real counts (catalog plus `COUNT { }` subqueries over the current frontier).
+2. A step that is not on the menu (an invented label, relationship type, direction or value) is refused with a fix-it: what went wrong, the real options with counts, and the call to make.
+3. After every accepted step the walk compiles to one valid, parameterised Cypher statement whose frontier is not empty. Values always travel as `$params`.
+4. The static grounding checker (`packages/core/src/grounding.ts`) checks the labels, types, directions, keys and enum values of each compiled query against the catalog. The eval runs the same checker on every method's Cypher.
+5. `answer` runs the compiled query read-only and returns the rows, the query and a PROFILE summary. With `--record`, the whole walk is written into the ledger in one transaction.
+
+### The Relate features it depends on
+
+| Relate feature | Where Ferrata uses it |
+|---|---|
+| `relate pull` from Neo4j | `scripts/pull.cypher`, `scripts/neo4j.env`: the store was copied from Neo4j's demo server in one paged run |
+| Directory store; read-only opens beside one writer | `stores/`, `packages/engine-native` |
+| Native Node binding: statement timeouts, `PROFILE`, explicit transactions | `packages/engine-native`; one transaction per recorded walk (`packages/core/src/ledger.ts`) |
+| `COUNT { }` subqueries, `SHORTEST k` paths | menus (`packages/core/src/menu.ts`), `connect` (`packages/core/src/cursor.ts`) |
+| Range, fulltext and vector indexes; `SEARCH … VECTOR INDEX` | `packages/core/src/build.ts`, `ledger.ts`, `routes.ts` |
+| Relate WASM in a Web Worker | `packages/engine-wasm`: the live demo runs the slice in your tab |
+| Relate's MCP server | the agentic text2cypher baseline of the strong-tier eval (`relate serve --mcp`) |
+| Agent-ready errors | Ferrata's refusals use the same shape: what is wrong, the real alternatives, what to call next |
+
+## Setup and run
+
+Needs Node 20+ and git, on macOS, Linux or Windows (every script is Node). The full graph needs about 8 GB of free RAM; the slice runs anywhere. No API key is needed to explore.
+
+```sh
+git clone https://github.com/RaYYeR220/ferrata
+cd ferrata
+npm run setup    # npm ci, build, and fetch the relate CLI v1.5.0 into .tools/ (sha256-checked)
+```
+
+**See the graph in the workbench**, from the repo root:
+
+```sh
+npx ferrata ui --store stores/offshoreleaks-slice   # the story-centred slice
+npx ferrata ui                                       # the full graph
+```
+
+The slice is ready in <!-- num:measured.uiSlice -->≈2 s<!-- /num -->; the full graph opens in <!-- num:measured.openFull -->≈30–40 s<!-- /num --> and holds <!-- num:measured.ramFull -->≈7 GB<!-- /num --> of RAM. Open the URL it prints (`http://127.0.0.1:7400/app/`). Search `MOSSACK FONSECA & CO.`, pick the Panama namesake, click the `intermediary_of` row, then `BVI`, then `Shelf company`, and press Run. [JUDGES.md](JUDGES.md) has the full click path.
+
+**No install:** <!-- num:links.pagesApp.link -->[https://rayyer220.github.io/ferrata/app/](https://rayyer220.github.io/ferrata/app/)<!-- /num --> runs the same workbench on Relate WASM over the slice, in your tab (boot <!-- num:measured.wasmBoot -->≈12–18 s<!-- /num -->).
+
+**Let your own agent walk it (MCP).** From the repo root, after `npm run setup`:
+
+```sh
+claude mcp add ferrata -- npx ferrata mcp --store ./stores/offshoreleaks
+# smaller machines: the slice
+claude mcp add ferrata -- npx ferrata mcp --store ./stores/offshoreleaks-slice
+```
+
+Then ask, for example: *How many BVI shelf companies did the Panama Mossack Fonseca intermediary register?* Other MCP clients: a stdio server with command `node` and args `["<repo>/apps/cli/dist/bin.js", "mcp", "--store", "<repo>/stores/offshoreleaks"]`. Add `--record` to write the agent's walks into the ledger (that process becomes the store's writer), or `--http <port>` to serve streamable HTTP on 127.0.0.1.
+
+**Walk it in the terminal:** `npx ferrata walk --store stores/offshoreleaks-slice` (a numbered menu; `f <key> <op> <value>`, `back`, `answer`).
+
+**Ask with a model of your choice:** `npx ferrata ask "<question>" --store stores/offshoreleaks-slice`, with `FERRATA_BASE_URL`, `FERRATA_API_KEY` and `FERRATA_MODEL` pointing at any chat-completions endpoint with tool calling, local servers included. It prints every step, the compiled Cypher, the rows and the cost. Without them it uses the endpoint and model of the eval's small tier and reads `VENICE_API_KEY` (see `.env.example`).
+
+**Query the store with Relate itself** (`.tools/relate.exe` on Windows):
+
+```sh
+.tools/relate info -d stores/offshoreleaks    # layout, totals and indexes, without opening the store
+.tools/relate query -d stores/offshoreleaks-slice --read-only "MATCH (i:Intermediary {name: 'MOSSACK FONSECA & CO.'}) RETURN i.node_id, i.countries, COUNT { (i)-[:intermediary_of]->() } AS companies"
+```
+
+The relate CLI can send anonymous usage metrics (`relate telemetry status` shows the setting); Ferrata's own scripts always run it with `RELATE_TELEMETRY=0`.
+
+**Check it:** `npm test` (unit and integration tests), `npm run e2e -w apps/web` (the workbench in a browser, over HTTP and over WASM; needs `npx playwright install chromium` once), `node scripts/smoke-full.mjs` (the cursor on the full graph, with time budgets), `node scripts/render-docs.mjs --check` (every number in these docs matches the data).
+
+**Rebuild the store from Neo4j** (optional, network, <!-- num:measured.pullMinutes -->≈30 min<!-- /num -->):
+
+```sh
+RELATE_TELEMETRY=0 .tools/relate pull --from scripts/neo4j.env --query scripts/pull.cypher --database stores/rebuilt
+npx ferrata build --store stores/rebuilt          # indexes, catalog, ledger schema
+node scripts/clean-store.mjs stores/rebuilt       # keep only the parts the manifest references
+```
+
+## Where the data lives
+
+Everything is in this repository and on your disk. There is no database server and no cloud service; the only network calls are the ones you choose (an LLM endpoint for `ferrata ask` or the eval, Neo4j's demo server to re-pull or re-fetch gold answers).
+
+| Path | What is there |
+|---|---|
+| `stores/offshoreleaks/` | the full graph, Ferrata's catalog and the walk ledger, in one directory store: `manifest.json`, `nodes/*.parquet`, `relationships/*.parquet`, `wal/`, `.relate.lock`, and `ATTRIBUTION.md` |
+| `stores/offshoreleaks-slice/` | the slice store (<!-- num:slice.nodes -->111,037<!-- /num --> data nodes, <!-- num:slice.mb -->7.2 MB<!-- /num -->); `slice.json` records the cut rule and counts |
+| `apps/web/public/seed/` | the same slice as gzipped JSON (<!-- num:seed.mb -->3.1 MB<!-- /num -->) for the browser: Relate WASM <!-- num:relate.version -->1.5.0<!-- /num --> cannot open a directory store, so the tab loads the seed with `UNWIND` |
+| `eval/questions/`, `eval/gold/`, `eval/results/` | the benchmark questions, Neo4j's gold answers as run on its demo server, and every method's per-question results |
+| `models/all-MiniLM-L6-v2/` | the local embedding model for route recall |
+| `scripts/pull.cypher`, `scripts/neo4j.env` | how the store was pulled (Neo4j Labs' published read-only demo credentials) |
+
+The ledger lives with the data. `--record` on `ferrata ui`, `ferrata mcp`, `ferrata ask` or `ferrata walk` writes walks into whichever store it opened; the workbench's Replays tab and `npx ferrata routes` read them back.
+
+## Results
+
+A pre-registered eval on Neo4j's own `text2cypher-2025v1` benchmark: the <!-- num:gold.questions -->115<!-- /num --> test questions written for this database (`neo4jlabs_demo_db_offshoreleaks`), each with Neo4j's gold Cypher. The rules were recorded before any test run: [eval/questions/SOURCE.md](eval/questions/SOURCE.md).
+
+- **Gold answers** come from running the gold Cypher on Neo4j's demo server (<!-- num:gold.date -->2026-12-08<!-- /num -->). <!-- num:gold.empty -->9<!-- /num --> gold queries return 0 rows on Neo4j's own database and <!-- num:gold.timeout -->2<!-- /num --> time out after 60 s; they are excluded, as pre-registered. <!-- num:gold.reversedOfficerOf -->3<!-- /num --> gold queries walk `officer_of` backwards (Entity → Officer), and <!-- num:gold.reversedOfficerOfEmpty -->3<!-- /num --> of them return 0 rows.
+- **Relate parity:** the gold Cypher, run on this Relate store, reproduces Neo4j's answer for <!-- num:parity.identical -->95<!-- /num --> of the <!-- num:parity.okGold -->104<!-- /num --> questions whose gold answers.
+- **Headline set:** the <!-- num:headline.size -->95<!-- /num --> questions where the gold answers, Relate reproduces it, and the answer is verifiable. Every method is scored on the same set. Scores on all <!-- num:gold.ok -->104<!-- /num --> answerable questions are in `eval/results/summary.json`.
+- **Scoring:** execution match on the result rows as sets, nodes compared by their ICIJ `node_id`. Where the gold has `ORDER BY`, rows are compared in order; a reordering of the same rows counts as correct and is tallied separately (`matchTieOrder` in the summary).
+- **Off-schema query:** a produced query with any label, relationship type, direction, property key or enum value that does not exist in the store, or a syntax error. The same static checker scores every method.
+
+**Methods.** **T1**, one-shot text2cypher: the dataset's schema string and the question, one Cypher query back. **T2**, agentic text2cypher: tools `get_schema` and `read_cypher`, up to 6 calls, errors fed back. **F**, Ferrata: the cursor tools only, starting cold (no routes). **FR**, Ferrata with routes learned only on the train split (<!-- num:train.size -->150<!-- /num --> train questions); test answers are never used. All methods share one answer-shape instruction. Ferrata's prompt was tuned on <!-- num:tune.size -->30<!-- /num --> train questions and frozen before any test run.
+
+**Tiers.** Small: <!-- num:v1.model -->qwen-4-35b-a3b<!-- /num --> through Venice's API (`https://api.venice.ai/api/v1`), temperature 0, with the provider's own system prompt and the model's thinking mode off for every method. Strong: Claude Code run headless (`claude -p`, model <!-- num:strong.model -->pending<!-- /num -->) with exactly one MCP server per method (Relate's own MCP server, `relate serve --mcp` read-only, for T2; `ferrata mcp` for F) and its built-in tools switched off. One run per method.
+
+**Accuracy on the headline set** (correct of the questions in the set):
+
+| Method | <!-- num:v1.label -->Small · v1<!-- /num --> | <!-- num:v2.label -->Small · v2<!-- /num --> | <!-- num:strong.label -->Strong<!-- /num --> |
+|---|---|---|---|
+| T1 one-shot text2cypher | <!-- num:v1.T1.acc -->35.8%<!-- /num --> (<!-- num:v1.T1.correct -->34 / 95<!-- /num -->) | <!-- num:v2.T1.acc -->35.8%<!-- /num --> (<!-- num:v2.T1.correct -->34 / 95<!-- /num -->) | <!-- num:strong.T1.acc -->pending<!-- /num --> (<!-- num:strong.T1.correct -->pending<!-- /num -->) |
+| T2 agentic text2cypher | <!-- num:v1.T2.acc -->34.7%<!-- /num --> (<!-- num:v1.T2.correct -->33 / 95<!-- /num -->) | <!-- num:v2.T2.acc -->34.7%<!-- /num --> (<!-- num:v2.T2.correct -->33 / 95<!-- /num -->) | <!-- num:strong.T2.acc -->pending<!-- /num --> (<!-- num:strong.T2.correct -->pending<!-- /num -->) |
+| F Ferrata | <!-- num:v1.F.acc -->18.9%<!-- /num --> (<!-- num:v1.F.correct -->18 / 95<!-- /num -->) | <!-- num:v2.F.acc -->pending<!-- /num --> (<!-- num:v2.F.correct -->pending<!-- /num -->) | <!-- num:strong.F.acc -->pending<!-- /num --> (<!-- num:strong.F.correct -->pending<!-- /num -->) |
+| FR Ferrata + routes | — | <!-- num:v2.FR.acc -->pending<!-- /num --> (<!-- num:v2.FR.correct -->pending<!-- /num -->) | — |
+
+- <!-- num:v1.label -->Small · v1<!-- /num -->: <!-- num:v1.note -->Prompt and tool descriptions frozen after train-only tuning (ruling R3), cursor core as of the freeze.<!-- /num --> <!-- num:v1.verdict -->The walk scored lower than one-shot text2cypher on this tier: 18.9% vs 35.8% (18 vs 34 correct of 95). Agentic text2cypher: 34.7%.<!-- /num -->
+- <!-- num:v2.label -->Small · v2<!-- /num -->: <!-- num:v2.note -->Same frozen prompt, tools, model and scorer as v1; only cursor-engine fixes for the engine errors v1 exposed. The baselines do not use the cursor, so v2 compares against the same T1 and T2 runs.<!-- /num --> <!-- num:v2.verdict -->pending<!-- /num -->
+- <!-- num:strong.label -->Strong<!-- /num -->: <!-- num:strong.verdict -->pending<!-- /num -->
+
+**What each run produced**, every count over the same denominator (the questions in the set):
+
+| Run | Produced a query | Off-schema queries | Failed to run | Empty result | LLM calls / question | Tokens in / question | Spend on the set |
+|---|---|---|---|---|---|---|---|
+| v1 · T1 | <!-- num:v1.T1.produced -->95 / 95<!-- /num --> | <!-- num:v1.T1.offSchema -->3 / 95<!-- /num --> | <!-- num:v1.T1.invalid -->2 / 95<!-- /num --> | <!-- num:v1.T1.empty -->9 / 95<!-- /num --> | <!-- num:v1.T1.calls -->1.0<!-- /num --> | <!-- num:v1.T1.tokensIn -->2,747<!-- /num --> | <!-- num:v1.T1.usd -->$0.011<!-- /num --> |
+| v1 · T2 | <!-- num:v1.T2.produced -->94 / 95<!-- /num --> | <!-- num:v1.T2.offSchema -->2 / 95<!-- /num --> | <!-- num:v1.T2.invalid -->0 / 95<!-- /num --> | <!-- num:v1.T2.empty -->10 / 95<!-- /num --> | <!-- num:v1.T2.calls -->4.2<!-- /num --> | <!-- num:v1.T2.tokensIn -->10,221<!-- /num --> | <!-- num:v1.T2.usd -->$0.049<!-- /num --> |
+| v1 · F | <!-- num:v1.F.produced -->60 / 95<!-- /num --> | <!-- num:v1.F.offSchema -->0 / 95<!-- /num --> | <!-- num:v1.F.invalid -->0 / 95<!-- /num --> | <!-- num:v1.F.empty -->0 / 95<!-- /num --> | <!-- num:v1.F.calls -->8.5<!-- /num --> | <!-- num:v1.F.tokensIn -->24,499<!-- /num --> | <!-- num:v1.F.usd -->$0.104<!-- /num --> |
+| v2 · F | <!-- num:v2.F.produced -->pending<!-- /num --> | <!-- num:v2.F.offSchema -->pending<!-- /num --> | <!-- num:v2.F.invalid -->pending<!-- /num --> | <!-- num:v2.F.empty -->pending<!-- /num --> | <!-- num:v2.F.calls -->pending<!-- /num --> | <!-- num:v2.F.tokensIn -->pending<!-- /num --> | <!-- num:v2.F.usd -->pending<!-- /num --> |
+| v2 · FR | <!-- num:v2.FR.produced -->pending<!-- /num --> | <!-- num:v2.FR.offSchema -->pending<!-- /num --> | <!-- num:v2.FR.invalid -->pending<!-- /num --> | <!-- num:v2.FR.empty -->pending<!-- /num --> | <!-- num:v2.FR.calls -->pending<!-- /num --> | <!-- num:v2.FR.tokensIn -->pending<!-- /num --> | <!-- num:v2.FR.usd -->pending<!-- /num --> |
+| strong · T1 | <!-- num:strong.T1.produced -->pending<!-- /num --> | <!-- num:strong.T1.offSchema -->pending<!-- /num --> | <!-- num:strong.T1.invalid -->pending<!-- /num --> | <!-- num:strong.T1.empty -->pending<!-- /num --> | <!-- num:strong.T1.calls -->pending<!-- /num --> | <!-- num:strong.T1.tokensIn -->pending<!-- /num --> | <!-- num:strong.T1.usd -->pending<!-- /num --> |
+| strong · T2 | <!-- num:strong.T2.produced -->pending<!-- /num --> | <!-- num:strong.T2.offSchema -->pending<!-- /num --> | <!-- num:strong.T2.invalid -->pending<!-- /num --> | <!-- num:strong.T2.empty -->pending<!-- /num --> | <!-- num:strong.T2.calls -->pending<!-- /num --> | <!-- num:strong.T2.tokensIn -->pending<!-- /num --> | <!-- num:strong.T2.usd -->pending<!-- /num --> |
+| strong · F | <!-- num:strong.F.produced -->pending<!-- /num --> | <!-- num:strong.F.offSchema -->pending<!-- /num --> | <!-- num:strong.F.invalid -->pending<!-- /num --> | <!-- num:strong.F.empty -->pending<!-- /num --> | <!-- num:strong.F.calls -->pending<!-- /num --> | <!-- num:strong.F.tokensIn -->pending<!-- /num --> | <!-- num:strong.F.usd -->pending<!-- /num --> |
+
+How Ferrata's small-tier walks ended: v1, <!-- num:v1.F.outcomes -->60 of 95 produced a query (18 correct); 21 hit the step cap; 14 stopped on an engine error (9 timeouts, 5 value-size limits).<!-- /num --> v2, <!-- num:v2.F.outcomes -->pending<!-- /num -->
+
+**Reproduce from the cached results** (no key, no model calls): `npx ferrata eval report` rebuilds `eval/results/summary.json` from the per-question JSONL, and `node scripts/render-docs.mjs --check` confirms every number above. Re-running a method calls the model: `npx ferrata eval run --tier small --method F --fresh` with `VENICE_API_KEY` set (v1's F run cost <!-- num:v1.F.usd -->$0.104<!-- /num --> on these questions). The workbench's Eval tab shows every question with each method's verdict and Ferrata's walks step by step.
+
+## Honest limits
+
+- **Small-tier accuracy.** <!-- num:v1.verdict -->The walk scored lower than one-shot text2cypher on this tier: 18.9% vs 35.8% (18 vs 34 correct of 95). Agentic text2cypher: 34.7%.<!-- /num --> (v1) <!-- num:v2.verdict -->pending<!-- /num --> (v2) Accuracy comes first: grounding does not make up for a wrong answer.
+- **No off-schema queries is not the same as correct.** It means every label, relationship type, direction, key and value in a compiled query exists in the store. A grounded query can still answer a different question (a wrong hop, a property instead of nodes). It is also counted over the queries a method produced: in v1, Ferrata produced a query for <!-- num:v1.F.produced -->60 / 95<!-- /num --> questions and one-shot text2cypher for <!-- num:v1.T1.produced -->95 / 95<!-- /num -->, which is why both columns use the same denominator.
+- **The benchmark's gold is imperfect.** <!-- num:gold.empty -->9<!-- /num --> gold queries answer nothing on Neo4j's own database, <!-- num:gold.timeout -->2<!-- /num --> time out, and <!-- num:gold.reversedOfficerOf -->3<!-- /num --> walk `officer_of` the wrong way. The headline set also leaves out questions where Relate does not reproduce Neo4j's gold (<!-- num:parity.different -->2<!-- /num --> differ, <!-- num:parity.error -->1<!-- /num --> error, <!-- num:parity.timeout -->1<!-- /num --> time out, <!-- num:parity.unverifiable -->5<!-- /num --> unverifiable), so engine differences never count for or against a method, and the score covers <!-- num:headline.size -->95<!-- /num --> of <!-- num:gold.questions -->115<!-- /num --> questions.
+- **One run per method,** at temperature 0. Run-to-run variance is not measured yet.
+- **Scale.** The full graph needs <!-- num:measured.ramFull -->≈7 GB<!-- /num --> of RAM and <!-- num:measured.openFull -->≈30–40 s<!-- /num --> to open, plus <!-- num:measured.nameIndexFull -->≈13–17 s<!-- /num --> to build the name index once per process. The slice is a story-centred cut (<!-- num:slice.nodes -->111,037<!-- /num --> of <!-- num:store.nodes -->1,969,309<!-- /num --> nodes): walks outside its story reach smaller or empty frontiers there.
+- **Large frontiers are sampled.** On very large frontiers, facet counts come from a bounded sample and are marked approximate in the menu, and frontier sizes are counted up to a cap ("N+").
+- **Name search runs in process.** Relate <!-- num:relate.version -->1.5.0<!-- /num -->'s fulltext query took <!-- num:measured.fulltextFull -->17–28 s<!-- /num --> per lookup on the full graph in our smoke run, so `find` uses a token index built at open; the fulltext index stays in the store. Names shared by more than 50 nodes return the 50 best connected plus the total.
+- **The browser runs the slice, read-only.** Relate WASM <!-- num:relate.version -->1.5.0<!-- /num --> cannot open a directory store, so the live demo loads the slice as JSON and does not write the ledger.
+- **`connect`** finds shortest paths of up to 6 hops, without per-hop filters.
+- **Timings** come from one Windows laptop (<!-- num:measured.where -->2026-12-08, Windows 11 laptop, Node 24, Relate 1.5.0 native binding; browser numbers in desktop Chrome<!-- /num -->); yours will differ.
+
+## Not claimed
+
+- Ferrata is not a general text-to-Cypher compiler, and it does not claim higher accuracy than writing Cypher; the verdicts above say how it compares, run by run.
+- "No off-schema queries" describes the compiled queries, not the answers.
+- Ferrata does not change the ICIJ data. It writes only its catalog and ledger nodes, and only when asked to record.
+- The slice is not the full graph. The story walk gives the same counts on both; other questions may not.
+- Nothing here is claimed about other datasets.
+
+Every claim, its evidence tier and the command that checks it: [CLAIMS.md](CLAIMS.md).
+
+## Security
+
+- `ferrata ui` binds 127.0.0.1, puts a per-process token in the page it serves and requires it on `/query`, `/names/search` and `/ledger/*`; `/query` refuses every write-class statement, `LOAD CSV` included, even on a read-only handle.
+- `ferrata mcp --http` binds 127.0.0.1 and rejects requests whose `Host` or `Origin` is not loopback.
+- Scripts that start the relate CLI set `RELATE_TELEMETRY=0`.
+
+## License and credits
+
+- Code: MIT ([LICENSE](LICENSE)).
+- Data: the [ICIJ Offshore Leaks Database](https://offshoreleaks.icij.org), licensed under the Open Database License (ODbL) v1.0, with contents under Creative Commons Attribution-ShareAlike (CC BY-SA). The store is a derived database shared under the same terms; see [stores/offshoreleaks/ATTRIBUTION.md](stores/offshoreleaks/ATTRIBUTION.md). ICIJ's disclaimer: *There are legitimate uses for offshore companies and trusts. We do not intend to suggest or imply that any persons, companies or other entities included in the ICIJ Offshore Leaks Database have broken the law or otherwise acted improperly.*
+- Questions and gold Cypher: Neo4j's [text2cypher-2025v1](https://huggingface.co/datasets/neo4j/text2cypher-2025v1), Apache-2.0.
+- Embeddings: [all-MiniLM-L6-v2](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2) (ONNX build), Apache-2.0; see [models/README.md](models/README.md).
+- Fonts: Readex Pro and JetBrains Mono, SIL Open Font License.
+- Built on [Relate](https://github.com/relatedb/relate) <!-- num:relate.version -->1.5.0<!-- /num -->.
