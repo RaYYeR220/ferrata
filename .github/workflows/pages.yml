@@ -1,6 +1,8 @@
 # The static site on GitHub Pages: the landing at /ferrata/ and the workbench at /ferrata/app/, which boots Relate
-# WASM over the browser seed slice (apps/web/public/seed, committed) in the visitor's tab. Built with the eval results
-# committed in eval/results. After the deploy, a Playwright smoke test runs against the live URL.
+# WASM over the browser seed slice (apps/web/public/seed, committed) in the visitor's tab. The workbench's scoreboard
+# shows whatever eval results are committed in eval/results; the landing's eval slot stays "eval pending" until the
+# final eval is committed and apps/web/src/landing/eval.ts sets EVAL_FINAL (it never reads an uncommitted summary).
+# After the deploy, a Playwright smoke test runs against the live URL.
 name: pages
 
 on:
@@ -15,7 +17,7 @@ permissions:
 
 concurrency:
   group: pages
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build:

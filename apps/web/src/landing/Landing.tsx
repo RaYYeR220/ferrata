@@ -1,9 +1,10 @@
 // The landing at /: one claim, two calls to action, one proof line, and one living object (the field, field.ts).
-// Every number on the page comes from data.json or, for the eval, from eval/results/summary.json at build time.
+// Every number on the page comes from data.json or, for the eval, from the committed final eval summary at build time
+// (eval.ts: pending until then).
 import { useEffect, useRef } from 'react';
 import { mountField } from './field';
 import { GRAPH, JURISDICTIONS, MF_JUR, OFFICERS, QUESTION, SIZES, SLICE, WALK, fmt, showParam } from './facts';
-import { pct, type EvalHeadline } from './eval';
+import { describeSide, type EvalHeadline } from './eval';
 import { APP, APP_EVAL, APP_REPLAYS, REPO_URL } from './links';
 
 const EVAL: EvalHeadline | null = typeof __FERRATA_EVAL__ === 'undefined' ? null : __FERRATA_EVAL__;
@@ -22,22 +23,14 @@ function Mark() {
 
 function EvalSlot() {
   if (!EVAL) return <code data-testid="eval-slot">eval pending</code>;
-  const e = EVAL;
+  const { walked, oneShot, agentic, tier } = EVAL;
   const title =
-    `${e.questions} headline questions, ${e.tier} model. Correct: walked ${pct(e.walked)}, one-shot text2cypher ${pct(e.oneShot)}` +
-    (e.agentic !== null ? `, agentic text2cypher ${pct(e.agentic)}` : '') +
-    (e.walkedOffSchema !== null && e.oneShotOffSchema !== null
-      ? `. Queries with a schema violation (label, type, direction, key, value, syntax): walked ${pct(e.walkedOffSchema)}, one-shot ${pct(e.oneShotOffSchema)}.`
-      : '.');
+    `${walked.scored} headline questions, ${tier} model. ${describeSide('Walked:', walked)}. ${describeSide('One-shot text2cypher:', oneShot)}` +
+    (agentic ? `. ${describeSide('Agentic text2cypher:', agentic)}` : '') +
+    '. Off-schema = a produced query with a label, type, direction, key, value or syntax the graph does not have.';
   return (
     <a href={APP_EVAL} data-testid="eval-slot" className="eval" title={title}>
-      correct: walked <b>{pct(e.walked)}</b> vs {pct(e.oneShot)} one-shot
-      {e.walkedOffSchema !== null && e.oneShotOffSchema !== null ? (
-        <>
-          {' '}
-          · off-schema {pct(e.walkedOffSchema)} vs {pct(e.oneShotOffSchema)}
-        </>
-      ) : null}
+      {describeSide('walked', walked)} · {describeSide('one-shot text2cypher', oneShot)}
     </a>
   );
 }

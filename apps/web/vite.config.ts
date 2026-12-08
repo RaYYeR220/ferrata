@@ -1,16 +1,27 @@
+import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
-import { evalHeadline } from './src/landing/eval.ts';
+import { EVAL_FINAL, evalHeadline } from './src/landing/eval.ts';
 
 const here = (p: string) => fileURLToPath(new URL(p, import.meta.url));
 
-// The landing's eval slot, decided now from the eval's own summary (absent or incomplete: "eval pending").
+// The landing's eval slot (src/landing/eval.ts): "eval pending" unless EVAL_FINAL is set AND eval/results/summary.json
+// is committed and unmodified here, so a working copy's mid-run results never reach a build.
 const summaryPath = here('../../eval/results/summary.json');
+const committed = (path: string): boolean => {
+  try {
+    execFileSync('git', ['ls-files', '--error-unmatch', path], { cwd: here('.'), stdio: 'ignore' });
+    execFileSync('git', ['diff', '--quiet', 'HEAD', '--', path], { cwd: here('.'), stdio: 'ignore' });
+    return true;
+  } catch {
+    return false;
+  }
+};
 let evalLine = null;
 try {
-  evalLine = existsSync(summaryPath) ? evalHeadline(JSON.parse(readFileSync(summaryPath, 'utf8'))) : null;
+  evalLine = EVAL_FINAL && existsSync(summaryPath) && committed(summaryPath) ? evalHeadline(JSON.parse(readFileSync(summaryPath, 'utf8'))) : null;
 } catch {
   evalLine = null;
 }

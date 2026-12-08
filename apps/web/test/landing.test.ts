@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { compile, type AnswerSpec, type Pattern } from '@ferrata/core';
 import data from '../src/landing/data.json';
-import { evalHeadline } from '../src/landing/eval';
+import { describeSide, EVAL_FINAL, evalHeadline } from '../src/landing/eval';
 import { countSpec } from '../src/walk';
 
 describe('landing data', () => {
@@ -56,34 +56,46 @@ describe('landing data', () => {
 });
 
 describe('landing eval slot', () => {
-  const m = (accuracy: number, missing = 0, hallucinationRate = 0) => ({ setSize: 95, missing, scored: 95 - missing, accuracy, hallucinationRate });
+  const m = (accuracy: number, produced: number, hallucinated: number, missing = 0) => ({
+    setSize: 95,
+    n: 95 - missing,
+    missing,
+    scored: 95 - missing,
+    correct: Math.round(accuracy * (95 - missing)),
+    accuracy,
+    produced,
+    hallucinated,
+  });
+
+  it('stays pending until the final eval is committed', () => {
+    expect(EVAL_FINAL).toBe(false);
+  });
 
   it('is pending without a summary, without results, or with an unfinished run', () => {
     expect(evalHeadline(null)).toBeNull();
     expect(evalHeadline({ results: {} })).toBeNull();
-    expect(evalHeadline({ results: { 'small-F': { split: 'test', headline: m(0.5) } } })).toBeNull();
+    expect(evalHeadline({ results: { 'small-F': { split: 'test', headline: m(0.5, 90, 0) } } })).toBeNull();
     expect(
-      evalHeadline({ results: { 'small-F': { split: 'test', headline: m(0.5, 3) }, 'small-T1': { split: 'test', headline: m(0.4) } } }),
+      evalHeadline({ results: { 'small-F': { split: 'test', headline: m(0.5, 80, 0, 3) }, 'small-T1': { split: 'test', headline: m(0.4, 95, 3) } } }),
+    ).toBeNull();
+    // Counts missing: no way to state the denominators, so no number.
+    expect(
+      evalHeadline({ results: { 'small-F': { split: 'test', headline: { ...m(0.5, 90, 0), produced: undefined } }, 'small-T1': { split: 'test', headline: m(0.4, 95, 3) } } }),
     ).toBeNull();
   });
 
-  it('reads both runs of one tier, never a train split', () => {
+  it('reads both runs of one tier, never a train split, and states every denominator', () => {
     const summary = {
       results: {
-        'small-F-train': { split: 'train-sample', headline: m(0.9) },
-        'small-F': { split: 'test', headline: m(0.62, 0, 0) },
-        'small-T1': { split: 'test', headline: m(0.41, 0, 0.12) },
-        'small-T2': { split: 'test', headline: m(0.47) },
+        'small-F-train': { split: 'train-sample', headline: m(0.9, 95, 0) },
+        'small-F': { split: 'test', headline: m(0.19, 60, 0) },
+        'small-T1': { split: 'test', headline: m(0.36, 95, 3) },
       },
     };
-    expect(evalHeadline(summary)).toEqual({
-      tier: 'small',
-      questions: 95,
-      walked: 0.62,
-      oneShot: 0.41,
-      agentic: 0.47,
-      walkedOffSchema: 0,
-      oneShotOffSchema: 0.12,
-    });
+    const h = evalHeadline(summary)!;
+    expect(h.tier).toBe('small');
+    expect(h.agentic).toBeNull();
+    expect(describeSide('walked', h.walked)).toBe('walked 19% correct · answered 60 of 95 · off-schema 0 of 60');
+    expect(describeSide('one-shot text2cypher', h.oneShot)).toBe('one-shot text2cypher 36% correct · answered 95 of 95 · off-schema 3 of 95');
   });
 });

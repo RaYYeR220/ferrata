@@ -222,8 +222,8 @@ h1 {
   border-radius: var(--radius);
   white-space: nowrap;
 }
-.proof .eval b {
-  color: var(--c-accent);
+.proof .eval {
+  white-space: normal;
 }
 
 /* the card: docked beside the walk's origin (wide: the slot is transparent to layout) or under the field (stacked) */
