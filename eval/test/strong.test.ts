@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { buildCatalog, type Catalog, type Engine } from '@ferrata/core';
 import { renderState, SYSTEM_PROMPT } from '@ferrata/agent';
 import { openFixture } from '../../packages/core/test/fixture/open';
-import { toolDefs } from '../../apps/cli/src/mcp/session';
+import { mcpInstructions, toolDefs } from '../../apps/cli/src/mcp/session';
 import { evalRoot } from '../src/questions';
 import { loadT1Prompt, t1Prompt } from '../src/methods/t1';
 import { LIMIT_REACHED, T2_SYSTEM } from '../src/methods/t2';
@@ -142,6 +142,8 @@ describe('arg builder', () => {
     expect(f.mcpServers).toEqual({ ferrata: { type: 'http', url: 'http://127.0.0.1:17476/mcp?run=q1' } });
     // F's run tag becomes the recorded walk's runId: the strong tier's walks stay apart from the small tier's
     expect(strongRunId('instance_id_1')).toBe('eval-strong-F.instance_id_1');
+    // --run-tag names a later run's walks apart in the same store (as the small tier's eval-small-F-<tag>.<qid>)
+    expect(strongRunId('instance_id_1', 'v2')).toBe('eval-strong-F-v2.instance_id_1');
     expect(JSON.parse(mcpConfigFor('F', strongRunId('q1'))).mcpServers.ferrata.url).toBe('http://127.0.0.1:17476/mcp?run=eval-strong-F.q1');
     // the committed templates are what the arms load
     expect(readFileSync(join(evalRoot, 'mcp', 'relate.json'), 'utf8')).toContain('{run}');
@@ -186,7 +188,10 @@ describe('prompts', () => {
     expect(strongPrompt('T1', 'Q?', template)).toEqual({ system: '', user: t1Prompt(template, 'Q?') });
     expect(strongPrompt('T2', 'Q?')).toEqual({ system: T2_SYSTEM, user: 'Q?' });
     const f = strongPrompt('F', 'Q?');
-    expect(f.system).toBe(SYSTEM_PROMPT);
+    // F's guidance is the agent's SYSTEM_PROMPT served by Ferrata's MCP server as its instructions (mcpInstructions),
+    // as any client gets it; the arm adds no system prompt of its own
+    expect(f.system).toBe('');
+    expect(mcpInstructions()).toBe(SYSTEM_PROMPT.replace(/\n\nEvery turn you see[^\n]*\n/, '\n'));
     expect(f.user).toBe(`Goal: Q?\n\n${renderState({ goal: 'Q?', steps: [], pattern: null, cypher: null, frontier: null })}\n\nLast result:\nNothing yet. Make your first step.`);
   });
 

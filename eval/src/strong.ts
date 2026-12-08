@@ -19,7 +19,7 @@ import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, write
 import { createServer, request as httpRequest, type IncomingHttpHeaders, type Server } from 'node:http';
 import { freemem } from 'node:os';
 import { basename, dirname, join, relative, resolve, isAbsolute } from 'node:path';
-import { cursorTools, renderState, SYSTEM_PROMPT } from '@ferrata/agent';
+import { cursorTools, renderState } from '@ferrata/agent';
 import { memoEngine } from './exec';
 import type { Catalog, Engine, WalkState } from '@ferrata/core';
 import { extractCypher } from './methods/common';
@@ -87,12 +87,17 @@ export function mcpConfigFor(method: 'T2' | 'F', run: string, file = mcpConfigPa
   return JSON.stringify(JSON.parse(t.replaceAll('{run}', encodeURIComponent(run))));
 }
 
-/** The small tier's prompts, verbatim: T1 has no system prompt, T2 its system prompt, F the agent's. */
+/**
+ * The small tier's prompts, verbatim: T1 has no system prompt, T2 its system prompt. F adds none of its own: the
+ * agent's SYSTEM_PROMPT reaches the model as Ferrata MCP's server instructions (mcpInstructions, the prompt without its
+ * loop-only line), which Claude Code places in the conversation's system note as for any client. F's user message is
+ * the small tier's first turn.
+ */
 export function strongPrompt(method: StrongMethod, question: string, t1Template?: string): { system: string; user: string } {
   if (method === 'T1') return { system: '', user: t1Prompt(t1Template ?? loadT1Prompt(), question) };
   if (method === 'T2') return { system: T2_SYSTEM, user: question };
   const empty: WalkState = { goal: question, steps: [], pattern: null, cypher: null, frontier: null };
-  return { system: SYSTEM_PROMPT, user: `Goal: ${question}\n\n${renderState(empty)}\n\nLast result:\n${F_FIRST_RESULT}` };
+  return { system: '', user: `Goal: ${question}\n\n${renderState(empty)}\n\nLast result:\n${F_FIRST_RESULT}` };
 }
 
 /**
@@ -807,9 +812,10 @@ export const UPSTREAM_PORT = { T2: 17477, F: 17478 } as const;
 
 /**
  * F's run tag for one question: the MCP session's `?run=`, which the server records as the walk's runId, so the
- * strong tier's walks are told apart from the small tier's (runId `eval-small-F`) in the same store's ledger.
+ * strong tier's walks are told apart from the small tier's (runId `eval-small-F`) in the same store's ledger, and a
+ * later run's (`--run-tag v2`: `eval-strong-F-v2.<qid>`) from an earlier one's.
  */
-export const strongRunId = (qid: string): string => `eval-strong-F.${qid}`;
+export const strongRunId = (qid: string, tag?: string): string => `eval-strong-F${tag ? `-${tag}` : ''}.${qid}`;
 
 /** The gateway's port: the one in the committed MCP config. */
 export function gatewayPort(method: 'T2' | 'F'): number {
@@ -881,7 +887,7 @@ export async function startRelateArm(o: { store: string; relateBin: string; log?
  * F: Ferrata's MCP server over HTTP (startMcp, what `ferrata mcp --http <port> [--record]` runs) on `store`, opened
  * in this process so it closes cleanly and scoring reuses it; and the gateway that caps it at 20 steps per question.
  */
-export async function startFerrataArm(o: { store: string; record: boolean; log?: (m: string) => void }): Promise<ArmSession> {
+export async function startFerrataArm(o: { store: string; record: boolean; runTag?: string; log?: (m: string) => void }): Promise<ArmSession> {
   process.env.RELATE_TELEMETRY = '0';
   const { openNative } = await import('@ferrata/engine-native');
   const { loadCatalog, prepareNames } = await import('@ferrata/core');
@@ -901,10 +907,11 @@ export async function startFerrataArm(o: { store: string; record: boolean; log?:
     };
     const gw = await startGateway({ port: gatewayPort('F'), upstream: `http://127.0.0.1:${UPSTREAM_PORT.F}`, cap: STRONG_CAP.F, capText: F_CAP_TEXT, log: o.log });
     return {
-      mcpConfig: (qid) => mcpConfigFor('F', strongRunId(qid)),
+      mcpConfig: (qid) => mcpConfigFor('F', strongRunId(qid, o.runTag)),
       observe: async (qid) => {
-        const r = await fetch(`http://127.0.0.1:${UPSTREAM_PORT.F}/runs/${encodeURIComponent(strongRunId(qid))}`);
-        return { calls: gw.calls(strongRunId(qid)), ...(r.ok ? { walk: (await r.json()) as WalkSnapshot } : {}) };
+        const run = strongRunId(qid, o.runTag);
+        const r = await fetch(`http://127.0.0.1:${UPSTREAM_PORT.F}/runs/${encodeURIComponent(run)}`);
+        return { calls: gw.calls(run), ...(r.ok ? { walk: (await r.json()) as WalkSnapshot } : {}) };
       },
       scorer: { engine, catalog },
       close: async () => {

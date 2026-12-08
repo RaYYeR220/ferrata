@@ -7,7 +7,7 @@
 //       [--run-tag <t>]  walks get runId eval-small-<method>-<t>.<qid> (a later run in a store that already holds earlier walks)
 //       [--out <file>]   a scratch re-run: write there, not over the committed eval/results run
 //   run --tier strong --method T1|T2|F [--store <dir>] [--record] [--fresh] [--limit <n>] [--ids a,b] [--out <file>]
-//       [--concurrency 3] [--cwd <dir>] [--claude <bin>] [--relate <bin>]
+//       [--concurrency 3] [--cwd <dir>] [--claude <bin>] [--relate <bin>] [--run-tag <t>] (F: walks get runId eval-strong-F-<t>.<qid>)
 //       Claude Code headless (claude -p, model sonnet, the logged-in subscription): see eval/src/strong.ts.
 //   tune --iter <n> [--method F,T1]   (ruling R3: the fixed 30-question train subset only)
 //   report
@@ -177,6 +177,8 @@ async function runStrongCmd(args: string[]): Promise<number> {
   if (!method || !STRONG_METHODS.includes(method)) throw new Error('--tier strong runs --method T1, T2 or F');
   const record = has(args, '--record');
   if (record && method !== 'F') throw new Error('--record applies to F');
+  const runTag = flag(args, '--run-tag');
+  if (runTag !== undefined && (method !== 'F' || !/^[A-Za-z0-9_-]+$/.test(runTag))) throw new Error('--run-tag applies to F and is letters, digits, - or _');
   const store = resolve(flag(args, '--store') ?? join(evalRoot, '..', 'stores', 'offshoreleaks'));
   const out = flag(args, '--out') ? resolve(flag(args, '--out')!) : join(resultsDir(), `strong-${method}.jsonl`);
   const cwd = strongCwd(flag(args, '--cwd') ?? join(tmpdir(), 'ferrata-strong-cwd'), method);
@@ -197,7 +199,7 @@ async function runStrongCmd(args: string[]): Promise<number> {
     claudeVersion,
     startArm:
       method === 'T2' ? async () => (await ram(), startRelateArm({ store, relateBin, log }))
-      : method === 'F' ? async () => (await ram(), startFerrataArm({ store, record, log }))
+      : method === 'F' ? async () => (await ram(), startFerrataArm({ store, record, runTag, log }))
       : undefined,
     openScorer: async () => {
       await ram();
