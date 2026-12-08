@@ -155,10 +155,11 @@ export function compactEntry(g: GoldEntry): GoldEntry {
 
 /**
  * Execution-match scoring. `cand.rows` must already be normalized the same way as the gold
- * (nodes -> node_id, relationship endpoints resolved to node_ids, see scripts/parity.ts `candidate()`),
+ * (nodes -> node_id, relationship endpoints resolved to node_ids, see src/exec.ts `normalizeResult()`),
  * otherwise store-specific elementIds leak into the comparison.
- * ORDER BY: exact row order is 'match'; same row multiset in another order (ties at equal sort keys) is correct with
- * reason 'match_tie_order'. Different rows at a LIMIT cut-off stay 'mismatch'.
+ * ORDER BY: exact row order is 'match'. Any reordering of the same rows (the same row multiset in another order,
+ * whether from ties at equal sort keys or not) is correct with reason 'match_tie_order'; summaries count it
+ * separately. Different rows at a LIMIT cut-off stay 'mismatch'.
  * LIMIT-without-ORDER-BY questions whose unlimited pool was truncated are 'unverifiable' (neither correct nor wrong).
  */
 export function score(

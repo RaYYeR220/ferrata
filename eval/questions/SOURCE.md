@@ -32,7 +32,9 @@ fetched; `score()` returns reason `unverifiable` for those. Rebuilt by `npx tsx 
 
 # ORDER BY tie rule
 
-For gold queries with ORDER BY, exact row order is `match`. If the order differs but the candidate's row multiset
-equals the gold's (same rows, e.g. ties at equal sort keys ordered differently by the two engines), the answer is
-correct with reason `match_tie_order`. Ties that swap different rows in or out at a LIMIT cut-off stay `mismatch`
-(documented limitation). The rule lives in `score()` and applies to every method alike.
+For gold queries with ORDER BY, exact row order is `match`. The rule accepts any reordering of the same rows: if the
+order differs but the candidate's row multiset equals the gold's, the answer is correct with reason `match_tie_order`.
+It exists for ties at equal sort keys, which two engines may order differently, but it cannot tell a tie from a wrong
+sort direction, so `eval/results/summary.json` counts `match_tie_order` separately for every method. Ties that swap
+different rows in or out at a LIMIT cut-off stay `mismatch` (documented limitation). The rule lives in `score()` and
+applies to every method alike.
