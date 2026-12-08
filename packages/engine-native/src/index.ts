@@ -26,16 +26,32 @@ const asParams = (p: Params) => p as Record<string, ParamValue> | undefined;
  * Relate's begin/commit/rollback are synchronous and refuse to start while an async query is in flight on
  * the connection ("a synchronous begin cannot start while an async query is in flight"; e.g. a background
  * name-index build racing a ledger write in `ui --record`). So a transaction begins, commits and rolls back
- * only once no query is in flight, and transactions run one after another. Statements stay on the one
- * connection: `fn` gets this engine, as before (wrapping engines delegate to it inside a transaction).
+ * only once no query is in flight, and transactions run one after another. A transaction is exclusive:
+ * statements from other sessions (`mcp --http --record` serves several on one store) wait while one is asked
+ * for or open, and run concurrently with each other otherwise. Statements stay on the one connection: `fn` gets
+ * this engine, as before, and its statements (wrapping engines included) run inside the transaction.
  */
 function wrap(conn: Conn, readOnly: boolean, close: () => void): Engine {
   let inFlight = 0;
   const drained: (() => void)[] = [];
   /** The transaction queue: each one starts after the previous has finished. */
   let txQueue: Promise<unknown> = Promise.resolve();
-  /** Set while a transaction's callback runs (a nested transaction() fails fast). */
+  /** Set while a transaction's callback runs: its statements run inside it; a nested transaction() fails fast. */
   const inTx = new AsyncLocalStorage<boolean>();
+  /** Transactions asked for and not finished; `settled` resolves when that count drops back to 0. */
+  let pending = 0;
+  let settled: Promise<void> = Promise.resolve();
+  let release = () => undefined as void;
+
+  /**
+   * A statement from outside every transaction waits while one is asked for or open: on the one connection it
+   * would run inside that transaction (seeing its uncommitted writes, and failing it if the statement fails:
+   * "transaction failed; rollback required"). A transaction's own statements (its async context) run at once.
+   */
+  async function gated<R>(fn: () => Promise<R>): Promise<R> {
+    if (!inTx.getStore()) while (pending > 0) await settled;
+    return run(fn);
+  }
 
   async function run<R>(fn: () => Promise<R>): Promise<R> {
     inFlight++;
@@ -52,12 +68,12 @@ function wrap(conn: Conn, readOnly: boolean, close: () => void): Engine {
     kind: 'native',
     readOnly,
     query: (cypher, params) =>
-      run(async () => {
+      gated(async () => {
         const r = await conn.queryAsync(cypher, asParams(params));
         return { columns: r.columns, rows: r.rows as Row[] } as QueryResult;
       }),
     profile: (cypher, params) =>
-      run(async () => {
+      gated(async () => {
         const t0 = performance.now();
         const r = await conn.queryAsync(`PROFILE ${cypher}`, asParams(params));
         const ms = performance.now() - t0;
@@ -66,24 +82,30 @@ function wrap(conn: Conn, readOnly: boolean, close: () => void): Engine {
     transaction<T>(fn: (tx: Engine) => Promise<T>): Promise<T> {
       // Inside a transaction's own callback a second one would wait for the first forever (the queue).
       if (inTx.getStore()) return Promise.reject(new Error('nested transaction: the native engine runs one transaction at a time'));
+      // From now on statements from outside wait (gated); the ones already in flight finish first.
+      if (pending++ === 0) settled = new Promise<void>((resolve) => (release = resolve));
       const mine = txQueue.then(async () => {
-        // Each check of inFlight and the synchronous begin/commit/rollback after it run in one tick, so no
-        // query can start in between.
-        while (inFlight > 0) await drain();
-        conn.begin();
         try {
-          const out = await inTx.run(true, () => fn(engine));
+          // Each check of inFlight and the synchronous begin/commit/rollback after it run in one tick, so no
+          // query can start in between.
           while (inFlight > 0) await drain();
-          conn.commit();
-          return out;
-        } catch (e) {
-          while (inFlight > 0) await drain();
+          conn.begin();
           try {
-            conn.rollback();
-          } catch {
-            /* keep the original error */
+            const out = await inTx.run(true, () => fn(engine));
+            while (inFlight > 0) await drain();
+            conn.commit();
+            return out;
+          } catch (e) {
+            while (inFlight > 0) await drain();
+            try {
+              conn.rollback();
+            } catch {
+              /* keep the original error */
+            }
+            throw e;
           }
-          throw e;
+        } finally {
+          if (--pending === 0) release();
         }
       });
       txQueue = mine.catch(() => undefined);

@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
-import { StoreLockedError } from '@ferrata/core';
+import { buildCatalog, Cursor, ensureLedgerSchema, recordWalk, StoreLockedError } from '@ferrata/core';
 import { openNative } from '@ferrata/engine-native';
 import { openFixture } from '../../core/test/fixture/open';
 
@@ -118,6 +118,55 @@ describe('native engine', () => {
     const e = await openFixture();
     await expect(e.transaction!(async () => e.transaction!(async () => 1))).rejects.toThrow(/nested transaction/);
     expect(await e.transaction!(async (t) => (await t.query('RETURN 1 AS x')).rows[0]?.x)).toBe(1);
+  });
+
+  it('plain queries from another session never run inside an open transaction (8d)', async () => {
+    const e = await openFixture();
+    // Session A: a two-statement transaction with a pause in between (a ledger write).
+    const a = e.transaction!(async (t) => {
+      await t.query('CREATE (:Probe8d {n: 1})');
+      await new Promise((r) => setTimeout(r, 30));
+      await t.query('CREATE (:Probe8d {n: 2})');
+      return 'a';
+    });
+    // Session B, meanwhile: reads of the probe and a statement that fails (it used to fail A's transaction).
+    const b = (async () => {
+      const seen: number[] = [];
+      for (let i = 0; i < 10; i++) {
+        seen.push(Number((await e.query('MATCH (p:Probe8d) RETURN count(p) AS c')).rows[0]?.c));
+        await e.query('RETURN nosuchfunction(1)').catch(() => undefined);
+      }
+      return seen;
+    })();
+    expect(await a).toBe('a');
+    // B asked after A: it waited for the commit and never saw half of it.
+    expect(await b).toEqual(Array.from({ length: 10 }, () => 2));
+    expect((await e.query('MATCH (p:Probe8d) RETURN count(p) AS c')).rows[0]?.c).toBe(2);
+  });
+
+  it('a walk recorded in one session while another walks the same store: both complete (8d, mcp --http --record)', async () => {
+    const e = await openFixture();
+    const cat = await buildCatalog(e);
+    await ensureLedgerSchema(e);
+    const walker = async (goal: string) => {
+      const c = new Cursor(e, cat, { goal });
+      await c.start('Entity');
+      await c.filter('jurisdiction', '=', 'BVI');
+      await c.hop('officer_of', 'in', 'Officer');
+      await c.look();
+      const s = c.state();
+      return recordWalk(e, { goal, method: 'ferrata', steps: s.steps, pattern: s.pattern, outcome: 'gave_up', ms: 1 });
+    };
+    const reader = async () => {
+      for (let i = 0; i < 20; i++) {
+        await e.query('MATCH (n:Entity) RETURN count(n) AS c');
+        await e.query('RETURN nosuchfunction(1)').catch(() => undefined);
+      }
+    };
+    const [w1, w2] = await Promise.all([walker('session one'), walker('session two'), reader(), reader()]);
+    expect(w1!.walkId).not.toBe(w2!.walkId);
+    const rows = (await e.query("MATCH (w:Walk) WHERE w.goal STARTS WITH 'session ' RETURN w.goal AS goal, w.steps AS steps ORDER BY goal")).rows;
+    expect(rows).toEqual([{ goal: 'session one', steps: 4 }, { goal: 'session two', steps: 4 }]);
   });
 
   it('profile returns dbHits', async () => {
