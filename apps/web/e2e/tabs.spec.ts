@@ -6,7 +6,7 @@ import { shoot } from './shots';
 test('connect two names, walk the path, record it, walk the route', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  await page.goto('/#connect');
+  await page.goto('/app/#connect');
   await expect(page.locator('[data-engine="ready"]')).toBeAttached();
 
   // The Wintris path: WINTRIS INC. <- intermediary_of - INTERCONSULT - intermediary_of -> NORTHERN LIGHT FINANCE LTD.
@@ -57,7 +57,7 @@ test('a failed name search says so, instead of "no node has these words"', async
   await page.route('**/names/search', (r) =>
     r.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'index unavailable' }) }),
   );
-  await page.goto('/');
+  await page.goto('/app/');
   await expect(page.locator('[data-engine="ready"]')).toBeAttached();
   await page.getByTestId('search-input').fill('MOSSACK FONSECA & CO.');
   await page.getByTestId('search-input').press('Enter');
@@ -70,7 +70,7 @@ test('a failed name search says so, instead of "no node has these words"', async
 test('a replayed answer refused with plain-text suggestions renders in place', async ({ page, request }) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  await page.goto('/');
+  await page.goto('/app/');
   const token = await page.locator('meta[name="ferrata-token"]').getAttribute('content');
   // An agent walk whose answer named a variable the walk does not have: core refuses with bad_answer and suggests
   // the walk's variables as plain strings.

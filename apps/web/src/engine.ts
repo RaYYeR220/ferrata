@@ -32,8 +32,12 @@ export interface OpenedEngine {
   names: Promise<NameIndex> | null;
 }
 
-/** The directory the app is served from (ends with '/'): '/' under `ferrata ui`, '/ferrata/' on GitHub Pages. */
-export const BASE = new URL(import.meta.env.BASE_URL, window.location.href).href;
+/**
+ * The site root (ends with '/'): '/' under `ferrata ui`, '/ferrata/' on GitHub Pages. The workbench page is app/, one
+ * level below the landing, so a relative base ('./', the default build) resolves from the page's parent directory.
+ */
+const base = import.meta.env.BASE_URL;
+export const BASE = new URL(base.startsWith('/') ? base : '../', new URL('./', window.location.href)).href;
 
 /** `ferrata ui`'s description of its store, or null on a static host. */
 export async function probeServer(): Promise<UiMeta | null> {

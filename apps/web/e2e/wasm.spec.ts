@@ -34,7 +34,7 @@ test('boots the browser slice and finds both namesakes', async ({ page }) => {
       ]),
     }),
   );
-  await page.goto('/');
+  await page.goto('/app/');
   await expect(page.getByTestId('mode-banner')).toHaveText(/browser slice · story-centred [\d,]+ of 1,969,309 nodes/);
   await expect(page.getByTestId('boot-progress')).toBeVisible();
   await expect(page.locator('.phases .now')).toBeVisible();

@@ -15,7 +15,7 @@ const cypherIs = (page: Page, text: string) => expect.poll(() => page.getByTestI
 test('walk the story, see a refusal with its fix-it, replay the walk', async ({ page }) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  await page.goto('/');
+  await page.goto('/app/');
   await expect(page.getByTestId('mode-banner')).toHaveText(/(full graph · 1,969,309 nodes|slice · story-centred [\d,]+ of 1,969,309 nodes)/);
   await expect(page.locator('[data-engine="ready"]')).toBeAttached();
 

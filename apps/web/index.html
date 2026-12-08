@@ -3,12 +3,26 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <meta name="description" content="Walk the ICIJ Offshore Leaks graph one real option at a time, and watch the walk compile to one Cypher query." />
-    <title>Ferrata · workbench</title>
-    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='4' cy='8' r='2.2' fill='%23111'/%3E%3Ccircle cx='12' cy='8' r='2.2' fill='%23111'/%3E%3Cpath d='M4 8h8' stroke='%23111' stroke-width='1'/%3E%3C/svg%3E" />
+    <title>Ferrata · Agents that walk the graph can’t make it up.</title>
+    <meta
+      name="description"
+      content="Ferrata serves an agent the real menu at every node of a graph (relationship types, counts, actual values) and compiles its walk into one Cypher query. Walk the ICIJ Offshore Leaks graph in your browser on Relate."
+    />
+    <meta name="theme-color" content="#0d0c0a" />
+    <meta property="og:title" content="Ferrata · Agents that walk the graph can’t make it up." />
+    <meta property="og:description" content="The real menu at every node, one compiled Cypher query. Walk the Panama Papers graph in your browser." />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Crect width='20' height='20' rx='3' fill='%230d0c0a'/%3E%3Ccircle cx='4' cy='14.5' r='1.7' fill='%23f1ece3'/%3E%3Ccircle cx='10' cy='5.5' r='1.7' fill='%23f1ece3'/%3E%3Ccircle cx='16' cy='12' r='2.3' fill='%23f5a524'/%3E%3Cpath d='M4 14.5 L10 5.5 L16 12' stroke='%23f1ece3' stroke-opacity='.6' stroke-width='1' fill='none'/%3E%3C/svg%3E" />
+    <link rel="preload" href="./src/styles/fonts/readex-pro-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="./src/styles/fonts/jetbrains-mono-latin.woff2" as="font" type="font/woff2" crossorigin />
+    <style>
+      html,
+      body {
+        background: #0d0c0a;
+      }
+    </style>
   </head>
   <body>
     <div id="root"></div>
-    <script type="module" src="/src/main.tsx"></script>
+    <script type="module" src="/src/landing/main.tsx"></script>
   </body>
 </html>

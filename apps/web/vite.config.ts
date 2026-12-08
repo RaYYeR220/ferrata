@@ -1,14 +1,28 @@
+import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import react from '@vitejs/plugin-react';
 import { defineConfig } from 'vite';
+import { evalHeadline } from './src/landing/eval.ts';
 
 const here = (p: string) => fileURLToPath(new URL(p, import.meta.url));
 
+// The landing's eval slot, decided now from the eval's own summary (absent or incomplete: "eval pending").
+const summaryPath = here('../../eval/results/summary.json');
+let evalLine = null;
+try {
+  evalLine = existsSync(summaryPath) ? evalHeadline(JSON.parse(readFileSync(summaryPath, 'utf8'))) : null;
+} catch {
+  evalLine = null;
+}
+
 // One build, two hosts: `ferrata ui` serves it at / and GitHub Pages under /ferrata/. The default base is
 // relative ('./'), which works at any directory root; FERRATA_BASE pins it (e.g. FERRATA_BASE=/ferrata/).
+// Two pages: the landing (index.html, no engine) and the workbench (app/index.html).
 export default defineConfig({
   base: process.env.FERRATA_BASE ?? './',
+  appType: 'mpa',
   plugins: [react()],
+  define: { __FERRATA_EVAL__: JSON.stringify(evalLine) },
   resolve: {
     alias: [
       // Workspace packages compile from source (as in tests), so the engine's worker is bundled by Vite.
@@ -21,6 +35,12 @@ export default defineConfig({
     ],
   },
   worker: { format: 'es' },
-  build: { target: 'es2022', outDir: 'dist', emptyOutDir: true, chunkSizeWarningLimit: 800 },
+  build: {
+    target: 'es2022',
+    outDir: 'dist',
+    emptyOutDir: true,
+    chunkSizeWarningLimit: 800,
+    rollupOptions: { input: { index: here('index.html'), app: here('app/index.html') } },
+  },
   preview: { host: '127.0.0.1' },
 });
