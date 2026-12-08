@@ -10,14 +10,17 @@
 //                   apps/web/public/seed/manifest.json
 //   story           apps/web/src/landing/data.json (counts from Neo4j's demo server and the story walk as the
 //                   workbench runs it, with the compiler's own Cypher)
-//   measured/links  scripts/facts.json (timings measured by hand on a full-store smoke run, and URLs)
+//   measured/links  scripts/facts.json (timings measured by hand on a full-store smoke run, counts taken by hand on
+//                   the full store, and URLs)
+// Both stores' manifests are also checked against the checkout: every part they reference must be there, whole.
 //
 //   node scripts/render-docs.mjs                rewrite the docs in place
 //   node scripts/render-docs.mjs --check        exit 1 when any marker is stale, unknown or unclosed; writes nothing
+//   node scripts/render-docs.mjs --final        as --check, and also exit 1 while any marker is still "pending"
 //   node scripts/render-docs.mjs --show <key>   print one value and the file it comes from
 //   --root <dir>                                render another checkout (the tests use a fixture)
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -62,7 +65,7 @@ export function collect(root) {
   const facts = readJson('scripts/facts.json') ?? {};
 
   // ---------------------------------------------------------------- measured facts and links (typed once, here)
-  for (const group of ['measured', 'links', 'relate']) {
+  for (const group of ['measured', 'counted', 'links', 'relate']) {
     for (const [k, v] of Object.entries(facts[group] ?? {})) {
       if (k.startsWith('_')) continue;
       set(`${group}.${k}`, typeof v === 'number' ? int(v) : String(v), 'scripts/facts.json');
@@ -94,7 +97,7 @@ export function collect(root) {
       const key = typeof ref === 'object' && ref ? ref.key : ref;
       const p = `${col}.${method}`;
       const keys = ['acc', 'correct', 'produced', 'offSchema', 'offSchemaOfProduced', 'invalid', 'empty', 'errors', 'tieOrder',
-        'calls', 'tokensIn', 'tokensOut', 'seconds', 'usd', 'usdPerQ', 'model', 'n', 'accAll', 'outcomes'];
+        'calls', 'tokensIn', 'tokensOut', 'seconds', 'usd', 'usdPerQ', 'model', 'n', 'accAll', 'outcomes', 'stepCap', 'engineErrors'];
       for (const k of keys) pending(`${p}.${k}`, summaryRel ?? 'scripts/facts.json');
       if (!key || !summaryRel) continue;
       const summary = readJson(summaryRel);
@@ -137,7 +140,11 @@ export function collect(root) {
 
       if (WALKED.has(method) && setIds && existsSync(join(root, jsonlRel))) {
         const o = outcomes(readFileSync(join(root, jsonlRel), 'utf8'), setIds);
-        if (o.n === m.n) set(`${p}.outcomes`, o.text, jsonlRel, o.detail);
+        if (o.n === m.n) {
+          set(`${p}.outcomes`, o.text, jsonlRel, o.detail);
+          set(`${p}.stepCap`, frac(o.stepCap, o.n), jsonlRel);
+          set(`${p}.engineErrors`, `${frac(o.engine, o.n)}${o.kinds.length ? ` (${o.kinds.join(', ')})` : ''}`, jsonlRel, o.detail);
+        }
       }
     }
 
@@ -147,6 +154,11 @@ export function collect(root) {
     set(`${col}.model`, model ?? PENDING, conf.summary);
     set(`${col}.n`, first ? int(first.n) : PENDING, conf.summary);
     set(`${col}.verdict`, verdict(got.F, got.T1, got.T2), conf.summary);
+    set(`${col}.verdictShort`, got.F && got.T1 && isNum(got.F.accuracy) && isNum(got.T1.accuracy) ? `${compare(got.F, got.T1)} one-shot text2cypher` : PENDING, conf.summary);
+    // A column with no finished run is work in progress: its method is a plan, not something to rerun yet.
+    const mapped = METHODS.filter((meth) => conf.runs?.[meth]).length;
+    const done = Object.keys(got).length;
+    set(`${col}.state`, done === 0 ? 'in progress, with no runs or results in this repository yet' : done < mapped ? `partial: ${done} of ${mapped} runs` : 'complete', conf.summary);
   }
 
   // ---------------------------------------------------------------- gold answers (Neo4j's demo server) and parity
@@ -191,6 +203,15 @@ export function collect(root) {
 
   // ---------------------------------------------------------------- stores and the browser seed
   const partsOf = (m) => (m ? [...(m.node_parts ?? []), ...(m.rel_parts ?? [])] : []);
+  // Every part a store's manifest references must be in the checkout, whole: a missing or truncated part (say, an
+  // LFS pointer) makes the store unopenable, whatever the docs say about it.
+  for (const store of ['stores/offshoreleaks', 'stores/offshoreleaks-slice']) {
+    for (const part of partsOf(readJson(`${store}/manifest.json`))) {
+      const p = join(root, store, part.path);
+      if (!existsSync(p)) problems.push(`${store}: manifest part ${part.path} is missing from the checkout`);
+      else if (isNum(part.bytes) && statSync(p).size !== part.bytes) problems.push(`${store}: manifest part ${part.path} has ${statSync(p).size} bytes, the manifest says ${part.bytes}`);
+    }
+  }
   const full = partsOf(readJson('stores/offshoreleaks/manifest.json'));
   const fullSrc = 'stores/offshoreleaks/manifest.json';
   set('store.mb', full.length ? mb(full.reduce((s, p) => s + p.bytes, 0)) : PENDING, fullSrc);
@@ -281,15 +302,19 @@ function outcomes(text, ids) {
     `${int(stepCap.length)} hit the step cap; ${int(engine.length)} stopped on an engine error${kinds.length ? ` (${kinds.join(', ')})` : ''}`;
   if (llm.length) s += `; ${int(llm.length)} lost to model API errors`;
   if (other) s += `; ${int(other)} ended without a query`;
-  return { n: cs.length, text: `${s}.`, detail: engine.map((c) => `${c.qid}: ${String(c.error).slice(0, 90)}`).join('\n') || undefined };
+  return {
+    n: cs.length, stepCap: stepCap.length, engine: engine.length, kinds, text: `${s}.`,
+    detail: engine.map((c) => `${c.qid}: ${String(c.error).slice(0, 90)}`).join('\n') || undefined,
+  };
 }
 
 /** The walk against one-shot text2cypher on the same tier and set, said plainly whichever way it goes. */
+const compare = (F, T1) => (F.accuracy < T1.accuracy ? 'lower than' : F.accuracy > T1.accuracy ? 'higher than' : 'the same as');
+
 function verdict(F, T1, T2) {
   if (!F || !T1 || !isNum(F.accuracy) || !isNum(T1.accuracy)) return PENDING;
-  const cmp = F.accuracy < T1.accuracy ? 'lower than' : F.accuracy > T1.accuracy ? 'higher than' : 'the same as';
-  let s = `The walk scored ${cmp} one-shot text2cypher on this tier: ${pct(F.accuracy)} vs ${pct(T1.accuracy)} ` +
-    `(${int(F.correct)} vs ${int(T1.correct)} correct of ${int(F.scored)}).`;
+  let s = `The walk scored ${compare(F, T1)} one-shot text2cypher on this tier: ${pct(F.accuracy)} (${int(F.correct)} of ${int(F.scored)}) ` +
+    `vs ${pct(T1.accuracy)} (${int(T1.correct)} of ${int(T1.scored)}) correct.`;
   if (T2 && isNum(T2.accuracy)) s += ` Agentic text2cypher: ${pct(T2.accuracy)}.`;
   return s;
 }
@@ -318,7 +343,7 @@ const short = (s) => JSON.stringify(s.length > 80 ? `${s.slice(0, 77)}...` : s);
 
 function main() {
   const { values: args } = parseArgs({
-    options: { check: { type: 'boolean' }, root: { type: 'string' }, show: { type: 'string' } },
+    options: { check: { type: 'boolean' }, final: { type: 'boolean' }, root: { type: 'string' }, show: { type: 'string' } },
   });
   const root = resolve(args.root ?? join(dirname(fileURLToPath(import.meta.url)), '..'));
   const { values, problems, docs } = collect(root);
@@ -351,14 +376,18 @@ function main() {
 
   if (problems.length) {
     for (const x of problems) console.error(`render-docs: ${x}`);
-    console.error(args.check ? 'render-docs: check failed' : 'render-docs: nothing written');
+    console.error(args.check || args.final ? 'render-docs: check failed' : 'render-docs: nothing written');
     return 1;
   }
   const stale = rendered.flatMap((r) => r.stale.map((s) => ({ doc: r.doc, ...s })));
-  if (args.check) {
+  if (args.check || args.final) {
     for (const s of stale) console.error(`render-docs: ${s.doc}:${s.line} ${s.key} is stale: ${short(s.have)} -> ${short(s.want)}`);
     if (stale.length) {
       console.error(`render-docs: ${stale.length} stale marker(s); run \`node scripts/render-docs.mjs\``);
+      return 1;
+    }
+    if (args.final && pendingKeys.length) {
+      console.error(`render-docs: ${pendingKeys.length} marker(s) still pending: ${pendingKeys.join(', ')}`);
       return 1;
     }
     console.log(`render-docs: ${markers.length} markers fresh in ${rendered.length} docs (${pendingKeys.length} pending${pendingKeys.length ? `: ${pendingKeys.join(', ')}` : ''})`);

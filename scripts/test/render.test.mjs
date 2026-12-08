@@ -29,7 +29,7 @@ const F_LINES = [
 const jsonl = (lines) => lines.map((l) => JSON.stringify(l) + '\n').join('');
 const sha = (s) => createHash('sha256').update(s).digest('hex');
 
-function fixture({ readme, pinF } = {}) {
+function fixture({ readme, pinF, parts } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'render-docs-'));
   const put = (rel, body) => {
     mkdirSync(dirname(join(root, rel)), { recursive: true });
@@ -55,6 +55,10 @@ function fixture({ readme, pinF } = {}) {
     },
     measured: { openFull: '30–40 s' },
   });
+  if (parts) {
+    put('stores/offshoreleaks/manifest.json', { node_parts: parts.map(([path, bytes]) => ({ path, rows: 1, bytes })), rel_parts: [] });
+    for (const [path, bytes, present] of parts) if (present !== false) put(`stores/offshoreleaks/${path}`, 'x'.repeat(bytes));
+  }
   put('README.md', readme ?? '');
   return root;
 }
@@ -111,7 +115,7 @@ test('the verdict states an honest negative when the walk scores below one-shot 
   assert.equal(run(root).code, 0);
   const text = readme(root);
   assert.match(text, /lower than one-shot text2cypher/);
-  assert.match(text, /25\.0% vs 50\.0%/);
+  assert.match(text, /25\.0% \(1 of 4\) vs 50\.0% \(2 of 4\)/);
   assert.match(text, /2 of 4 produced a query \(1 correct\)/);
   assert.match(text, /1 hit the step cap/);
   assert.match(text, /1 stopped on an engine error \(1 timeout\)/);
@@ -131,4 +135,51 @@ test('a pinned run that changed under its column fails instead of rendering', (t
   assert.equal(r.code, 1);
   assert.match(r.out, /small-F\.jsonl/);
   assert.match(readme(bad), /-->\?<!--/, 'nothing written');
+});
+
+test('--final fails while any marker is pending, passes once none is', (t) => {
+  const pending = fixture({ readme: '<!-- num:v1.F.acc -->?<!-- /num --> <!-- num:v2.F.acc -->?<!-- /num -->\n' });
+  t.after(() => rmSync(pending, { recursive: true, force: true }));
+  assert.equal(run(pending).code, 0);
+  assert.equal(run(pending, '--check').code, 0);
+  const r = run(pending, '--final');
+  assert.equal(r.code, 1);
+  assert.match(r.out, /v2\.F\.acc/);
+
+  const done = fixture({ readme: '<!-- num:v1.F.acc -->?<!-- /num -->\n' });
+  t.after(() => rmSync(done, { recursive: true, force: true }));
+  assert.equal(run(done).code, 0);
+  assert.equal(run(done, '--final').code, 0);
+});
+
+test('a store part the manifest references but the checkout lacks fails, as does a truncated one', (t) => {
+  const ok = fixture({ readme: '<!-- num:store.parts -->?<!-- /num -->\n', parts: [['nodes/a.parquet', 10], ['nodes/b.parquet', 5]] });
+  t.after(() => rmSync(ok, { recursive: true, force: true }));
+  assert.equal(run(ok).code, 0);
+  assert.match(readme(ok), /-->2<!--/);
+
+  const missing = fixture({ readme: '<!-- num:store.parts -->?<!-- /num -->\n', parts: [['nodes/a.parquet', 10], ['nodes/b.parquet', 5, false]] });
+  t.after(() => rmSync(missing, { recursive: true, force: true }));
+  const m = run(missing, '--check');
+  assert.equal(m.code, 1);
+  assert.match(m.out, /nodes\/b\.parquet/);
+
+  const short = fixture({ readme: '<!-- num:store.parts -->?<!-- /num -->\n', parts: [['nodes/a.parquet', 10]] });
+  t.after(() => rmSync(short, { recursive: true, force: true }));
+  writeFileSync(join(short, 'stores/offshoreleaks/nodes/a.parquet'), 'version https://git-lfs');
+  const s2 = run(short, '--check');
+  assert.equal(s2.code, 1);
+  assert.match(s2.out, /nodes\/a\.parquet/);
+});
+
+test('the at-a-glance counts: where the walks stopped, and the verdict in a few words', (t) => {
+  const root = fixture({ readme: '<!-- num:v1.F.stepCap -->?<!-- /num -->|<!-- num:v1.F.engineErrors -->?<!-- /num -->|<!-- num:v1.verdictShort -->?<!-- /num -->|<!-- num:v1.state -->?<!-- /num -->|<!-- num:v2.state -->?<!-- /num -->\n' });
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  assert.equal(run(root).code, 0);
+  const [stepCap, engine, short, s1, s2] = readme(root).trim().split('|').map((x) => x.replace(/<!--[^>]*-->/g, ''));
+  assert.equal(stepCap, '1 / 4');
+  assert.equal(engine, '1 / 4 (1 timeout)');
+  assert.equal(short, 'lower than one-shot text2cypher');
+  assert.equal(s1, 'complete');
+  assert.match(s2, /^in progress/);
 });

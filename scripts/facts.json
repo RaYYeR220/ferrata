@@ -1,5 +1,5 @@
 {
- "_about": "Inputs for scripts/render-docs.mjs. `measured` holds timings from a full-store smoke run (scripts/smoke-full.mjs) and the browser e2e that no committed file records; `links` the public URLs. `eval.columns` names the summary and run behind each results column; `eval.pins` holds the sha256 of each run's per-question JSONL, so a column can never silently show a different run. Every other number in the docs is read from the data files themselves.",
+ "_about": "Inputs for scripts/render-docs.mjs. `measured` holds timings from a full-store smoke run (scripts/smoke-full.mjs), the MCP startup check and the browser e2e that no committed file records; `counted` holds store counts taken by hand on the full store (the command is in its `_about`); `links` the public URLs. `eval.columns` names the summary and run behind each results column; `eval.pins` holds the sha256 of each run's per-question JSONL, so a column can never silently show a different run. Every other number in the docs is read from the data files themselves.",
  "render": {
   "docs": ["README.md", "JUDGES.md", "CLAIMS.md", "CHALLENGE_CHECKLIST.md"]
  },
@@ -14,14 +14,21 @@
  "measured": {
   "where": "2026-12-08, Windows 11 laptop, Node 24, Relate 1.5.0 native binding; browser numbers in desktop Chrome",
   "openFull": "≈30–40 s",
-  "ramFull": "≈7 GB",
+  "ramFull": "≈8.3 GB",
   "nameIndexFull": "≈13–17 s",
   "lookFull": "under 0.9 s",
   "stepFull": "under 2 s",
   "fulltextFull": "17–28 s",
   "uiSlice": "≈2 s",
   "wasmBoot": "≈12–18 s",
-  "pullMinutes": "≈30 min"
+  "pullMinutes": "≈30 min",
+  "mcpFirstCallFull": "≈70 s",
+  "mcpFirstCallSlice": "≈3 s"
+ },
+ "counted": {
+  "_about": "Counted by hand on the full store, read-only, 2026-12-08: .tools/relate query -d stores/offshoreleaks --read-only \"MATCH (n) WHERE n.name = 'MOSSACK FONSECA & CO.' RETURN labels(n), n.node_id\"",
+  "exactAllFull": 5,
+  "exactOfficersFull": 3
  },
  "eval": {
   "set": "headline",
