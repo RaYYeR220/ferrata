@@ -131,6 +131,14 @@ export function Workbench() {
   const [resultsError, setResultsError] = useState<string | null>(null);
   const [evalWalks, setEvalWalks] = useState<ReplayItem[] | null>(null);
   const [drawer, setDrawer] = useState(false);
+  /**
+   * Bumped to rebuild a pane from fresh state: a boundary's reset, and (for the walk) every new walk. Each
+   * boundary is keyed on its counter, so a reset remounts the pane instead of re-rendering the broken children.
+   */
+  const [resets, setResets] = useState({ walk: 0, replays: 0, connect: 0, routes: 0, eval: 0 });
+  const remount = (pane: keyof typeof resets) => setResets((r) => ({ ...r, [pane]: r[pane] + 1 }));
+  /** The walk pane broke on the current walk: a fresh search drops that walk. */
+  const walkBroken = useRef(false);
 
   const setTab = (t: Tab) => {
     window.history.replaceState(null, '', `#${t}`);
@@ -225,6 +233,8 @@ export function Workbench() {
 
   const newWalk = (s: WalkSession) => {
     walk.current = s;
+    walkBroken.current = false;
+    remount('walk');
     setSaved(null);
     setShape('count');
   };
@@ -236,6 +246,11 @@ export function Workbench() {
         const s = new WalkSession(ctx, goal);
         search.current = { session: s, text, label };
         setSearchError(null);
+        if (walkBroken.current) {
+          walk.current = null;
+          walkBroken.current = false;
+          remount('walk');
+        }
         try {
           await s.find(text, label, 12);
         } catch (e) {
@@ -472,7 +487,7 @@ export function Workbench() {
 
       {tab === 'eval' ? (
         <main className="main full">
-          <ErrorBoundary what="the scoreboard">
+          <ErrorBoundary key={`eval-${resets.eval}`} what="the scoreboard" onReset={() => remount('eval')}>
             <Scoreboard
               data={results}
               error={resultsError}
@@ -512,7 +527,17 @@ export function Workbench() {
                 {!ready ? (
                   <BootPanel boot={boot} />
                 ) : (
-                  <ErrorBoundary what="the walk" onReset={() => s && (s.refused = null)}>
+                  <ErrorBoundary
+                    key={`walk-${resets.walk}`}
+                    what="the walk"
+                    onError={() => (walkBroken.current = true)}
+                    onReset={() => {
+                      // The broken frame may be anywhere in the walk: start clean.
+                      walk.current = null;
+                      walkBroken.current = false;
+                      remount('walk');
+                    }}
+                  >
                     <GraphCanvas frames={s?.frames ?? []} menu={s?.menu ?? null} onStep={onStep} busy={busy} />
                     <MenuPanel
                       catalog={catalog!}
@@ -529,17 +554,31 @@ export function Workbench() {
             </>
           )}
           {tab === 'replays' && (
-            <ErrorBoundary what="this replay" onReset={() => (replay.current = newReplayState())}>
+            <ErrorBoundary
+              key={`replays-${resets.replays}`}
+              what="this replay"
+              onReset={() => {
+                replay.current = newReplayState();
+                remount('replays');
+              }}
+            >
               <Replays ctx={ctx} catalog={catalog} evalWalks={evalWalks} state={replay.current} onChange={bump} />
             </ErrorBoundary>
           )}
           {tab === 'connect' && (
-            <ErrorBoundary what="Connect" onReset={() => (connect.current = newConnectState())}>
+            <ErrorBoundary
+              key={`connect-${resets.connect}`}
+              what="Connect"
+              onReset={() => {
+                connect.current = newConnectState();
+                remount('connect');
+              }}
+            >
               <Connect ctx={ctx} state={connect.current} onChange={bump} onWalk={(w) => (newWalk(w), setTab('walk'), bump())} />
             </ErrorBoundary>
           )}
           {tab === 'routes' && (
-            <ErrorBoundary what="Routes">
+            <ErrorBoundary key={`routes-${resets.routes}`} what="Routes" onReset={() => remount('routes')}>
               <Routes engine={ctx?.engine ?? null} canApply={!!s?.pattern} onWalk={walkRoute} onApply={applyRoute} />
             </ErrorBoundary>
           )}
@@ -559,7 +598,7 @@ export function Workbench() {
           </button>
           {drawer && (
             <div className="drawer-body">
-              <ErrorBoundary what="the scoreboard">
+              <ErrorBoundary key={`eval-${resets.eval}`} what="the scoreboard" onReset={() => remount('eval')}>
                 <Scoreboard data={results} error={resultsError} />
               </ErrorBoundary>
             </div>
