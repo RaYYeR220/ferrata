@@ -1,0 +1,267 @@
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { buildCatalog, type Catalog, type Engine } from '@ferrata/core';
+import type { LlmClient, LlmTurn } from '@ferrata/agent';
+import { openFixture } from '../../packages/core/test/fixture/open';
+import { openBudget, runEval, type Candidate, type Method } from '../src/run';
+import { writeSummary } from '../src/report';
+import { veniceFetch } from '../src/llm';
+import { schemaFromCatalog } from '../src/methods/t2';
+import { loadHeadline } from '../src/run';
+import type { GoldEntry, Question } from '../src/types';
+
+let ro: Engine;
+let cat: Catalog;
+let dir: string;
+beforeAll(async () => {
+  ro = await openFixture({ readOnly: true });
+  cat = await buildCatalog(ro);
+  dir = mkdtempSync(join(tmpdir(), 'ferrata-eval-'));
+});
+afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
+const Q: Question[] = [
+  { id: 'q1', question: 'How many entities are registered in BVI?', cypher: "MATCH (e:Entity {jurisdiction: 'BVI'}) RETURN count(e) AS n" },
+  { id: 'q2', question: 'How many intermediaries are there?', cypher: 'MATCH (i:Intermediary) RETURN count(i) AS n' },
+];
+const gold = (id: string, rows: unknown[][]): GoldEntry => ({ id, status: 'ok', columns: ['n'], rows, ms: 1, fetchedAt: '2026-12-08T00:00:00Z' });
+const G: GoldEntry[] = [gold('q1', [[5]]), gold('q2', [[3]])];
+
+type Reply = { text?: string; call?: [string, unknown] } | null;
+function fake(script: (i: number, messages: unknown[]) => Reply, usage = { in: 100, out: 20 }, model = 'llama-3.2-3b') {
+  const seen: unknown[][] = [];
+  const llm: LlmClient = {
+    model,
+    async chat(messages) {
+      seen.push(messages);
+      const r = script(seen.length - 1, messages);
+      const t: LlmTurn = {
+        content: r?.text ?? null,
+        toolCalls: r?.call ? [{ id: `c${seen.length}`, name: r.call[0], arguments: JSON.stringify(r.call[1]) }] : [],
+        usage,
+      };
+      return t;
+    },
+  };
+  return { llm, seen };
+}
+const fenced = (cy: string) => ({ text: 'Here you go:\n```cypher\n' + cy + '\n```' });
+const lines = (file: string) => readFileSync(file, 'utf8').trim().split('\n').map((l) => JSON.parse(l) as Candidate);
+
+const base = (o: { method: Method; llm: LlmClient; out: string; budgetFile?: string; cap?: number; engine?: Engine; questions?: Question[] }) => ({
+  tier: 'small' as const,
+  method: o.method,
+  questions: o.questions ?? Q,
+  gold: G,
+  engine: o.engine ?? ro,
+  catalog: cat,
+  llm: o.llm,
+  budget: openBudget(o.budgetFile ?? join(dir, `budget-${Math.random()}.json`), o.cap ?? 20),
+  out: o.out,
+  resume: true,
+  record: false,
+});
+
+describe('runEval', () => {
+  it('runner resumes', async () => {
+    const out = join(dir, 'resume.jsonl');
+    const a = fake(() => fenced("MATCH (e:Entity) WHERE e.jurisdiction = 'BVI' RETURN count(e)"));
+    const first = await runEval(base({ method: 'T1', llm: a.llm, out }));
+    expect(first.map((c) => c.qid)).toEqual(['q1', 'q2']);
+    expect(first[0]!.correct).toBe(true);
+    expect(first[1]!.correct).toBe(false);
+    expect(lines(out)).toHaveLength(2);
+
+    const b = fake(() => fenced('MATCH (n) RETURN n'));
+    const second = await runEval(base({ method: 'T1', llm: b.llm, out }));
+    expect(b.seen).toHaveLength(0);
+    expect(second.map((c) => c.qid)).toEqual(['q1', 'q2']);
+    expect(lines(out)).toHaveLength(2);
+  });
+
+  it('violations recorded for T1', async () => {
+    const { llm } = fake(() => fenced('MATCH (c:Company) RETURN c.name'));
+    const [c] = await runEval(base({ method: 'T1', llm, out: join(dir, 't1-viol.jsonl'), questions: [Q[0]!] }));
+    expect(c!.violations.length).toBeGreaterThan(0);
+    expect(c!.violations[0]!.kind).toBe('label');
+    expect(c!.cypher).toBe('MATCH (c:Company) RETURN c.name');
+  });
+
+  it('budget shared', async () => {
+    const budgetFile = join(dir, 'shared-budget.json');
+    // llama-3.2-3b: 5000 in + 2000 out = $0.00195 of a $0.002 cap.
+    const a = fake(() => fenced("MATCH (e:Entity {jurisdiction: 'BVI'}) RETURN count(e)"), { in: 5000, out: 2000 });
+    const first = await runEval(base({ method: 'T1', llm: a.llm, out: join(dir, 'b1.jsonl'), budgetFile, cap: 0.002, questions: [Q[0]!] }));
+    expect(first[0]!.error).toBeUndefined();
+    expect(first[0]!.usd).toBeCloseTo(0.00195, 8);
+    expect(JSON.parse(readFileSync(budgetFile, 'utf8')).spentUsd).toBeCloseTo(0.00195, 8);
+
+    const b = fake(() => fenced("MATCH (e:Entity {jurisdiction: 'BVI'}) RETURN count(e)"), { in: 5000, out: 2000 });
+    const second = await runEval(base({ method: 'T1', llm: b.llm, out: join(dir, 'b2.jsonl'), budgetFile, cap: 0.002 }));
+    expect(second[0]!.error).toBe('budget');
+    expect(b.seen).toHaveLength(0); // refused before paying
+    expect(second).toHaveLength(1); // the run stops at the cap
+    expect(lines(join(dir, 'b2.jsonl'))[0]!.error).toBe('budget');
+  });
+
+  it('budget lines are retried on resume', async () => {
+    const out = join(dir, 'retry.jsonl');
+    writeFileSync(out, JSON.stringify({ qid: 'q1', method: 'T1', error: 'budget' }) + '\n');
+    const { llm, seen } = fake(() => fenced("MATCH (e:Entity {jurisdiction: 'BVI'}) RETURN count(e)"));
+    const r = await runEval(base({ method: 'T1', llm, out, questions: [Q[0]!] }));
+    expect(seen).toHaveLength(1);
+    expect(r[0]!.correct).toBe(true);
+    expect(lines(out)).toHaveLength(1);
+  });
+
+  it('invalid query recorded as exec error', async () => {
+    const { llm } = fake(() => fenced('MATCH (e:Entity RETURN e'));
+    const [c] = await runEval(base({ method: 'T1', llm, out: join(dir, 'invalid.jsonl'), questions: [Q[0]!] }));
+    expect(c!.error).toMatch(/^exec: /);
+    expect(c!.correct).toBe(false);
+  });
+
+  it('T2 answers with the fenced query, else the last successful read_cypher', async () => {
+    const a = fake((i) =>
+      i === 0 ? { call: ['get_schema', {}] }
+      : i === 1 ? { call: ['read_cypher', { statement: 'MATCH (e:Entity) RETURN count(e) AS n' }] }
+      : i === 2 ? { call: ['read_cypher', { statement: "MATCH (e:Entity) WHERE e.jurisdiction = 'BVI' RETURN count(e) AS n" }] }
+      : i === 3 ? { call: ['read_cypher', { statement: 'MATCH (e:Entity RETURN e' }] }
+      : { text: 'The answer is 5.' },
+    );
+    const [c] = await runEval(base({ method: 'T2', llm: a.llm, out: join(dir, 't2a.jsonl'), questions: [Q[0]!] }));
+    expect(c!.cypher).toBe("MATCH (e:Entity) WHERE e.jurisdiction = 'BVI' RETURN count(e) AS n");
+    expect(c!.correct).toBe(true);
+    expect(c!.calls).toBe(5);
+    // the schema tool result reached the model
+    expect(JSON.stringify(a.seen[1])).toContain('intermediary_of');
+
+    const b = fake((i) => (i === 0 ? { call: ['read_cypher', { statement: 'MATCH (i:Intermediary) RETURN i.name' }] } : fenced('MATCH (i:Intermediary) RETURN count(i)')));
+    const [d] = await runEval(base({ method: 'T2', llm: b.llm, out: join(dir, 't2b.jsonl'), questions: [Q[1]!] }));
+    expect(d!.cypher).toBe('MATCH (i:Intermediary) RETURN count(i)');
+    expect(d!.correct).toBe(true);
+  });
+
+  it('T2 stops after 6 tool calls', async () => {
+    const { llm, seen } = fake(() => ({ call: ['read_cypher', { statement: 'MATCH (i:Intermediary) RETURN count(i) AS n' }] }));
+    const [c] = await runEval(base({ method: 'T2', llm, out: join(dir, 't2cap.jsonl'), questions: [Q[1]!] }));
+    expect(seen).toHaveLength(7); // 6 tool turns + 1 final turn
+    expect(c!.cypher).toBe('MATCH (i:Intermediary) RETURN count(i) AS n');
+    expect(c!.correct).toBe(true);
+    // read_cypher output is capped at 50 rows
+    const { llm: l2, seen: s2 } = fake((i) => (i === 0 ? { call: ['read_cypher', { statement: 'UNWIND range(1, 200) AS x RETURN x' }] } : { text: 'done' }));
+    await runEval(base({ method: 'T2', llm: l2, out: join(dir, 't2rows.jsonl'), questions: [Q[1]!] }));
+    const toolMsg = (s2[1] as { role: string; content: string }[]).find((m) => m.role === 'tool')!;
+    const shown = JSON.parse(toolMsg.content) as { rows: unknown[]; rowCount: number };
+    expect(shown.rows.length).toBe(50);
+    expect(shown.rowCount).toBe(200);
+  });
+
+  it('F candidate is the compiled answer, grounded, scored and recorded', async () => {
+    const rw = await openFixture();
+    const rwCat = await buildCatalog(rw);
+    const script: [string, unknown][] = [
+      ['find', { text: 'MOSSACK FONSECA & CO.', label: 'Intermediary' }],
+      ['focus', { nodeId: 3001 }],
+      ['hop', { type: 'intermediary_of', dir: 'out' }],
+      ['filter', { key: 'jurisdiction', op: '=', value: 'BVI' }],
+      ['filter', { key: 'status', op: '=', value: 'Shelf company' }],
+      ['answer', { return: [{ v: 'e1', agg: 'count' }] }],
+    ];
+    const { llm } = fake((i) => ({ call: script[i]! }));
+    const q: Question = { id: 'q3', question: 'How many BVI shelf companies did Mossack Fonseca (Panama) set up?', cypher: 'RETURN 3 AS n' };
+    const out = join(dir, 'f.jsonl');
+    const [c] = await runEval({
+      ...base({ method: 'F', llm, out, engine: rw, questions: [q] }),
+      catalog: rwCat,
+      gold: [gold('q3', [[3]])],
+      record: true,
+      embed: async () => undefined,
+    });
+    expect(c!.outcome).toBe('answered');
+    expect(c!.cypher).toMatch(/MATCH/);
+    expect(c!.violations).toEqual([]);
+    expect(c!.correct).toBe(true);
+    expect(c!.walkId).toMatch(/^w_/);
+    const w = await rw.query('MATCH (w:Walk {questionId: $q}) RETURN w.outcome AS o, w.model AS m', { q: 'q3' });
+    expect(w.rows).toEqual([{ o: 'answered', m: 'llama-3.2-3b' }]);
+  });
+
+  it('record needs a writable engine', async () => {
+    const { llm } = fake(() => null);
+    await expect(runEval({ ...base({ method: 'F', llm, out: join(dir, 'ro.jsonl') }), record: true })).rejects.toThrow(/writable/);
+  });
+});
+
+describe('get_schema', () => {
+  it('has the Relate MCP shape', () => {
+    const s = schemaFromCatalog(cat) as Record<string, { type: string; count: number; properties: Record<string, { type: string }>; relationships?: Record<string, { direction: string; labels: string[] }> }>;
+    expect(s.Entity!.type).toBe('node');
+    expect(s.Entity!.count).toBe(10);
+    expect(s.Entity!.properties.jurisdiction).toEqual({ type: 'String' });
+    expect(s.Entity!.properties.node_id).toEqual({ type: 'Integer' });
+    expect(s.Intermediary!.relationships!.intermediary_of).toMatchObject({ direction: 'out', labels: ['Entity'] });
+  });
+});
+
+describe('veniceFetch', () => {
+  it('drops an empty tool list and turns off Venice extras', async () => {
+    let sent: Record<string, unknown> = {};
+    const inner = (async (_u: unknown, init?: { body?: unknown }) => {
+      sent = JSON.parse(String(init?.body));
+      return new Response('{}', { status: 200 });
+    }) as typeof fetch;
+    await veniceFetch(inner)('https://x/chat/completions', { method: 'POST', body: JSON.stringify({ model: 'm', tools: [], tool_choice: 'required', messages: [] }) });
+    expect(sent.tools).toBeUndefined();
+    expect(sent.tool_choice).toBeUndefined();
+    expect(sent.venice_parameters).toEqual({ include_venice_system_prompt: false, disable_thinking: true });
+  });
+
+  it('retries 429 but not other failures', async () => {
+    let n = 0;
+    const inner = (async () => new Response('{}', { status: n++ < 2 ? 429 : 200 })) as typeof fetch;
+    const r = await veniceFetch(inner, { backoffMs: 1 })('https://x', { method: 'POST', body: '{}' });
+    expect(r.status).toBe(200);
+    expect(n).toBe(3);
+    let m = 0;
+    const bad = (async () => (m++, new Response('{}', { status: 500 }))) as typeof fetch;
+    expect((await veniceFetch(bad, { backoffMs: 1 })('https://x', { method: 'POST', body: '{}' })).status).toBe(500);
+    expect(m).toBe(1);
+  });
+});
+
+describe('writeSummary', () => {
+  it('reports headline and gold-ok sets with a separate tie-order count', async () => {
+    const res = join(dir, 'results');
+    const { mkdirSync } = await import('node:fs');
+    mkdirSync(res, { recursive: true });
+    const head = loadHeadline('test');
+    const ids = [...head].slice(0, 3);
+    const cand = (qid: string, extra: Partial<Candidate>): Candidate => ({
+      qid, method: 'T1', tier: 'small', model: 'llama-3.2-3b', cypher: 'MATCH (e:Entity) RETURN e', columns: [], rows: [],
+      calls: 1, tokensIn: 100, tokensOut: 10, usd: 0.001, ms: 50, violations: [], correct: false, reason: 'mismatch', ...extra,
+    });
+    const rows = [
+      cand(ids[0]!, { correct: true, reason: 'match' }),
+      cand(ids[1]!, { correct: true, reason: 'match_tie_order' }),
+      cand(ids[2]!, { violations: [{ kind: 'label', token: 'Company', detail: 'x' }], error: 'exec: boom' }),
+    ];
+    writeFileSync(join(res, 'small-T1.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
+    writeFileSync(join(res, 'small-T1-repeat.jsonl'), [rows[0]!, { ...rows[1]!, correct: false, reason: 'mismatch' }].map((r) => JSON.stringify(r)).join('\n') + '\n');
+    await writeSummary(res);
+    expect(existsSync(join(res, 'summary.json'))).toBe(true);
+    const s = JSON.parse(readFileSync(join(res, 'summary.json'), 'utf8'));
+    const h = s.results['small-T1'].headline;
+    expect(h.n).toBe(3);
+    expect(h.correct).toBe(2);
+    expect(h.accuracy).toBeCloseTo(2 / 3);
+    expect(h.matchTieOrder).toBe(1);
+    expect(h.hallucinated).toBe(1);
+    expect(h.invalid).toBe(1);
+    expect(h.missing).toBe(head.size - 3);
+    expect(s.results['small-T1'].goldOk.n).toBe(3);
+    expect(s.variance['small-T1'].agreement).toBeCloseTo(0.5);
+  });
+});

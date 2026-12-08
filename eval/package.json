@@ -17,7 +17,13 @@
   "scripts": {
     "build": "tsup src/index.ts src/cli.ts --format esm --dts --clean",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "fetch-gold": "tsx src/cli.ts fetch-gold"
+    "fetch-gold": "tsx src/cli.ts fetch-gold",
+    "eval": "tsx --tsconfig tsconfig.json src/cli.ts"
+  },
+  "dependencies": {
+    "@ferrata/agent": "*",
+    "@ferrata/core": "*",
+    "@ferrata/engine-native": "*"
   },
   "devDependencies": {
     "hyparquet": "^1.17.0",

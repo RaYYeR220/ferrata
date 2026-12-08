@@ -5,8 +5,8 @@ process.env.RELATE_TELEMETRY = '0';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { openNative } from '@ferrata/engine-native';
-import type { Engine } from '@ferrata/core';
-import { collectNodeIds, normalizeValue, score, unresolvedEndpoints } from '../src/score';
+import { score } from '../src/score';
+import { runQuery } from '../src/exec';
 import { goldPath, loadQuestions, evalRoot, type Split } from '../src/questions';
 import type { GoldEntry } from '../src/types';
 
@@ -26,18 +26,6 @@ interface Row {
   detail?: string;
 }
 
-async function candidate(eng: Engine, cypher: string) {
-  const r = await eng.query(cypher);
-  const rows = r.rows.map((row) => (Array.isArray(row) ? row : r.columns.map((c) => (row as Record<string, unknown>)[c])));
-  const ids = collectNodeIds(rows);
-  const missing = unresolvedEndpoints(rows, ids);
-  if (missing.length) {
-    const l = await eng.query('MATCH (n) WHERE elementId(n) IN $ids RETURN elementId(n) AS eid, n.node_id AS nid', { ids: missing });
-    for (const x of l.rows as unknown as Record<string, unknown>[]) ids.set(x.eid as string, x.nid);
-  }
-  return { columns: r.columns, rows: rows.map((row) => row.map((v) => normalizeValue(v, ids))) };
-}
-
 const t0 = performance.now();
 const eng = openNative(join(process.cwd(), store), { readOnly: true, timeoutMs: 60000 });
 console.log(`opened ${store} in ${((performance.now() - t0) / 1000).toFixed(1)} s`);
@@ -51,7 +39,7 @@ for (const split of splits) {
     const t = performance.now();
     let row: Row;
     try {
-      const c = await candidate(eng, q.cypher);
+      const c = await runQuery(eng, q.cypher);
       const s = score(g, c, q.cypher);
       row = { id: g.id, split, result: s.correct ? 'identical' : s.reason === 'unverifiable' ? 'unverifiable' : 'different', ms: 0 };
       if (s.reason === 'mismatch') row.detail = `gold ${g.rows.length} rows, relate ${c.rows.length} rows`;
