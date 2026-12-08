@@ -178,7 +178,8 @@ export async function runFerrata(o: {
       }
     }
 
-    let text = JSON.stringify(out) ?? 'null';
+    let text = JSON.stringify(capLists(out, MAX_RESULT_CHARS)) ?? 'null';
+    // Last resort only: capLists keeps results valid JSON.
     if (text.length > MAX_RESULT_CHARS) text = text.slice(0, MAX_RESULT_CHARS) + '…(truncated)';
     if (turn.toolCalls.length > 1) text += `\n(${turn.toolCalls.length - 1} more tool call(s) in that reply were ignored; one step per turn.)`;
     last = `${call.name}: ${text}`;

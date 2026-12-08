@@ -167,6 +167,19 @@ describe('robustness', () => {
     expect(r2.state.steps).toEqual([]);
   });
 
+  it('a huge tool result reaches the model as valid JSON within budget', async () => {
+    const c = mk();
+    c.find = (() => Promise.resolve({ ok: true, hits: Array.from({ length: 500 }, (_, i) => ({ nodeId: i, label: 'Entity', name: 'name ' + i, degree: i, props: {} })) })) as unknown as typeof c.find;
+    const { llm, seen } = fake((i) => (i === 0 ? ['find', { text: 'x' }] : null));
+    await runFerrata({ cursor: c, llm, goal: 'g', maxSteps: 3 });
+    const last = userText(seen[1]!).split('Last result:\n')[1]!;
+    const json = last.slice(last.indexOf(': ') + 2);
+    expect(json.length).toBeLessThanOrEqual(6500);
+    const parsed = JSON.parse(json);
+    expect(parsed.truncated).toBe(true);
+    expect(parsed.hits.length).toBeGreaterThan(0);
+  });
+
   it('context stays bounded over 20 refused steps with huge args', async () => {
     const big = 'x'.repeat(3000);
     const { llm, seen } = fake(() => ['filter', { key: big, op: '=', value: big }]);

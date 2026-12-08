@@ -117,7 +117,11 @@ export async function startMcp(o: McpOptions): Promise<{ close(): Promise<void>;
   const remember = (id: string, entry: { session?: WalkSession; done?: ReturnType<WalkSession['snapshot']> }) => {
     runs.delete(id);
     runs.set(id, entry);
-    while (runs.size > MAX_RUNS) runs.delete(runs.keys().next().value as string);
+    while (runs.size > MAX_RUNS) {
+      // finished runs go first; a live run is only dropped if every entry is live
+      const victim = [...runs].find(([, v]) => v.done)?.[0] ?? (runs.keys().next().value as string);
+      runs.delete(victim);
+    }
   };
 
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
