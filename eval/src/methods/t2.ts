@@ -120,20 +120,27 @@ export async function runT2(o: { question: string; llm: LlmClient; budget: Budge
   let lastText: string | null = null;
   let lastOk: Ran | null = null;
   const failed = new Map<string, string>();
+  const trace: { tool: string; statement?: string; ok: boolean; rows?: number; error?: string }[] = [];
   const key = (s: string, p?: Record<string, unknown>) => s.trim() + '\u0000' + jsonSafe(p ?? {});
 
   const readCypher = async (args: Record<string, unknown>): Promise<string> => {
     const statement = args.statement;
     if (typeof statement !== 'string' || !statement.trim()) return 'Error: "statement" must be a non-empty string';
     const params = isObj(args.parameters) ? args.parameters : undefined;
-    if (WRITE.test(maskLiterals(statement))) return READ_ONLY_REJECTION;
+    const st = statement.trim().slice(0, 1000);
+    if (WRITE.test(maskLiterals(statement))) {
+      trace.push({ tool: 'read_cypher', statement: st, ok: false, error: READ_ONLY_REJECTION });
+      return READ_ONLY_REJECTION;
+    }
     try {
       const raw = await o.engine.query(statement, params);
       lastOk = { statement: statement.trim(), params, raw };
+      trace.push({ tool: 'read_cypher', statement: st, ok: true, rows: raw.rows.length });
       return jsonSafe(capAnswer({ columns: raw.columns, rows: raw.rows }, { rows: MAX_ROWS, chars: MAX_RESULT_CHARS }));
     } catch (e) {
       const msg = errText(e);
       failed.set(key(statement, params), msg);
+      trace.push({ tool: 'read_cypher', statement: st, ok: false, error: msg.slice(0, 300) });
       return `Error: ${msg}`;
     }
   };
@@ -146,7 +153,11 @@ export async function runT2(o: { question: string; llm: LlmClient; budget: Budge
       return 'Error: arguments are not valid JSON';
     }
     if (!isObj(args)) return 'Error: arguments must be a JSON object';
-    if (name === 'get_schema') return (schema ??= JSON.stringify(schemaFromCatalog(o.catalog)));
+    if (name === 'get_schema') {
+      trace.push({ tool: 'get_schema', ok: true });
+      return (schema ??= JSON.stringify(schemaFromCatalog(o.catalog)));
+    }
+    if (name !== 'read_cypher') trace.push({ tool: name.slice(0, 60), ok: false, error: 'unknown tool' });
     if (name === 'read_cypher') return readCypher(args);
     return `Error: unknown tool ${JSON.stringify(name)}; the tools are get_schema and read_cypher`;
   };
@@ -179,17 +190,18 @@ export async function runT2(o: { question: string; llm: LlmClient; budget: Budge
     error = methodError(e);
   }
 
+  const done = (x: Omit<MethodOutput, 'calls' | 'tokensIn' | 'tokensOut' | 'usd'>) => m.out({ ...x, trace });
   const fenced = extractCypher(lastText);
   const ok = lastOk as Ran | null;
   if (fenced) {
     if (ok && ok.raw && ok.statement === fenced.trim() && !ok.params) {
-      return m.out({ cypher: fenced, result: await normalizeResult(o.engine, ok.raw), error });
+      return done({ cypher: fenced, result: await normalizeResult(o.engine, ok.raw), error });
     }
     const prior = failed.get(key(fenced));
-    return m.out({ cypher: fenced, ...(prior ? { execError: prior } : {}), error });
+    return done({ cypher: fenced, ...(prior ? { execError: prior } : {}), error });
   }
   if (ok && ok.raw) {
-    return m.out({ cypher: ok.statement, ...(ok.params ? { params: ok.params } : {}), result: await normalizeResult(o.engine, ok.raw), error });
+    return done({ cypher: ok.statement, ...(ok.params ? { params: ok.params } : {}), result: await normalizeResult(o.engine, ok.raw), error });
   }
-  return m.out({ cypher: null, error });
+  return done({ cypher: null, error });
 }

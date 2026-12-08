@@ -51,6 +51,8 @@ export interface Candidate {
   methodError?: string;
   /** F / FR: the agent's outcome. */
   outcome?: string;
+  /** F / FR: the walk's steps; T2: its tool calls. */
+  trace?: unknown[];
   steps?: number;
   walkId?: string;
   routeId?: string | null;
@@ -143,7 +145,8 @@ export async function runEval(o: RunOptions): Promise<Candidate[]> {
     if (fm) {
       c.outcome = fm.outcome;
       c.steps = fm.agent.state.steps.length;
-    }
+      c.trace = fm.agent.state.steps.map((s) => ({ op: s.op, args: s.args, ok: s.ok, ...(s.refusal ? { refusal: s.refusal } : {}), frontier: s.frontier, ms: s.ms }));
+    } else if (m.trace?.length) c.trace = m.trace;
 
     if (m.error === 'budget') {
       c.error = 'budget';

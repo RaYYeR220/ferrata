@@ -136,6 +136,7 @@ describe('runEval', () => {
     expect(c!.cypher).toBe("MATCH (e:Entity) WHERE e.jurisdiction = 'BVI' RETURN count(e) AS n");
     expect(c!.correct).toBe(true);
     expect(c!.calls).toBe(5);
+    expect(c!.trace).toMatchObject([{ tool: 'get_schema', ok: true }, { tool: 'read_cypher', ok: true, rows: 1 }, { ok: true }, { ok: false }]);
     // the schema tool result reached the model
     expect(JSON.stringify(a.seen[1])).toContain('intermediary_of');
 
@@ -186,6 +187,8 @@ describe('runEval', () => {
     expect(c!.violations).toEqual([]);
     expect(c!.correct).toBe(true);
     expect(c!.walkId).toMatch(/^w_/);
+    expect(c!.trace).toHaveLength(6);
+    expect(c!.trace![5]).toMatchObject({ op: 'answer', ok: true });
     const w = await rw.query('MATCH (w:Walk {questionId: $q}) RETURN w.outcome AS o, w.model AS m', { q: 'q3' });
     expect(w.rows).toEqual([{ o: 'answered', m: 'llama-3.2-3b' }]);
   });

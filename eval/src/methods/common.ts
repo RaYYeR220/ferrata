@@ -16,6 +16,8 @@ export interface MethodOutput {
   usd: number;
   /** 'budget' when the shared cap stopped the method; `llm: …` / `agent: …` for other failures. */
   error?: string;
+  /** What the method did, step by step (tool calls), for diagnosis. */
+  trace?: unknown[];
 }
 
 /** Counters for one question's paid calls. */
