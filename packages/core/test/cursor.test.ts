@@ -1,6 +1,8 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { buildCatalog, compile, Cursor, type Catalog, type Engine, type Menu, type Pattern } from '@ferrata/core';
 import { openFixture } from './fixture/open';
+// Test-only: small synthetic stores, through the workspace alias (as fixture/open.ts does).
+import { openNative } from '@ferrata/engine-native';
 
 let engine: Engine;
 let cat: Catalog;
@@ -403,18 +405,24 @@ describe('cursor refusals carry fix-its', () => {
 });
 
 describe('look() cost', () => {
-  it('an unfiltered label is served from the catalog, with no scan', async () => {
+  it('an unfiltered label is served from the catalog: zero queries', async () => {
     const e = counting(engine);
     const c = new Cursor(e, cat);
-    menuOf(await c.start('Entity'));
-    e.log.length = 0;
+    const s = menuOf(await c.start('Entity'));
     const m = menuOf(await c.look());
-    expect(e.log.length).toBeLessThanOrEqual(1);
-    for (const q of e.log) {
-      expect(q).toMatch(/LIMIT \d+/);
-      expect(q).not.toMatch(/count\(/i);
-    }
-    expect(m.samples.length).toBeGreaterThan(0);
+    expect(e.log).toEqual([]);
+    expect(s).toEqual(m);
+    expect(m.samples.map((x) => x.nodeId)).toEqual(cat.samples!.Entity!.map((x) => x.nodeId));
+    expect(m.samples[0]!.degree).toBeGreaterThanOrEqual(m.samples.at(-1)!.degree);
+  });
+
+  it('a catalog without samples falls back to one LIMIT query, never an aggregate', async () => {
+    const e = counting(engine);
+    const old: Catalog = { ...cat, samples: undefined };
+    menuOf(await new Cursor(e, old).start('Entity'));
+    expect(e.log).toHaveLength(1);
+    expect(e.log[0]).toMatch(/LIMIT 5$/);
+    expect(e.log[0]).not.toMatch(/count\(|ORDER BY/i);
   });
 
   it('a goal ranks unfiltered samples by fulltext, still without a scan', async () => {
@@ -422,7 +430,8 @@ describe('look() cost', () => {
     const c = new Cursor(e, cat, { goal: 'which companies did the LAGOON people set up' });
     const m = menuOf(await c.start('Entity'));
     expect(m.samples[0]!.name).toBe('BLUE LAGOON INVESTMENTS LIMITED');
-    for (const q of e.log) expect(q).not.toMatch(/count\(/i);
+    expect(e.log).toHaveLength(1);
+    expect(e.log[0]).toContain('db.index.fulltext.queryNodes');
   });
 
   it('a filtered frontier takes at most 3 queries', async () => {
@@ -478,4 +487,150 @@ describe('look() cost', () => {
     const tight = menuOf(await new Cursor(fake, big, { maxMenuChars: 2500 }).start('Entity'));
     expect(JSON.stringify(tight).length).toBeLessThanOrEqual(2500);
   });
+});
+
+describe('grounding on real-shaped data (review fixes)', () => {
+  /** The countries trap: `countries` also holds 'British Virgin Islands', on PMA entities too. */
+  async function trapStore(): Promise<{ e: Engine; c: Catalog }> {
+    const e = openNative(':memory:');
+    const rows: [number, string, string, string][] = [
+      [1, 'BVI', 'British Virgin Islands', 'British Virgin Islands'],
+      [2, 'BVI', 'British Virgin Islands', 'British Virgin Islands'],
+      [3, 'BVI', 'British Virgin Islands', 'Hong Kong'],
+      [4, 'BVI', 'British Virgin Islands', 'Switzerland'],
+      [5, 'PMA', 'Panama', 'British Virgin Islands'],
+      [6, 'PMA', 'Panama', 'British Virgin Islands'],
+      [7, 'PMA', 'Panama', 'British Virgin Islands'],
+      [8, 'SAM', 'Samoa', 'Samoa'],
+    ];
+    for (const [id, j, jd, co] of rows) {
+      await e.query('CREATE (:Entity {node_id: $id, name: $n, jurisdiction: $j, jurisdiction_description: $jd, countries: $co})', { id, n: `E${id}`, j, jd, co });
+    }
+    return { e, c: await buildCatalog(e) };
+  }
+
+  it('the sibling key named after the key wins over a looser one, and counts are the frontier counts', async () => {
+    const { e, c: tc } = await trapStore();
+    const c = new Cursor(e, tc);
+    menuOf(await c.start('Entity'));
+    const r = refusalOf(await c.filter('jurisdiction', '=', 'British Virgin Islands'));
+    expect(r.code).toBe('unknown_value');
+    expect(r.suggestions).toEqual([{ key: 'jurisdiction', value: 'BVI', count: 4 }]);
+    expect(r.message).toContain('jurisdiction_description');
+    // Inside a filtered frontier the count is that frontier's.
+    menuOf(await c.filter('countries', '=', 'British Virgin Islands'));
+    const f = refusalOf(await c.filter('jurisdiction', '=', 'British Virgin Islands'));
+    expect(f.suggestions).toEqual([{ key: 'jurisdiction', value: 'BVI', count: 2 }]);
+    expect(menuOf(await c.filter('jurisdiction', '=', 'BVI')).at.size).toBe(2);
+  });
+
+  it('a case-only near miss skips the sibling scan', async () => {
+    const { e, c: tc } = await trapStore();
+    const ce = counting(e);
+    const c = new Cursor(ce, tc);
+    menuOf(await c.start('Entity'));
+    const r = refusalOf(await c.filter('jurisdiction', '=', 'bvi'));
+    expect(r.suggestions[0]).toEqual({ key: 'jurisdiction', value: 'BVI', count: 4 });
+    expect(ce.log).toEqual([]); // whole label, complete catalog list: no query at all
+  });
+
+  it('fulltext name suggestions are kept only if the frontier has them, with frontier counts', async () => {
+    const textCat = await buildCatalog(engine, { enumMaxDistinct: 4 });
+    const c = new Cursor(engine, textCat);
+    menuOf(await c.start('Entity'));
+    menuOf(await c.filter('jurisdiction', '=', 'SAM'));
+    const r = refusalOf(await c.filter('name', '=', 'HARBOUR GOLDEN'));
+    expect(r.code).toBe('unknown_value');
+    expect(r.suggestions.map((x) => (x as { value: string }).value)).not.toContain('GOLDEN HARBOUR LTD.');
+    for (const sg of r.suggestions as { value: string }[]) {
+      expect(menuOf(await c.filter('name', '=', sg.value)).at.size).toBeGreaterThan(0);
+      menuOf(await c.back());
+    }
+    const w = refusalOf(await c.filter('name', '=', 'PACIFIC VENTURES SAMOA'));
+    expect(w.suggestions[0]).toEqual({ key: 'name', value: 'SAMOA PACIFIC VENTURES LIMITED', count: 1 });
+  });
+
+  it('grounding queries read keys statically, with DISTINCT only after a hop', async () => {
+    const e = counting(engine);
+    const c = new Cursor(e, cat);
+    menuOf(await c.start('Entity'));
+    menuOf(await c.filter('status', '=', 'Shelf company'));
+    e.log.length = 0;
+    refusalOf(await c.filter('jurisdiction', '=', 'British Virgin Islands'));
+    refusalOf(await c.filter('jurisdiction', '=', 'Narnia'));
+    refusalOf(await c.filter('incorporation_date', '=', '2006-01-10'));
+    const grounding = e.log.filter((q) => / AS x\b/.test(q));
+    expect(grounding.length).toBeGreaterThan(2);
+    for (const q of grounding) {
+      expect(q).not.toMatch(/x\[|\$fk/);
+      expect(q).not.toContain('DISTINCT');
+    }
+    // The condition sits in the MATCH's WHERE, where a property index can serve it.
+    expect(e.log.some((q) => /WHERE e0\.status = \$p0 AND \(e0\.jurisdiction IN \$fvals\)/.test(q))).toBe(true);
+    menuOf(await c.hop('officer_of', 'in'));
+    e.log.length = 0;
+    refusalOf(await c.filterRel('link', '=', 'Shareholder Of'));
+    expect(e.log.some((q) => q.includes('WITH DISTINCT r1 AS x'))).toBe(true);
+    for (const q of e.log) expect(q).not.toMatch(/x\[|\$fk/);
+  });
+});
+
+describe('large frontiers', () => {
+  it('above sampleAbove: facets and samples from a sample, catalog hops, and three queries', async () => {
+    const e = counting(engine);
+    const c = new Cursor(e, cat, { sampleAbove: 4, sizeCap: 10 });
+    menuOf(await c.start('Entity'));
+    const m = menuOf(await c.filter('status', '=', 'Active')); // 1004, 1005, 1007, 1008, 1010
+    expect(m.at).toEqual({ v: 'e0', label: 'Entity', size: 5 });
+    expect(m.sampled).toEqual({ of: 5, used: 4 });
+    expect(m.props.length).toBeGreaterThan(0);
+    expect(m.props.every((p) => p.approx === true)).toBe(true);
+    expect(m.hops.length).toBeGreaterThan(0);
+    expect(m.hops.every((h) => h.approx === true)).toBe(true);
+    e.log.length = 0;
+    menuOf(await c.look());
+    expect(e.log.length).toBeLessThanOrEqual(3);
+    // A catalog hop this frontier lacks (no Active entity is a `similar` source) is refused; the walk stays.
+    const before = c.state().pattern;
+    expect(refusalOf(await c.hop('similar', 'out')).code).toBe('empty_frontier');
+    expect(c.state().pattern).toEqual(before);
+    expect(menuOf(await c.hop('similar', 'in')).at.size).toBe(1);
+  });
+
+  it('sizes are counted up to sizeCap', async () => {
+    const c = new Cursor(engine, cat, { sampleAbove: 2, sizeCap: 3 });
+    menuOf(await c.start('Entity'));
+    const m = menuOf(await c.filter('status', '=', 'Active'));
+    expect(m.at).toEqual({ v: 'e0', label: 'Entity', size: 3, sizeCapped: true });
+    expect(m.sampled).toEqual({ of: 3, used: 2 });
+    expect(c.state().frontier).toBe(3);
+  });
+
+  it('default thresholds on a 25,000-node frontier: sampled at 20,000, text keys never grouped', async () => {
+    const e = openNative(':memory:');
+    await e.query(
+      "UNWIND range(1, 25000) AS i CREATE (:Entity {node_id: i, name: 'COMPANY ' + toString(i), " +
+        "jurisdiction: CASE i % 3 WHEN 0 THEN 'BVI' WHEN 1 THEN 'SAM' ELSE 'PMA' END, incorporation_date: '10-JAN-' + toString(1990 + i % 30)})",
+    );
+    await e.query("UNWIND range(1, 50) AS i CREATE (:Officer {node_id: 100000 + i, name: 'OFFICER ' + toString(i)})");
+    await e.query('MATCH (o:Officer), (n:Entity) WHERE n.node_id = o.node_id - 100000 CREATE (o)-[:officer_of {link: \'director of\'}]->(n)');
+    const big = await buildCatalog(e);
+    const nameInfo = big.props.find((p) => p.owner === 'Entity' && p.key === 'name');
+    expect(nameInfo?.kind).toBe('text');
+    const ce = counting(e);
+    const c = new Cursor(ce, big);
+    menuOf(await c.start('Entity'));
+    ce.log.length = 0;
+    const m = menuOf(await c.filter('jurisdiction', 'IN', ['BVI', 'SAM', 'PMA']));
+    expect(ce.log.length).toBeLessThanOrEqual(3);
+    expect(m.at.size).toBe(25000);
+    expect(m.sampled).toEqual({ of: 25000, used: 20000 });
+    expect(m.props.find((p) => p.key === 'name')?.examples).toEqual(nameInfo!.top.slice(0, 3).map((t) => t.value));
+    expect(m.props.find((p) => p.key === 'jurisdiction')?.top?.reduce((a, t) => a + t.count, 0)).toBe(20000);
+    expect(JSON.stringify(m).length).toBeLessThanOrEqual(6000);
+    for (const q of ce.log) expect(q).not.toMatch(/collect\(n\.name\)|n\[k\]/);
+    const o = menuOf(await c.hop('officer_of', 'in'));
+    expect(o.at.size).toBe(50);
+    expect(o.sampled).toBeUndefined();
+  }, 60_000);
 });

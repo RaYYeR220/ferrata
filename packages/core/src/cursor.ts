@@ -7,6 +7,7 @@ import {
   degreeExpr,
   facetKeys,
   frontierBase,
+  frontierScope,
   FULLTEXT_INDEX,
   grouped,
   ident,
@@ -16,8 +17,10 @@ import {
   luceneAny,
   num,
   relAlt,
+  SAMPLE_ABOVE,
   scalar,
   searchTerms,
+  SIZE_CAP,
   type BuiltMenu,
   type HopOption,
   type Menu,
@@ -70,6 +73,10 @@ export interface CursorOptions {
   samples?: number;
   /** Bound on JSON.stringify(menu).length. Default 6000. */
   maxMenuChars?: number;
+  /** Frontiers larger than this are described from a sample of this many nodes, with catalog hops. Default 20000. */
+  sampleAbove?: number;
+  /** Frontier sizes are counted up to this (then `sizeCapped`). Default 100000, never below sampleAbove. */
+  sizeCap?: number;
 }
 
 export type FindResult = { ok: true; hits: FindHit[] } | Refused;
@@ -159,6 +166,8 @@ export class Cursor {
   private readonly goalTerms: string[];
   private readonly samples: number;
   private readonly maxChars: number;
+  private readonly sampleAbove: number;
+  private readonly sizeCap: number;
   private cur: Frame | null = null;
   private history: Frame[] = [];
   private readonly steps: StepRecord[] = [];
@@ -173,6 +182,8 @@ export class Cursor {
       .slice(0, 8);
     this.samples = intOpt(opts.samples, 5, 0, 20);
     this.maxChars = intOpt(opts.maxMenuChars, 6000, 500, 1_000_000);
+    this.sampleAbove = intOpt(opts.sampleAbove, SAMPLE_ABOVE, 1, 10_000_000);
+    this.sizeCap = Math.max(this.sampleAbove, intOpt(opts.sizeCap, SIZE_CAP, 1, 100_000_000));
   }
 
   find(text: string, label?: string, limit = 10): Promise<FindResult> {
@@ -256,7 +267,13 @@ export class Cursor {
   }
 
   private menuFor(p: Pattern): Promise<BuiltMenu> {
-    return buildMenu(this.engine, this.cat, p, { samples: this.samples, maxChars: this.maxChars, goalTerms: this.goalTerms });
+    return buildMenu(this.engine, this.cat, p, {
+      samples: this.samples,
+      maxChars: this.maxChars,
+      goalTerms: this.goalTerms,
+      sampleAbove: this.sampleAbove,
+      sizeCap: this.sizeCap,
+    });
   }
 
   private accept(pattern: Pattern, built: BuiltMenu): StepResult {
@@ -656,20 +673,28 @@ export class Cursor {
     return refuse('unknown_value', `${show(missing[0])} is a real ${prop.key} of ${owner.name}, but no ${noun} in the current frontier has it; ${why}.${values}`, here);
   }
 
-  private frontierRows(p: Pattern, owner: Owner, tail: string, extra: Record<string, unknown>): Promise<Row[]> {
-    const { base, params } = frontierBase(p);
-    return this.engine.query(`${base}\nWITH DISTINCT ${owner.v} AS x\n${tail}`, { ...params, ...extra }).then((r) => r.rows);
+  /**
+   * Rows of the frontier's owner bound as `x`, with an optional condition on it. Keys are catalog-checked
+   * and written as static property access, so the condition can use a property index and no dynamic
+   * lookup runs per row; DISTINCT only when hops can repeat a binding.
+   */
+  private async scoped(p: Pattern, owner: Owner, cond: string | undefined, tail: string, extra: Record<string, unknown>, limit?: number): Promise<Row[]> {
+    const { text, params } = frontierScope(p, owner.v, cond, limit);
+    return (await this.engine.query(`${text}\n${tail}`, { ...params, ...extra })).rows;
   }
 
   /** How many frontier nodes (edges) hold each of `vals`. */
   private async countIn(p: Pattern, owner: Owner, key: string, vals: Scalar[]): Promise<Map<Scalar, number>> {
-    const rows = await this.frontierRows(p, owner, 'WITH x[$fk] AS v WHERE v IN $fvals\nRETURN v, count(*) AS c', { fk: key, fvals: vals });
+    if (!vals.length) return new Map();
+    const k = ident(key);
+    const rows = await this.scoped(p, owner, `${owner.v}.${k} IN $fvals`, `RETURN x.${k} AS v, count(*) AS c`, { fvals: vals });
     return new Map(rows.map((r) => [scalar(r.v), num(r.c)]));
   }
 
   /** Which of `vals` exist anywhere on the label (type). */
   private async ownerHas(owner: Owner, key: string, vals: Scalar[]): Promise<Set<Scalar>> {
-    const r = await this.engine.query(`${owner.all}\nWITH x[$fk] AS v WHERE v IN $fvals\nRETURN DISTINCT v`, { fk: key, fvals: vals });
+    const k = ident(key);
+    const r = await this.engine.query(`${owner.all}\nWHERE x.${k} IN $fvals\nRETURN DISTINCT x.${k} AS v`, { fvals: vals });
     return new Set(r.rows.map((x) => scalar(x.v)));
   }
 
@@ -679,7 +704,8 @@ export class Cursor {
     let xs: ValueCount[];
     if (whole && grouped(prop.kind) && prop.top.length >= prop.distinct) xs = prop.top.map((t) => ({ value: t.value, count: t.count }));
     else {
-      const rows = await this.frontierRows(p, owner, `WITH x[$fk] AS v WHERE v IS NOT NULL\nRETURN v, count(*) AS c\nORDER BY c DESC, v ASC\nLIMIT ${n}`, { fk: prop.key });
+      const k = ident(prop.key);
+      const rows = await this.scoped(p, owner, `${owner.v}.${k} IS NOT NULL`, `RETURN x.${k} AS v, count(*) AS c\nORDER BY c DESC, v ASC\nLIMIT ${n}`, {});
       xs = rows.map((r) => ({ value: scalar(r.v), count: num(r.c) }));
     }
     return xs.sort(byCount).slice(0, n).map((x) => ({ key: prop.key, value: x.value, count: x.count }));
@@ -689,53 +715,86 @@ export class Cursor {
   private async textNear(p: Pattern, owner: Owner, key: string, input: string): Promise<ValueCount[]> {
     const lv = input.trim().toLowerCase();
     if (!lv) return [];
-    const rows = await this.frontierRows(
+    const k = ident(key);
+    const rows = await this.scoped(
       p,
       owner,
-      `WITH x[$fk] AS v WHERE v IS NOT NULL AND toLower(toString(v)) CONTAINS $lv\n` +
-        `RETURN v, count(*) AS c, toLower(trim(toString(v))) = $lv AS exact\nORDER BY exact DESC, c DESC, v ASC\nLIMIT 5`,
-      { fk: key, lv },
+      `toLower(toString(${owner.v}.${k})) CONTAINS $lv`,
+      `RETURN x.${k} AS v, count(*) AS c, toLower(trim(toString(x.${k}))) = $lv AS exact\nORDER BY exact DESC, c DESC, v ASC\nLIMIT 5`,
+      { lv },
     );
     return rows.map((r) => ({ value: scalar(r.v), count: num(r.c) }));
   }
 
-  /** Values of `key` on frontier nodes whose OTHER keys hold the input (e.g. jurisdiction_description). */
-  private async siblings(p: Pattern, owner: Owner, prop: PropInfo, input: string): Promise<{ xs: ValueCount[]; via: string[] }> {
-    const sk = this.cat.props
-      .filter(
-        (q) =>
-          q.ownerKind === owner.kind && q.owner === owner.name && q.key !== prop.key && q.key !== 'node_id' &&
-          (q.kind === 'enum' || q.kind === 'text') && q.type.startsWith('STRING'),
-      )
-      .map((q) => q.key);
+  /**
+   * The input is a value of ANOTHER enum key of the same label (e.g. 'British Virgin Islands' is a
+   * jurisdiction_description): which values of `prop` do those nodes have? Sibling keys are ranked by
+   * name (jurisdiction_* for jurisdiction), then by how cleanly their matches map to one value, then by
+   * matches, and only the best one is used, so a loosely related key (countries) cannot outvote it.
+   * Catalog-complete siblings that lack the value are skipped; known spellings are matched by equality.
+   */
+  private async siblings(p: Pattern, owner: Owner, prop: PropInfo, input: string): Promise<{ via: string; values: ValueCount[] } | null> {
     const lv = input.trim().toLowerCase();
-    if (!sk.length || !lv) return { xs: [], via: [] };
-    const rows = await this.frontierRows(
-      p,
-      owner,
-      `WITH x, [s IN $sk WHERE toLower(toString(x[s])) = $lv] AS via\nWHERE size(via) > 0 AND x[$fk] IS NOT NULL\n` +
-        `RETURN x[$fk] AS v, via[0] AS via, count(*) AS c\nORDER BY c DESC, v ASC\nLIMIT 5`,
-      { sk, lv, fk: prop.key },
-    );
-    return { xs: rows.map((r) => ({ value: scalar(r.v), count: num(r.c) })), via: [...new Set(rows.map((r) => String(r.via)))] };
+    if (!lv) return null;
+    const sibs = this.cat.props
+      .filter((q) => q.ownerKind === owner.kind && q.owner === owner.name && q.key !== prop.key && q.kind === 'enum' && q.type.startsWith('STRING'))
+      .map((q) => ({ key: q.key, spellings: q.top.filter((t) => String(t.value).trim().toLowerCase() === lv).map((t) => t.value), complete: q.top.length >= q.distinct }))
+      .filter((q) => q.spellings.length || !q.complete);
+    if (!sibs.length) return null;
+    const k = ident(prop.key);
+    const extra: Record<string, unknown> = { lv };
+    const tests = sibs.map((q, i) => {
+      const col = `${owner.v}.${ident(q.key)}`;
+      if (!q.spellings.length) return `CASE WHEN toLower(toString(${col})) = $lv THEN ${i} END`;
+      extra[`sp${i}`] = q.spellings;
+      return `CASE WHEN ${col} IN $sp${i} THEN ${i} END`;
+    });
+    const { base, params } = frontierBase(p);
+    const where = base.includes('\nWHERE ') ? `${base} AND ${owner.v}.${k} IS NOT NULL` : `${base}\nWHERE ${owner.v}.${k} IS NOT NULL`;
+    const rows = (
+      await this.engine.query(
+        `${where}\nWITH ${p.hops.length ? 'DISTINCT ' : ''}${owner.v} AS x, [${tests.join(', ')}] AS hit\n` +
+          `UNWIND [h IN hit WHERE h IS NOT NULL] AS si\nRETURN si, x.${k} AS v, count(*) AS c`,
+        { ...params, ...extra },
+      )
+    ).rows;
+    const per = new Map<number, ValueCount[]>();
+    for (const r of rows) {
+      const i = num(r.si);
+      per.set(i, [...(per.get(i) ?? []), { value: scalar(r.v), count: num(r.c) }]);
+    }
+    const ranked = [...per.entries()]
+      .map(([i, values]) => {
+        const total = values.reduce((a, x) => a + x.count, 0);
+        const top = Math.max(...values.map((x) => x.count));
+        const key = sibs[i]!.key;
+        return { key, values: values.sort(byCount), named: key.startsWith(prop.key) ? 1 : 0, purity: top / total, total };
+      })
+      .sort((a, b) => b.named - a.named || b.purity - a.purity || b.total - a.total || a.key.localeCompare(b.key));
+    const best = ranked[0];
+    return best ? { via: best.key, values: best.values } : null;
   }
 
-  /** Names in the label that match the input's words, via the fulltext index. */
-  private async fulltextNear(label: string, key: string, input: string): Promise<ValueCount[]> {
+  /** Names in the label that share the input's words (fulltext), kept only if the frontier has them, with frontier counts. */
+  private async fulltextNear(p: Pattern, owner: Owner, key: string, input: string): Promise<ValueCount[]> {
     const terms = searchTerms(input);
     if (!terms.length) return [];
     for (const q of [luceneAll(terms), luceneAny(terms)]) {
       const rows = await this.fulltext(
-        `CALL db.index.fulltext.queryNodes('${FULLTEXT_INDEX}', $q, {limit: 50}) YIELD node AS x, score\n` +
-          `WHERE x:${ident(label)} AND x[$fk] IS NOT NULL\nRETURN x[$fk] AS v, count(*) AS c, max(score) AS s\nORDER BY s DESC, c DESC, v ASC\nLIMIT 5`,
-        { q, fk: key },
+        `CALL db.index.fulltext.queryNodes('${FULLTEXT_INDEX}', $q, {limit: 200}) YIELD node AS x, score\n` +
+          `WHERE x:${ident(owner.name)} AND x.${ident(key)} IS NOT NULL\nRETURN x.${ident(key)} AS v, max(score) AS s\nORDER BY s DESC, v ASC\nLIMIT 50`,
+        { q },
       );
-      if (rows?.length) return rows.map((r) => ({ value: scalar(r.v), count: num(r.c) }));
+      const names = (rows ?? []).map((r) => scalar(r.v));
+      if (!names.length) continue;
+      const here = await this.countIn(p, owner, key, names);
+      const kept = names.filter((v) => here.has(v)).map((v) => ({ value: v, count: here.get(v)! }));
+      if (kept.length) return kept.slice(0, 5);
     }
     return [];
   }
 
-  /** The value exists nowhere on the label (type): refuse with the closest real values, each with its count. */
+  /** The value exists nowhere on the label (type): refuse with the closest real values, each with its frontier count. */
   private async unknownValue(p: Pattern, owner: Owner, prop: PropInfo, input: Scalar): Promise<Refused> {
     const key = prop.key;
     const sug: ValueSuggestion[] = [];
@@ -745,13 +804,20 @@ export class Cursor {
     let note = '';
     if (grouped(prop.kind)) {
       const dist = await this.topHere(p, owner, prop, 400);
-      add(nearValues(input, dist));
-      if (typeof input === 'string') {
+      const near = nearValues(input, dist);
+      add(near);
+      const caseOnly = near.some((x) => String(x.value).trim().toLowerCase() === String(input).trim().toLowerCase());
+      if (typeof input === 'string' && !caseOnly) {
         const sib = await this.siblings(p, owner, prop, input);
-        if (sib.xs.length) {
-          note = ` ${show(input)} is a value of ${sib.via.join('/')}; those ${owner.kind === 'node' ? 'nodes' : 'edges'} have ${key} ${listValues(sib.xs, 3)}.`;
+        if (sib) {
+          // Counts are the frontier's, not the size of the sibling match.
+          const counted = sib.values.map((x) => dist.find((d) => d.value === x.value) ?? x);
+          note = ` ${show(input)} is a value of ${sib.via}; those ${owner.kind === 'node' ? 'nodes' : 'edges'} have ${key} ${sib.values
+            .slice(0, 3)
+            .map((x) => show(x.value))
+            .join(', ')}.`;
+          add(counted);
         }
-        add(sib.xs);
       }
       if (!sug.length) add(dist.slice(0, 5));
     } else if (prop.kind === 'date-string' && typeof input === 'string') {
@@ -762,7 +828,10 @@ export class Cursor {
       note = ` ${key} is written DD-MON-YYYY, like ${show(sug[0]?.value ?? prop.top[0]?.value ?? '10-JAN-2006')}.`;
     } else if (typeof input === 'string') {
       add(await this.textNear(p, owner, key, input));
-      if (owner.kind === 'node' && (key === 'name' || key === 'address')) add(await this.fulltextNear(owner.name, key, input));
+      // Word-order and partial-word matches via the fulltext index, only when the frontier scan found
+      // nothing: on 1.5.0 one fulltext query over ~800k names costs about 2 s.
+      if (!sug.length && owner.kind === 'node' && (key === 'name' || key === 'address')) add(await this.fulltextNear(p, owner, key, input));
+      if (!sug.length) add(await this.topHere(p, owner, prop, 3));
     } else {
       add(await this.topHere(p, owner, prop, 5));
     }
