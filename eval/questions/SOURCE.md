@@ -64,3 +64,58 @@ run. Subset: the train-sample questions whose gold status is `ok`, sorted by id,
 mulberry32 seeded with `20261209` (`seededSample` in `eval/scripts/extract-questions.ts`), first 30. Test questions
 are never looked at while tuning. Train accuracy per iteration (F) and T1 once on the same 30 are reported in
 `eval/results/tuning/`.
+
+# Strong tier (recorded 2026-12-08, before the strong-tier test runs)
+
+The strong tier runs T1, T2 and F with Claude Code headless (`claude -p`, `--model sonnet`; each result line records
+the model id the run reports) on the logged-in subscription, so `usd` is 0 with `costNote: "subscription"` and the
+tokens are the run's own `usage` (prompt tokens = input + cache creation + cache read). Nothing was tuned for it:
+the prompts, tools, caps, scorer and grounding check are the small tier's, unchanged since the R3 freeze (79b163a).
+Only the transport differs. `eval/src/strong.ts` holds the runner; `npx tsx --tsconfig eval/tsconfig.json
+eval/src/cli.ts run --tier strong --method T1|T2|F` runs it.
+
+**Same prompts.** T1: no system prompt, the T1 prompt (`eval/prompts/t1.txt` with the question) as the user message.
+T2: `T2_SYSTEM` as the system prompt, the question as the user message. F: the agent's `SYSTEM_PROMPT` as the
+system prompt, and the small tier's first F turn (the goal, the empty walk, "Nothing yet. Make your first step.") as
+the user message. `--system-prompt` replaces Claude Code's own system prompt; the user message goes on stdin.
+
+**Same tools, one MCP server per arm.** T1 has no tools (`--tools ""` turns every built-in tool off, and no MCP
+server is configured). T2 has Relate's own MCP server (`relate serve -d <store> --read-only --mcp <port> --auth none
+--query-timeout-secs 60`, 60 s as the small tier's statement timeout), whose read-only surface offers exactly
+`get_schema` and `read_cypher`. F has Ferrata's MCP server over HTTP (`startMcp`, what `ferrata mcp --http <port>`
+runs), with the small tier's F tools (`find start focus look filter hop filter_rel back connect answer`) allowed and
+`routes`, `confirm` and `reset` removed (`--disallowedTools`). `--strict-mcp-config` loads only the arm's server
+(`eval/mcp/relate.json`, `eval/mcp/ferrata.json`, each tagged `?run=<question id>`).
+
+**Same caps.** Claude Code reaches the arm's server through a gateway in the runner that counts `tools/call`
+requests per question and answers every call past the cap itself, as an MCP tool error, without sending it on:
+T2 after 6 tool calls (with the small tier's `LIMIT_REACHED` text: reply now with the final Cypher), F after 20
+cursor steps ("the step cap of 20 is reached; the walk is over"). Neither server is changed. `--max-turns`
+(T2 10, F 25) is a backstop only. Refused calls are counted in `toolCalls` and kept in the trace.
+
+**Same answer rules.** T1: the last fenced Cypher block of the final reply. T2: that, else the last successful
+`read_cypher` (with its parameters), as the small tier. F: the walk's last successful `answer` (its compiled Cypher and
+parameters, from the server's `GET /runs/<question id>`); a walk with no answer is `step_cap` when it reached the cap,
+else `gave_up`. Every candidate query is then checked, run on the full store (60 s) and scored by the same
+`scoreCandidate` as the small tier. A small-tier F answer is the first `answer` that succeeds, since its loop stops
+there; over MCP the model may answer again after seeing the rows, and the last answer counts.
+
+**Isolation.** Each question is its own `claude -p` from an empty directory outside the repo, with
+`--setting-sources project` (no user settings; the directory has no project settings), `--settings
+{"disableAllHooks":true}`, `--disable-slash-commands`, `--no-session-persistence`, `--permission-mode dontAsk`, and
+the environment switches `CLAUDE_CODE_DISABLE_CLAUDE_MDS`, `CLAUDE_CODE_DISABLE_AUTO_MEMORY`,
+`CLAUDE_CODE_DISABLE_ADVISOR_TOOL` (a server-side tool that would consult another model) and
+`CLAUDE_CODE_DISABLE_THINKING` (the small tier runs with thinking off for every method). `--effort medium` pins
+Claude Code's default. The parent's `CLAUDE*` variables and any Anthropic API key are dropped. A captured request
+holds Claude Code's one-line SDK preamble, the method's system prompt, the method's tools, a short environment note
+(working directory, platform, date) and an account note; no files, memory, skills or other tools.
+
+**Store.** T1 and T2 run and are scored on a store with no recorded walks (a fresh clone, or a `git archive HEAD`
+copy of `stores/offshoreleaks`): Relate's `get_schema` lists every label in the store, and walks recorded by other runs
+(`Walk`, `Step`, `Route`) hold questions and their queries. F records its walks (`--record`) like the small tier.
+
+**Runs.** Concurrency 3. A run first generates every question (one line per question in
+`eval/.cache/strong/`), then opens the store once to score; both phases resume, so no question is sent twice. A
+usage or rate limit stops the run without recording the question it hit; overloaded or dropped runs are not recorded
+either (the resume runs them). A `claude -p` error that is the model's own (for example a refusal) is recorded as an
+`llm:` method error and the question counts as wrong.

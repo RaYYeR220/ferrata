@@ -59,6 +59,12 @@ export interface Candidate {
   recordError?: string;
   /** FR train pass: the walk was stored as a win. */
   win?: boolean;
+  /** Strong tier: why `usd` is 0 ('subscription': the runs bill a subscription, not an API key). */
+  costNote?: string;
+  /** Strong tier: tool calls the method made (T2: Relate MCP calls; F: cursor steps), refused ones included. */
+  toolCalls?: number;
+  /** Strong tier: how the headless session ended when it was not a plain finish (e.g. 'max_turns'). */
+  stop?: string;
   at?: string;
 }
 
@@ -98,6 +104,50 @@ export function readCandidates(file: string): Candidate[] {
 }
 
 const isFerrata = (m: Method) => m === 'F' || m === 'FR';
+
+/**
+ * Grounding check, the query's run (unless the method already ran it) and the score, into `c`. Every method and tier
+ * goes through this one function. `grounding` is a memoized engine (memoEngine) shared across a run's questions.
+ */
+export async function scoreCandidate(
+  c: Candidate,
+  m: Pick<MethodOutput, 'cypher' | 'params' | 'result' | 'execError' | 'error'>,
+  o: { question: Question; gold?: GoldEntry; engine: Engine; catalog: Catalog; grounding: Engine },
+): Promise<void> {
+  let result: NormalizedResult | null = null;
+  let runError: string | undefined;
+  if (m.cypher) {
+    c.violations = (await checkGroundingVerified(m.cypher, o.catalog, o.grounding)).violations;
+    if (m.result) result = m.result;
+    else if (m.execError) runError = m.execError;
+    else {
+      try {
+        result = await runQuery(o.engine, m.cypher, m.params);
+      } catch (e) {
+        runError = errText(e);
+      }
+    }
+  }
+  if (runError !== undefined) {
+    c.error = `${isTimeout(runError) ? 'timeout' : 'exec'}: ${runError}`.slice(0, 2000);
+    if (m.error) c.methodError = m.error;
+  } else if (m.error) c.error = m.error;
+
+  if (o.gold) {
+    const s = score(o.gold, result, o.question.cypher);
+    c.correct = s.correct;
+    c.reason = s.reason;
+  }
+  if (result) {
+    c.columns = result.columns;
+    c.rowCount = result.rows.length;
+    if (result.rows.length > DIGEST_THRESHOLD) {
+      const d = compactEntry({ id: o.question.id, status: 'ok', columns: result.columns, rows: result.rows, ms: 0, fetchedAt: '' });
+      c.rowsDigest = d.rowsDigest;
+      c.rows = result.rows.slice(0, DIGEST_THRESHOLD);
+    } else c.rows = result.rows;
+  }
+}
 
 /** Every question of `o.questions`, in order: earlier results are kept (resume), the rest are run. Stops at the cap. */
 export async function runEval(o: RunOptions): Promise<Candidate[]> {
@@ -158,40 +208,7 @@ export async function runEval(o: RunOptions): Promise<Candidate[]> {
       break; // the shared cap is reached: the run stops here
     }
 
-    let result: NormalizedResult | null = null;
-    let runError: string | undefined;
-    if (m.cypher) {
-      c.violations = (await checkGroundingVerified(m.cypher, o.catalog, grounding)).violations;
-      if (m.result) result = m.result;
-      else if (m.execError) runError = m.execError;
-      else {
-        try {
-          result = await runQuery(o.engine, m.cypher, m.params);
-        } catch (e) {
-          runError = errText(e);
-        }
-      }
-    }
-    if (runError !== undefined) {
-      c.error = `${isTimeout(runError) ? 'timeout' : 'exec'}: ${runError}`.slice(0, 2000);
-      if (m.error) c.methodError = m.error;
-    } else if (m.error) c.error = m.error;
-
-    const g = goldById.get(q.id);
-    if (g) {
-      const s = score(g, result, q.cypher);
-      c.correct = s.correct;
-      c.reason = s.reason;
-    }
-    if (result) {
-      c.columns = result.columns;
-      c.rowCount = result.rows.length;
-      if (result.rows.length > DIGEST_THRESHOLD) {
-        const d = compactEntry({ id: q.id, status: 'ok', columns: result.columns, rows: result.rows, ms: 0, fetchedAt: '' });
-        c.rowsDigest = d.rowsDigest;
-        c.rows = result.rows.slice(0, DIGEST_THRESHOLD);
-      } else c.rows = result.rows;
-    }
+    await scoreCandidate(c, m, { question: q, gold: goldById.get(q.id), engine: o.engine, catalog: o.catalog, grounding });
 
     if (o.record && fm) {
       const st = fm.agent.state;

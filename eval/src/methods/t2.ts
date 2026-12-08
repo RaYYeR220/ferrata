@@ -18,7 +18,7 @@ export const T2_SYSTEM = [
   ANSWER_SHAPE,
 ].join('\n');
 
-const LIMIT_REACHED = `The limit of ${T2_MAX_TOOL_CALLS} tool calls is reached. Reply now with the final Cypher statement in a \`\`\`cypher fenced block.`;
+export const LIMIT_REACHED = `The limit of ${T2_MAX_TOOL_CALLS} tool calls is reached. Reply now with the final Cypher statement in a \`\`\`cypher fenced block.`;
 
 /** Relate MCP's own read guard wording. */
 export const READ_ONLY_REJECTION = 'Only MATCH queries are allowed for read-query';

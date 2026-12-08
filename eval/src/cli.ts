@@ -5,11 +5,15 @@
 //   pilot [--store <dir>] [--fresh]
 //   run --tier small --method T1|T2|F|FR [--model <id>] [--record] [--store <dir>] [--fresh] [--repeat] [--limit <n>] [--ids a,b]
 //       [--out <file>]   a scratch re-run: write there, not over the committed eval/results run
+//   run --tier strong --method T1|T2|F [--store <dir>] [--record] [--fresh] [--limit <n>] [--ids a,b] [--out <file>]
+//       [--concurrency 3] [--cwd <dir>] [--claude <bin>] [--relate <bin>]
+//       Claude Code headless (claude -p, model sonnet, the logged-in subscription): see eval/src/strong.ts.
 //   tune --iter <n> [--method F,T1]   (ruling R3: the fixed 30-question train subset only)
 //   report
 //   balance
 // The small tier calls Venice (VENICE_API_KEY) under the shared $20 cap kept in eval/.cache/budget.json.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
 import { cursorTools, DEFAULT_PRICES, SYSTEM_PROMPT } from '@ferrata/agent';
@@ -21,6 +25,7 @@ import type { GoldEntry, Question } from './types';
 import { budgetPath, CAP_USD, loadHeadline, openBudget, readBudgetFile, resultsDir, runEval, runOutputs, runPilot, SMALL_MODELS, type Candidate, type Method } from './run';
 import { writeSummary } from './report';
 import { veniceBalance, veniceKey, veniceLlm } from './llm';
+import { MIN_FREE_RAM, rawPathFor, runStrong, spawnClaude, startFerrataArm, startRelateArm, STRONG_METHODS, strongCwd, waitForRam, type StrongMethod } from './strong';
 
 const DEMO = { url: 'https://demo.neo4jlabs.com:7473', db: 'offshoreleaks', user: 'offshoreleaks', pass: 'offshoreleaks' };
 const STATEMENT_TIMEOUT_MS = 60_000;
@@ -120,7 +125,8 @@ function chosenModel(): string {
 async function run(args: string[]): Promise<number> {
   const tier = flag(args, '--tier') ?? 'small';
   const method = flag(args, '--method') as Method | undefined;
-  if (tier !== 'small') throw new Error('only --tier small runs here; the strong tier has its own runner');
+  if (tier === 'strong') return runStrongCmd(args);
+  if (tier !== 'small') throw new Error('--tier is small or strong');
   if (!method || !['T1', 'T2', 'F', 'FR'].includes(method)) throw new Error('--method is one of T1, T2, F, FR');
   const record = has(args, '--record');
   if (record && !(method === 'F' || method === 'FR')) throw new Error('--record applies to F and FR');
@@ -161,6 +167,48 @@ async function run(args: string[]): Promise<number> {
   console.log(`this process spent ${usd(budget.spent())}; shared total ${usd(budget.totalSpent())}; Venice delta ${before != null && after != null ? usd(before - after) : 'n/a'}`);
   await engine.close();
   return stopped ? 3 : 0;
+}
+
+/** The strong tier: Claude Code headless per question, then one store open to score (eval/src/strong.ts). */
+async function runStrongCmd(args: string[]): Promise<number> {
+  const method = flag(args, '--method') as StrongMethod | undefined;
+  if (!method || !STRONG_METHODS.includes(method)) throw new Error('--tier strong runs --method T1, T2 or F');
+  const record = has(args, '--record');
+  if (record && method !== 'F') throw new Error('--record applies to F');
+  const store = resolve(flag(args, '--store') ?? join(evalRoot, '..', 'stores', 'offshoreleaks'));
+  const out = flag(args, '--out') ? resolve(flag(args, '--out')!) : join(resultsDir(), `strong-${method}.jsonl`);
+  const cwd = strongCwd(flag(args, '--cwd') ?? join(tmpdir(), 'ferrata-strong-cwd'), method);
+  const concurrency = Number(flag(args, '--concurrency') ?? 3);
+  if (!Number.isInteger(concurrency) || concurrency < 1) throw new Error('--concurrency is a whole number >= 1');
+  const relateBin = resolve(flag(args, '--relate') ?? join(evalRoot, '..', '.tools', process.platform === 'win32' ? 'relate.exe' : 'relate'));
+  const questions = pick(loadQuestions('test'), args);
+  const log = (m: string) => console.log(`[${new Date().toISOString().slice(11, 19)}] ${m}`);
+  const ram = () => waitForRam(MIN_FREE_RAM, { log });
+  console.log(`strong ${method}: ${questions.length} questions, concurrency ${concurrency}, store ${store}`);
+  console.log(`writing ${out} (generation: ${rawPathFor(out)}); claude -p runs in ${cwd}`);
+
+  const r = await runStrong({
+    method, questions, gold: loadGold('test'), concurrency, out, resume: !has(args, '--fresh'), cwd,
+    claude: spawnClaude(flag(args, '--claude') ?? 'claude'),
+    startArm:
+      method === 'T2' ? async () => (await ram(), startRelateArm({ store, relateBin, log }))
+      : method === 'F' ? async () => (await ram(), startFerrataArm({ store, record, log }))
+      : undefined,
+    openScorer: async () => {
+      await ram();
+      const { engine, catalog } = await openStore(store, true);
+      return { engine, catalog, close: () => engine.close() };
+    },
+    log,
+    onRaw: (x, done, total) =>
+      log(`gen [${done}/${total}] ${x.qid} turns=${x.calls}${x.toolCalls !== undefined ? ` tools=${x.toolCalls}` : ''}${x.outcome ? ` ${x.outcome}` : ''} tok=${x.tokensIn}/${x.tokensOut} ${(x.ms / 1000).toFixed(1)} s${x.cypher ? '' : ' NO-QUERY'}${x.error ? ` err=${x.error.slice(0, 100)}` : ''}${x.stop ? ` stop=${x.stop}` : ''}`),
+    onCandidate: progress,
+  });
+  const head = loadHeadline('test');
+  const tally = (cs: Candidate[]) => `${cs.filter((c) => c.correct).length}/${cs.filter((c) => c.reason !== 'unverifiable').length}`;
+  console.log(`strong ${method}: ${r.length}/${questions.length} scored; correct ${tally(r)} (headline ${tally(r.filter((c) => head.has(c.qid)))})`);
+  if (r.stopped) console.log(`STOPPED (${r.stopped}); rerun the same command to resume`);
+  return r.stopped ? 3 : 0;
 }
 
 /** The variance repeat runs the first N headline questions. */
@@ -240,7 +288,7 @@ async function main(argv: string[]): Promise<number> {
       console.log(`shared budget: ${usd(readBudgetFile(budgetPath()).spentUsd)} of $${CAP_USD} spent`);
       return 0;
     default:
-      console.error('usage: cli fetch-gold [--split test|train-sample|all] | pilot | run --tier small --method T1|T2|F|FR [--record] | report | balance');
+      console.error('usage: cli fetch-gold [--split test|train-sample|all] | pilot | run --tier small --method T1|T2|F|FR [--record] | run --tier strong --method T1|T2|F [--record] | report | balance');
       return 2;
   }
 }
