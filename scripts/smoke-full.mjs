@@ -8,6 +8,7 @@ process.env.RELATE_TELEMETRY = '0';
 
 const store = process.argv[2] ?? 'stores/offshoreleaks';
 const LOOK_MS = 1500;
+const STEP_MS = 2000; // filter / hop / refusal budget
 const MENU_CHARS = 6000;
 const SLOW_MS = 3000;
 const GOAL = 'How many shelf companies in the British Virgin Islands did Mossack Fonseca in Panama set up?';
@@ -45,7 +46,7 @@ function traced(inner) {
 const oneLine = (cypher) => cypher.replace(/\s+/g, ' ').slice(0, 400);
 
 /** Runs one op, prints its timing and summary, enforces the budgets. An engine error is reported, not fatal. */
-async function step(name, fn, { look = false } = {}) {
+async function step(name, fn, { look = false, budget = 0 } = {}) {
   trace = [];
   const t0 = performance.now();
   let out;
@@ -61,6 +62,7 @@ async function step(name, fn, { look = false } = {}) {
   const flags = [];
   if (error) flags.push(`ENGINE ERROR ${error.code ?? ''} ${String(error.message).split(/\r?\n/)[0].slice(0, 160)}`);
   if (look && ms > LOOK_MS) flags.push(`OVER ${LOOK_MS} ms`);
+  if (budget && ms > budget) flags.push(`OVER ${budget} ms`);
   if (menu && c > MENU_CHARS) flags.push(`MENU OVER ${MENU_CHARS} chars`);
   if (ms > SLOW_MS) flags.push(`SLOW > ${SLOW_MS} ms`);
   let summary = '';
@@ -106,12 +108,19 @@ if (!catalog) {
   process.exit(1);
 }
 console.log(`loadCatalog: ${fmt(performance.now() - tc)}; ${catalog.labels.map((l) => `${l.name} ${l.count}`).join(', ')}`);
+// find() resolves names from an in-process index, built once per process (every Cursor on this engine shares it).
+const tn = performance.now();
+const names = await core.nameIndexFor(engine, catalog.labels.map((l) => l.name)).promise;
+console.log(
+  `name index (one-time): ${fmt(performance.now() - tn)} (fetch ${fmt(names.fetchMs)}); ${names.size} names, ` +
+    `${names.tokens} tokens, ~${(names.approxBytes() / 1e6).toFixed(0)} MB; ${(process.memoryUsage().rss / 1e9).toFixed(2)} GB RSS`,
+);
 console.log('');
 console.log(`${'op'.padEnd(58)} ${'time'.padStart(9)} ${'menu'.padStart(9)}`);
 
 // ------------------------------------------------------------------ find: namesakes
 const finder = new Cursor(engine, catalog);
-const found = ok(await step("find('MOSSACK FONSECA & CO.')  [first fulltext query]", () => finder.find('MOSSACK FONSECA & CO.')), 'find');
+const found = ok(await step("find('MOSSACK FONSECA & CO.')  [first]", () => finder.find('MOSSACK FONSECA & CO.')), 'find');
 await step("find('MOSSACK FONSECA & CO.')  [again]", () => finder.find('MOSSACK FONSECA & CO.'));
 const namesakes = found.hits.filter((h) => h.name === 'MOSSACK FONSECA & CO.');
 for (const h of found.hits) {
@@ -154,7 +163,9 @@ let bvi = null;
 {
   const c = new Cursor(engine, catalog);
   await step("start('Entity')", () => c.start('Entity'));
-  const r = await step("filter('jurisdiction','=','British Virgin Islands')", () => c.filter('jurisdiction', '=', 'British Virgin Islands'));
+  const r = await step("filter('jurisdiction','=','British Virgin Islands')", () => c.filter('jurisdiction', '=', 'British Virgin Islands'), {
+    budget: STEP_MS,
+  });
   if (!r) must(false, 'British Virgin Islands refusal failed with an engine error');
   else if (r.ok) must(false, 'British Virgin Islands was accepted instead of refused');
   else {
@@ -166,6 +177,31 @@ let bvi = null;
     console.log(`  BVI: suggested count ${s?.count}, real count ${real}, BVI frontier size ${bvi}`);
     if (s) must(s.count === real, `suggested BVI count ${s.count} != real count ${real}`);
   }
+}
+
+// ------------------------------------------------------------------ refusals and filters on large frontiers (<= 2 s each)
+{
+  const refused = async (name, fn) => {
+    const r = await step(name, fn, { budget: STEP_MS });
+    if (!r) must(false, `${name}: engine error`);
+    else if (r.ok) must(false, `${name}: accepted, expected a refusal`);
+    else console.log(`  ${r.refusal.code}: ${JSON.stringify(r.refusal.suggestions.slice(0, 2))}`);
+  };
+  const c = new Cursor(engine, catalog);
+  await step("start('Entity')", () => c.start('Entity'));
+  await refused("filter('jurisdiction','=','bvi')", () => c.filter('jurisdiction', '=', 'bvi'));
+  await refused("filter('name','=','x wintris')", () => c.filter('name', '=', 'x wintris'));
+  await refused("filter('incorporation_date','=','2006-01-10')", () => c.filter('incorporation_date', '=', '2006-01-10'));
+  await refused("filter('name','CONTAINS','wintris')", () => c.filter('name', 'CONTAINS', 'wintris'));
+  ok(await step("filter('jurisdiction','=','BVI')", () => c.filter('jurisdiction', '=', 'BVI'), { budget: STEP_MS }), 'filter BVI');
+  await refused("filter('status','=','Bogus')  [Entity BVI]", () => c.filter('status', '=', 'Bogus'));
+  await refused("filter('status','=','active')  [Entity BVI]", () => c.filter('status', '=', 'active'));
+  ok(await step("filter('status','=','Active')  [Entity BVI]", () => c.filter('status', '=', 'Active'), { budget: STEP_MS }), 'filter Active');
+  ok(await step("hop('officer_of','in','Officer')", () => c.hop('officer_of', 'in', 'Officer'), { budget: STEP_MS }), 'hop');
+  await refused("filter('countries','=','Narnia')  [Officer, 20000+]", () => c.filter('countries', '=', 'Narnia'));
+  await refused("filterRel('link','=','Shareholder')  [Officer, 20000+]", () => c.filterRel('link', '=', 'Shareholder'));
+  ok(await step("filterRel('link','=','shareholder of')", () => c.filterRel('link', '=', 'shareholder of'), { budget: STEP_MS }), 'filterRel');
+  await step('look()           [Officer shareholders <- Entity BVI Active]', () => c.look(), { look: true });
 }
 
 // ------------------------------------------------------------------ canonical walk: 612
@@ -208,17 +244,25 @@ if (panama) {
     return hit;
   };
   const a = await pick('WINTRIS INC.');
-  const b = await pick('MOSSACK FONSECA & CO. (B.V.I.) LTD.');
-  if (a && b) {
-    const r = await step(`connect(${a.nodeId}, ${b.nodeId})`, () => c.connect(a.nodeId, b.nodeId));
-    if (r.ok) {
-      must(r.paths.length > 0, 'connect found no path');
-      for (const p of r.paths) {
-        const hops = p.nodes.map((n, i) => `${n.name} [${n.label}]${i < p.rels.length ? ` -${p.rels[i]}-` : ''}`).join(' ');
-        console.log(`  ${hops}`);
-      }
-    } else must(false, `connect refused: ${r.refusal.message}`);
-  } else must(false, 'could not find both connect endpoints');
+  await pick('MOSSACK FONSECA & CO. (B.V.I.) LTD.'); // namesakes; not connected to WINTRIS within 6 hops
+  // THE BEARER 12021078 is 4 hops from WINTRIS; WINTRIS also has two parallel officer_of edges from one
+  // officer, which used to pad SHORTEST k with trails that revisit it.
+  const bearer = 12021078;
+  if (a) {
+    for (const to of [bearer, 11005663]) {
+      const r = await step(`connect(${a.nodeId}, ${to})`, () => c.connect(a.nodeId, to));
+      if (r.ok) {
+        must(r.paths.length > 0, `connect to ${to} found no path`);
+        const seqs = r.paths.map((p) => p.nodes.map((n) => n.nodeId).join(','));
+        must(new Set(seqs).size === seqs.length, `connect to ${to} returned a repeated node sequence`);
+        must(r.paths.every((p) => new Set(p.nodes.map((n) => n.nodeId)).size === p.nodes.length), `connect to ${to} returned a non-simple path`);
+        for (const p of r.paths) {
+          const hops = p.nodes.map((n, i) => `${n.name} [${n.label}]${i < p.rels.length ? ` -${p.rels[i]}-` : ''}`).join(' ');
+          console.log(`  ${hops}`);
+        }
+      } else must(false, `connect refused: ${r.refusal.message}`);
+    }
+  } else must(false, 'could not find WINTRIS INC.');
 }
 
 // ------------------------------------------------------------------ summary

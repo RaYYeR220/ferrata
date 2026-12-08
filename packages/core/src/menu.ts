@@ -1,7 +1,8 @@
-import type { Catalog, PropInfo, PropKind } from './catalog';
+import { propOf, type Catalog, type PropInfo, type PropKind } from './catalog';
 import { compile, frontierCypher } from './compile';
 import type { Engine, Row } from './engine';
-import { lastVar, type Pattern, type Scalar } from './pattern';
+import type { NameIndex } from './name-index';
+import { lastVar, type NodeVar, type Pattern, type Scalar } from './pattern';
 
 export interface ValueCount {
   value: Scalar;
@@ -53,10 +54,18 @@ export interface MenuOptions {
   sampleAbove: number;
   /** Frontier sizes are counted up to this; beyond it the menu says `sizeCapped`. */
   sizeCap: number;
+  /** A built name index: ranks an unfiltered label's samples by the goal's words. */
+  names?: NameIndex;
 }
 
-export const SAMPLE_ABOVE = 20_000;
-export const SIZE_CAP = 100_000;
+/**
+ * On the 2M-node store a 5,000-node sample's facets take ~0.2 s and a 20,000-node one's ~0.45 s per pass;
+ * three passes must fit look()'s 1.5 s, so the sample is 5,000 and degrees are ranked over 2,000.
+ */
+export const SAMPLE_ABOVE = 5_000;
+export const DEGREE_SAMPLE = 2_000;
+/** A capped count of a 100k+ hop frontier cost ~0.9 s on the full store, 20k ~0.26 s. */
+export const SIZE_CAP = 20_000;
 
 /** `menu` is what the agent sees (fitted to maxChars); `hops` is the full list steps are checked against. */
 export interface BuiltMenu {
@@ -69,7 +78,6 @@ export const FULLTEXT_INDEX = 'ferrata_names';
 export const MAX_PROPS = 12;
 export const MAX_TOP = 8;
 const MAX_REL_KEYS = 3;
-const GOAL_FETCH = 200;
 
 const IDENT = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
@@ -117,10 +125,22 @@ export function frontierBase(p: Pattern): { base: string; params: Record<string,
  * DISTINCT only when hops can repeat a binding; without hops the anchor rows are already distinct,
  * and the condition stays in the MATCH's WHERE where a property index can serve it.
  */
-export function frontierScope(p: Pattern, v: string, cond?: string, limit?: number): { text: string; params: Record<string, unknown> } {
-  const { base, params } = frontierBase(p);
+export function frontierScope(
+  p: Pattern,
+  v: string,
+  cond?: string,
+  limit?: number,
+  hint = '',
+): { text: string; params: Record<string, unknown> } {
+  const { base: plain, params } = frontierBase(p);
+  const base = withHint(plain, hint);
   const where = !cond ? base : base.includes('\nWHERE ') ? `${base} AND (${cond})` : `${base}\nWHERE ${cond}`;
   return { text: `${where}\nWITH ${p.hops.length ? 'DISTINCT ' : ''}${v} AS x${limit ? ` LIMIT ${limit}` : ''}`, params };
+}
+
+/** Puts a planner hint (`USING SCAN v:L`) right after the MATCH pattern, before its WHERE. */
+export function withHint(base: string, hint: string): string {
+  return hint ? base.replace(/^(MATCH [^\n]*)/, `$1\n${hint}`) : base;
 }
 
 /** Node keys worth a facet: by fill, node_id excluded (samples carry it). */
@@ -195,7 +215,10 @@ const sampleRow = (r: Row) => ({ nodeId: num(r.id), name: r.name == null ? null 
 /** Relate 1.5.0's errors for a missing fulltext index or a query its parser rejects; nothing else. */
 export const isFulltextError = (e: unknown) => /IndexDoesNotExist|Invalid fulltext query/.test(String((e as Error)?.message ?? e));
 
-/** Unfiltered label: hops, facets and samples from the catalog (zero queries); a goal adds one fulltext lookup. */
+/**
+ * Unfiltered label: hops, facets and samples from the catalog (zero queries). With a goal and a built name
+ * index, samples are the label's names sharing the goal's words (one node_id-index lookup for degrees).
+ */
 async function wholeLabelMenu(engine: Engine, cat: Catalog, p: Pattern, o: MenuOptions): Promise<BuiltMenu> {
   const at = lastVar(p);
   const size = cat.labels.find((l) => l.name === at.label)?.count ?? 0;
@@ -205,18 +228,19 @@ async function wholeLabelMenu(engine: Engine, cat: Catalog, p: Pattern, o: MenuO
   const deg = degreeExpr(cat, 'n');
   let samples: Menu['samples'] = [];
   if (o.samples > 0) {
-    if (o.goalTerms.length) {
-      try {
+    if (o.goalTerms.length && o.names) {
+      const found = o.names.search(o.goalTerms.join(' '), { label: at.label, candidates: 30 });
+      const cands = [...found.exact, ...found.ranked];
+      if (cands.length) {
+        const score = new Map(cands.map((c) => [c.nodeId, c.score]));
         const r = await engine.query(
-          `CALL db.index.fulltext.queryNodes('${FULLTEXT_INDEX}', $gq, {limit: ${GOAL_FETCH}}) YIELD node AS n, score\n` +
-            `WHERE n:${label}\n` +
-            `RETURN n.node_id AS id, coalesce(n.name, n.address) AS name, ${deg} AS d, score\n` +
-            `ORDER BY score DESC, d DESC, id ASC\nLIMIT ${o.samples}`,
-          { gq: luceneAny(o.goalTerms) },
+          `UNWIND $ids AS id\nMATCH (n:${label}) WHERE n.node_id = id\nRETURN n.node_id AS id, coalesce(n.name, n.address) AS name, ${deg} AS d`,
+          { ids: cands.map((c) => c.nodeId) },
         );
-        samples = r.rows.map(sampleRow);
-      } catch (e) {
-        if (!isFulltextError(e)) throw e; // a store without the index still gets plain samples
+        samples = r.rows
+          .map(sampleRow)
+          .sort((a, b) => (score.get(b.nodeId) ?? 0) - (score.get(a.nodeId) ?? 0) || b.degree - a.degree || a.nodeId - b.nodeId)
+          .slice(0, o.samples);
       }
     }
     const known = cat.samples?.[at.label];
@@ -232,6 +256,70 @@ async function wholeLabelMenu(engine: Engine, cat: Catalog, p: Pattern, o: MenuO
 }
 
 /**
+ * Rows one node variable can bind, estimated from its own filters and the catalog's value counts
+ * (enum/bool tops hold real counts; other kinds use fill / distinct).
+ */
+export function estimateNodes(cat: Catalog, n: NodeVar): number {
+  if (n.nodeId !== undefined) return 1;
+  const total = cat.labels.find((l) => l.name === n.label)?.count ?? 0;
+  let est = total;
+  for (const f of n.filters) {
+    const pi = propOf(cat, 'node', n.label, f.key);
+    if (!pi) continue;
+    let e = total;
+    if (f.op === '=' || f.op === 'IN') {
+      const vals = f.op === 'IN' && Array.isArray(f.value) ? f.value : [f.value as Scalar];
+      const avg = (pi.fill * total) / Math.max(1, pi.distinct);
+      e = 0;
+      for (const v of vals) {
+        if (!grouped(pi.kind)) e += avg;
+        else {
+          const t = pi.top.find((x) => x.value === v);
+          if (t) e += t.count;
+          else if (pi.top.length < pi.distinct) {
+            const rest = pi.fill * total - pi.top.reduce((a, x) => a + x.count, 0);
+            e += Math.max(0, rest) / Math.max(1, pi.distinct - pi.top.length);
+          }
+        }
+      }
+    } else if (f.op === 'IS NOT NULL') e = pi.fill * total;
+    else if (f.op === 'IS NULL') e = (1 - pi.fill) * total;
+    est = Math.min(est, e);
+  }
+  return est;
+}
+
+/**
+ * `USING SCAN` for the anchor when no node of the pattern is selective. Relate 1.5.0's RANGE index seek
+ * materializes every match before a LIMIT applies (165k rows, ~1.1 s for Entity.jurisdiction = 'BVI' on the
+ * full store, per statement), while a label scan stops at the sample's LIMIT (~0.2 s). With any selective
+ * filter (or a focus) the planner's own choice stays.
+ */
+export function scanHint(cat: Catalog, p: Pattern, sample: number): string {
+  const vars = [p.anchor, ...p.hops.map((h) => h.target)];
+  if (vars.some((v) => (v.filters.length || v.nodeId !== undefined) && estimateNodes(cat, v) <= sample)) return '';
+  if (estimateNodes(cat, p.anchor) < sample) return '';
+  return `USING SCAN ${p.anchor.v}:${ident(p.anchor.label)}`;
+}
+
+/** The frontier size straight from the catalog: an anchor-only walk with one = / IN filter on an enum key. */
+export function catalogSize(cat: Catalog, p: Pattern): number | undefined {
+  const a = p.anchor;
+  if (p.hops.length || a.nodeId !== undefined || a.filters.length !== 1) return undefined;
+  const f = a.filters[0]!;
+  if (f.op !== '=' && f.op !== 'IN') return undefined;
+  const pi = propOf(cat, 'node', a.label, f.key);
+  if (!pi || !grouped(pi.kind)) return undefined;
+  let n = 0;
+  for (const v of new Set(f.op === 'IN' && Array.isArray(f.value) ? f.value : [f.value as Scalar])) {
+    const t = pi.top.find((x) => x.value === v);
+    if (t) n += t.count;
+    else if (pi.top.length < pi.distinct) return undefined;
+  }
+  return n;
+}
+
+/**
  * Filtered frontier, three queries:
  *  1. size and node facets over the first `sampleAbove` frontier nodes, with static property access only:
  *     count() per key for fill, min/max for number and date keys, collect() of enum/bool values (text values
@@ -242,7 +330,9 @@ async function wholeLabelMenu(engine: Engine, cat: Catalog, p: Pattern, o: MenuO
  */
 async function filteredMenu(engine: Engine, cat: Catalog, p: Pattern, o: MenuOptions): Promise<BuiltMenu> {
   const at = lastVar(p);
-  const { base, params } = frontierBase(p);
+  const { base: plain, params } = frontierBase(p);
+  const hint = scanHint(cat, p, o.sampleAbove);
+  const base = withHint(plain, hint);
   const distinct = p.hops.length ? 'DISTINCT ' : '';
   const sample = `${base}\nWITH ${distinct}${at.v} AS n LIMIT ${o.sampleAbove}`;
   const keys = facetKeys(cat, at.label);
@@ -273,7 +363,9 @@ async function filteredMenu(engine: Engine, cat: Catalog, p: Pattern, o: MenuOpt
 
   let size = seen;
   let capped = false;
-  if (seen >= o.sampleAbove) {
+  const known = seen >= o.sampleAbove ? catalogSize(cat, p) : undefined;
+  if (known !== undefined) size = known;
+  else if (seen >= o.sampleAbove) {
     const r = await engine.query(`${base}\nWITH ${distinct}${at.v} AS n LIMIT ${o.sizeCap + 1}\nRETURN count(*) AS c`, params);
     const n = num(r.rows[0]?.c ?? 0);
     capped = n > o.sizeCap;
@@ -304,8 +396,10 @@ async function filteredMenu(engine: Engine, cat: Catalog, p: Pattern, o: MenuOpt
 
   let samples: Menu['samples'] = [];
   if (o.samples > 0) {
+    // Degrees over a smaller slice once the sample is full: only the top few are shown.
+    const slice = seen >= o.sampleAbove ? `${base}\nWITH ${distinct}${at.v} AS n LIMIT ${Math.min(o.sampleAbove, DEGREE_SAMPLE)}` : sample;
     const q3 = await engine.query(
-      `${sample}\nWITH n, ${degreeExpr(cat, 'n')} AS d, ` +
+      `${slice}\nWITH n, ${degreeExpr(cat, 'n')} AS d, ` +
         `size([t IN $gterms WHERE toUpper(toString(coalesce(n.name, n.address, ''))) CONTAINS t]) AS m\n` +
         `RETURN n.node_id AS id, coalesce(n.name, n.address) AS name, d, m\n` +
         `ORDER BY m DESC, d DESC, id ASC\nLIMIT ${o.samples}`,
@@ -373,7 +467,7 @@ async function exactHops(engine: Engine, cat: Catalog, p: Pattern, base: string,
   return hops;
 }
 
-/** The menu at the walk's frontier. A whole label never scans (a goal fulltext and/or a LIMIT sample query); a filtered frontier takes three queries. */
+/** The menu at the walk's frontier. A whole label never scans (catalog samples, or one node_id lookup for goal-ranked ones); a filtered frontier takes at most three queries. */
 export function buildMenu(engine: Engine, cat: Catalog, p: Pattern, o: MenuOptions): Promise<BuiltMenu> {
   return isWholeLabel(p) ? wholeLabelMenu(engine, cat, p, o) : filteredMenu(engine, cat, p, o);
 }

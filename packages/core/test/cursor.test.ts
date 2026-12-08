@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { buildCatalog, compile, Cursor, type Catalog, type Engine, type Menu, type Pattern } from '@ferrata/core';
+import { buildCatalog, compile, Cursor, NameIndex, type Catalog, type Engine, type Menu, type Pattern } from '@ferrata/core';
 import { openFixture } from './fixture/open';
 // Test-only: small synthetic stores, through the workspace alias (as fixture/open.ts does).
 import { openNative } from '@ferrata/engine-native';
@@ -425,13 +425,19 @@ describe('look() cost', () => {
     expect(e.log[0]).not.toMatch(/count\(|ORDER BY/i);
   });
 
-  it('a goal ranks unfiltered samples by fulltext, still without a scan', async () => {
+  it('a goal ranks unfiltered samples by the name index (one node_id lookup), never the fulltext index', async () => {
+    const goal = 'which companies did the LAGOON people set up';
+    const names = await NameIndex.build(engine, cat.labels.map((l) => l.name));
     const e = counting(engine);
-    const c = new Cursor(e, cat, { goal: 'which companies did the LAGOON people set up' });
-    const m = menuOf(await c.start('Entity'));
+    const m = menuOf(await new Cursor(e, cat, { goal, names }).start('Entity'));
     expect(m.samples[0]!.name).toBe('BLUE LAGOON INVESTMENTS LIMITED');
     expect(e.log).toHaveLength(1);
-    expect(e.log[0]).toContain('db.index.fulltext.queryNodes');
+    expect(e.log[0]).toMatch(/^UNWIND \$ids AS id\nMATCH \(n:Entity\) WHERE n\.node_id = id/);
+    // Without a built index the goal costs nothing: catalog samples, zero queries.
+    const f = counting(engine);
+    const plain = menuOf(await new Cursor(f, cat, { goal }).start('Entity'));
+    expect(f.log).toEqual([]);
+    expect(plain.samples.map((x) => x.nodeId)).toEqual(cat.samples!.Entity!.map((x) => x.nodeId));
   });
 
   it('a filtered frontier takes at most 3 queries', async () => {
@@ -566,7 +572,19 @@ describe('grounding on real-shaped data (review fixes)', () => {
       expect(q).not.toContain('DISTINCT');
     }
     // The condition sits in the MATCH's WHERE, where a property index can serve it.
-    expect(e.log.some((q) => /WHERE e0\.status = \$p0 AND \(e0\.jurisdiction IN \$fvals\)/.test(q))).toBe(true);
+    expect(e.log.some((q) => /WHERE e0\.status = \$p0 AND \(e0\.incorporation_date IN \$fvals\)/.test(q))).toBe(true);
+    // A value no Entity has (the catalog's complete list says so) is refused without reading the frontier.
+    e.log.length = 0;
+    refusalOf(await c.filter('jurisdiction', '=', 'Narnia'));
+    expect(e.log.some((q) => /jurisdiction IN \$fvals/.test(q))).toBe(false);
+    // A value the label has but this frontier lacks. One `=` value: the empty candidate itself shows it, no
+    // presence scan; an IN list: one presence statement that stops once every value is seen.
+    e.log.length = 0;
+    expect(refusalOf(await c.filter('status', '=', 'Active')).code).toBe('empty_frontier');
+    expect(e.log.some((q) => /RETURN DISTINCT x\.status/.test(q))).toBe(false);
+    e.log.length = 0;
+    expect(refusalOf(await c.filter('status', 'IN', ['Active'])).code).toBe('empty_frontier');
+    expect(e.log.some((q) => /RETURN DISTINCT x\.status AS v\nLIMIT 1$/.test(q))).toBe(true);
     menuOf(await c.hop('officer_of', 'in'));
     e.log.length = 0;
     refusalOf(await c.filterRel('link', '=', 'Shareholder Of'));
@@ -597,16 +615,24 @@ describe('large frontiers', () => {
     expect(menuOf(await c.hop('similar', 'in')).at.size).toBe(1);
   });
 
-  it('sizes are counted up to sizeCap', async () => {
+  it('sizes are counted up to sizeCap, or read exactly from the catalog for one enum filter', async () => {
     const c = new Cursor(engine, cat, { sampleAbove: 2, sizeCap: 3 });
     menuOf(await c.start('Entity'));
-    const m = menuOf(await c.filter('status', '=', 'Active'));
-    expect(m.at).toEqual({ v: 'e0', label: 'Entity', size: 3, sizeCapped: true });
+    const m = menuOf(await c.hop('registered_address', 'out')); // 6 addresses
+    expect(m.at).toEqual({ v: 'a1', label: 'Address', size: 3, sizeCapped: true });
     expect(m.sampled).toEqual({ of: 3, used: 2 });
     expect(c.state().frontier).toBe(3);
+    const e = counting(engine);
+    const d = new Cursor(e, cat, { sampleAbove: 2, sizeCap: 3 });
+    menuOf(await d.start('Entity'));
+    e.log.length = 0;
+    const exact = menuOf(await d.filter('status', '=', 'Active'));
+    expect(exact.at).toEqual({ v: 'e0', label: 'Entity', size: 5 });
+    expect(exact.sampled).toEqual({ of: 5, used: 2 });
+    expect(e.log.some((q) => /LIMIT 4\nRETURN count/.test(q))).toBe(false);
   });
 
-  it('default thresholds on a 25,000-node frontier: sampled at 20,000, text keys never grouped', async () => {
+  it('default thresholds on a 25,000-node frontier: sampled at 5,000, text keys never grouped', async () => {
     const e = openNative(':memory:');
     await e.query(
       "UNWIND range(1, 25000) AS i CREATE (:Entity {node_id: i, name: 'COMPANY ' + toString(i), " +
@@ -624,9 +650,9 @@ describe('large frontiers', () => {
     const m = menuOf(await c.filter('jurisdiction', 'IN', ['BVI', 'SAM', 'PMA']));
     expect(ce.log.length).toBeLessThanOrEqual(3);
     expect(m.at.size).toBe(25000);
-    expect(m.sampled).toEqual({ of: 25000, used: 20000 });
+    expect(m.sampled).toEqual({ of: 25000, used: 5000 });
     expect(m.props.find((p) => p.key === 'name')?.examples).toEqual(nameInfo!.top.slice(0, 3).map((t) => t.value));
-    expect(m.props.find((p) => p.key === 'jurisdiction')?.top?.reduce((a, t) => a + t.count, 0)).toBe(20000);
+    expect(m.props.find((p) => p.key === 'jurisdiction')?.top?.reduce((a, t) => a + t.count, 0)).toBe(5000);
     expect(JSON.stringify(m).length).toBeLessThanOrEqual(6000);
     for (const q of ce.log) expect(q).not.toMatch(/collect\(n\.name\)|n\[k\]/);
     const o = menuOf(await c.hop('officer_of', 'in'));

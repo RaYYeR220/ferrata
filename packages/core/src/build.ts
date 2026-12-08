@@ -2,7 +2,10 @@ import { buildCatalog, EXCLUDED_LABELS, writeCatalog, type Catalog } from './cat
 import type { Engine } from './engine';
 import { ensureLedgerSchema } from './ledger';
 
-/** find() reads this index; the definition must match what the cursor queries (menu.ts FULLTEXT_INDEX). */
+/**
+ * Kept in the store for Cypher users; the cursor no longer queries it (Relate 1.5.0 answers each fulltext
+ * query by a full scan, 17-28 s on the full store), find() uses the in-process NameIndex instead.
+ */
 export const FULLTEXT_DDL =
   'CREATE FULLTEXT INDEX ferrata_names IF NOT EXISTS FOR (n:Entity|Officer|Intermediary|Other|Address) ON EACH [n.name, n.address]';
 
@@ -38,7 +41,7 @@ async function rangeIndexes(engine: Engine): Promise<string[]> {
 }
 
 /**
- * Prepares a pulled store for Ferrata: the fulltext index find() uses, node_id/name range indexes, the
+ * Prepares a pulled store for Ferrata: the fulltext index (off the cursor's path), node_id/name range indexes, the
  * catalog (built and written into the store) and the walk-ledger schema. Idempotent. Needs a writable engine.
  */
 export async function buildStore(engine: Engine): Promise<{ catalog: Catalog; ddl: string[] }> {
