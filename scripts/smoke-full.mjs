@@ -27,14 +27,39 @@ const failures = [];
 const chars = (m) => JSON.stringify(m).length;
 const fmt = (ms) => `${ms.toFixed(0)} ms`;
 
-/** Runs one op, prints its timing and summary, enforces the budgets. */
+/** Every statement the cursor sends, with its time, so a slow or failing step names its query. */
+let trace = [];
+function traced(inner) {
+  return {
+    ...inner,
+    async query(cypher, params) {
+      const t0 = performance.now();
+      try {
+        return await inner.query(cypher, params);
+      } finally {
+        trace.push({ cypher, ms: performance.now() - t0 });
+      }
+    },
+  };
+}
+const oneLine = (cypher) => cypher.replace(/\s+/g, ' ').slice(0, 400);
+
+/** Runs one op, prints its timing and summary, enforces the budgets. An engine error is reported, not fatal. */
 async function step(name, fn, { look = false } = {}) {
+  trace = [];
   const t0 = performance.now();
-  const out = await fn();
+  let out;
+  let error = null;
+  try {
+    out = await fn();
+  } catch (e) {
+    error = e;
+  }
   const ms = performance.now() - t0;
   const menu = out?.ok && out.menu ? out.menu : null;
   const c = menu ? chars(menu) : out ? chars(out) : 0;
   const flags = [];
+  if (error) flags.push(`ENGINE ERROR ${error.code ?? ''} ${String(error.message).split(/\r?\n/)[0].slice(0, 160)}`);
   if (look && ms > LOOK_MS) flags.push(`OVER ${LOOK_MS} ms`);
   if (menu && c > MENU_CHARS) flags.push(`MENU OVER ${MENU_CHARS} chars`);
   if (ms > SLOW_MS) flags.push(`SLOW > ${SLOW_MS} ms`);
@@ -48,6 +73,12 @@ async function step(name, fn, { look = false } = {}) {
   rows.push({ name, ms, chars: c, flags });
   console.log(`${name.padEnd(58)} ${fmt(ms).padStart(9)} ${String(c).padStart(6)} ch  ${summary}${flags.length ? `  !! ${flags.join(', ')}` : ''}`);
   for (const f of flags) failures.push(`${name}: ${f} (${fmt(ms)}, ${c} chars)`);
+  if (error || ms > LOOK_MS) {
+    // The failing statement is the last one sent; otherwise show the slowest.
+    const shown = error ? [trace.at(-1)].filter(Boolean) : [...trace].sort((a, b) => b.ms - a.ms).slice(0, 3);
+    console.log(`    ${trace.length} statement(s), ${fmt(trace.reduce((a, x) => a + x.ms, 0))} in the engine${error ? '; failing statement:' : '; slowest:'}`);
+    for (const x of shown) console.log(`    ${fmt(x.ms).padStart(9)}  ${oneLine(x.cypher)}`);
+  }
   return out;
 }
 
@@ -64,7 +95,7 @@ const ok = (r, what) => {
 
 // ------------------------------------------------------------------ open (once)
 const t0 = performance.now();
-const engine = native.openNative(store, { readOnly: true, timeoutMs: 120000 });
+const engine = traced(native.openNative(store, { readOnly: true, timeoutMs: 120000 }));
 await engine.query('RETURN 1');
 const openMs = performance.now() - t0;
 console.log(`open ${store} read-only: ${fmt(openMs)}, ${(process.memoryUsage().rss / 1e9).toFixed(2)} GB RSS`);
@@ -80,16 +111,18 @@ console.log(`${'op'.padEnd(58)} ${'time'.padStart(9)} ${'menu'.padStart(9)}`);
 
 // ------------------------------------------------------------------ find: namesakes
 const finder = new Cursor(engine, catalog);
-const found = ok(await step("find('MOSSACK FONSECA & CO.')", () => finder.find('MOSSACK FONSECA & CO.')), 'find');
+const found = ok(await step("find('MOSSACK FONSECA & CO.')  [first fulltext query]", () => finder.find('MOSSACK FONSECA & CO.')), 'find');
+await step("find('MOSSACK FONSECA & CO.')  [again]", () => finder.find('MOSSACK FONSECA & CO.'));
 const namesakes = found.hits.filter((h) => h.name === 'MOSSACK FONSECA & CO.');
-for (const h of found.hits.slice(0, 6)) {
+for (const h of found.hits) {
   console.log(`  ${String(h.nodeId).padStart(9)} ${h.label.padEnd(12)} degree ${String(h.degree).padStart(5)}  ${h.name}  ${JSON.stringify(h.props.countries ?? null)}`);
 }
 const ioCount = async (id) =>
   Number((await engine.query('MATCH (i:Intermediary)-[r:intermediary_of]->() WHERE i.node_id = $id RETURN count(r) AS n', { id })).rows[0]?.n ?? 0);
-for (const h of namesakes) console.log(`  ${h.nodeId}: intermediary_of out = ${await ioCount(h.nodeId)}`);
-must(namesakes.length >= 2, `expected both MOSSACK FONSECA & CO. namesakes, got ${namesakes.length}`);
-const panama = namesakes.find((h) => h.props.countries === 'Panama');
+const intermediaries = namesakes.filter((h) => h.label === 'Intermediary');
+for (const h of intermediaries) console.log(`  Intermediary ${h.nodeId}: intermediary_of out = ${await ioCount(h.nodeId)}`);
+must(intermediaries.length === 2, `expected both Intermediary namesakes, got ${intermediaries.length}`);
+const panama = intermediaries.find((h) => h.props.countries === 'Panama');
 must(!!panama, 'no Panama namesake among the hits');
 if (panama) must((await ioCount(panama.nodeId)) === 4364, 'Panama namesake does not have 4,364 intermediary_of edges');
 
@@ -111,18 +144,19 @@ let bvi = null;
   const c = new Cursor(engine, catalog);
   await step("start('Entity')", () => c.start('Entity'));
   const r = await step("filter('jurisdiction','=','BVI')", () => c.filter('jurisdiction', '=', 'BVI'));
-  must(r.ok, `BVI filter refused: ${r.refusal?.message}`);
-  bvi = r.ok ? r.menu.at.size : null;
+  must(r?.ok, `BVI filter refused: ${r?.refusal?.message}`);
+  bvi = r?.ok ? r.menu.at.size : null;
   await step('look()           [Entity BVI]', () => c.look(), { look: true });
-  const hop = await step("hop('officer_of','in')  [from Entity BVI]", () => c.hop('officer_of', 'in'));
-  must(hop.ok, `officer_of in from BVI refused: ${hop.refusal?.message}`);
+  const hop = await step("hop('officer_of','in','Officer')  [from Entity BVI]", () => c.hop('officer_of', 'in', 'Officer'));
+  must(hop?.ok, `officer_of in from BVI refused: ${hop?.refusal?.message}`);
   await step('look()           [Officer <- Entity BVI]', () => c.look(), { look: true });
 }
 {
   const c = new Cursor(engine, catalog);
   await step("start('Entity')", () => c.start('Entity'));
   const r = await step("filter('jurisdiction','=','British Virgin Islands')", () => c.filter('jurisdiction', '=', 'British Virgin Islands'));
-  if (r.ok) must(false, 'British Virgin Islands was accepted instead of refused');
+  if (!r) must(false, 'British Virgin Islands refusal failed with an engine error');
+  else if (r.ok) must(false, 'British Virgin Islands was accepted instead of refused');
   else {
     console.log(`  ${r.refusal.code}: ${r.refusal.message}`);
     console.log(`  suggestions: ${JSON.stringify(r.refusal.suggestions.slice(0, 3))}`);
