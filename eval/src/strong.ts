@@ -13,7 +13,7 @@
 //   score     the store is opened once and every generated query is checked, run and scored exactly as the
 //             small tier's (scoreCandidate) -> eval/results/strong-<method>.jsonl.
 // Both phases resume. A usage or rate limit stops the run; the question it hit is left for the resume.
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createServer, request as httpRequest, type IncomingHttpHeaders, type Server } from 'node:http';
@@ -125,17 +125,26 @@ export function claudeArgs(o: { method: StrongMethod; system: string; mcpConfig?
 }
 
 /**
- * The environment for `claude -p`: the parent's, minus every CLAUDE* variable (a parent Claude Code session's own
- * settings, ids and sockets) and any Anthropic API key (the runs bill the logged-in subscription, never an API key),
- * plus the isolation switches.
+ * What `claude -p` gets from the parent's environment: the OS basics (paths, home, temp, locale), proxy and CA
+ * settings, and CLAUDE_CONFIG_DIR (where the logged-in subscription's credentials live when it is moved). Nothing
+ * else: no ANTHROPIC_* (an API key, base URL or model override would change who answers or who pays), no other
+ * CLAUDE* (a parent Claude Code session's settings, ids and sockets), no project or API secrets.
  */
+export const ENV_ALLOW: readonly string[] = [
+  'PATH', 'PATHEXT', 'SystemRoot', 'SystemDrive', 'windir', 'ComSpec', 'OS', 'NUMBER_OF_PROCESSORS', 'PROCESSOR_ARCHITECTURE',
+  'USERPROFILE', 'HOME', 'HOMEDRIVE', 'HOMEPATH', 'USERNAME', 'USER', 'LOGNAME', 'SHELL',
+  'APPDATA', 'LOCALAPPDATA', 'ProgramData', 'ProgramFiles', 'ProgramFiles(x86)', 'ProgramW6432', 'CommonProgramFiles',
+  'TEMP', 'TMP', 'TMPDIR', 'LANG', 'LC_ALL', 'LC_CTYPE', 'TERM',
+  'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'XDG_STATE_HOME', 'XDG_RUNTIME_DIR',
+  'HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY', 'ALL_PROXY', 'NODE_EXTRA_CA_CERTS', 'SSL_CERT_FILE', 'SSL_CERT_DIR',
+  'CLAUDE_CONFIG_DIR',
+];
+const ALLOW = new Set(ENV_ALLOW.map((k) => k.toUpperCase()));
+
+/** The environment for `claude -p`: the allowlisted parent variables (ENV_ALLOW) plus the isolation switches. */
 export function claudeEnv(base: NodeJS.ProcessEnv = process.env): Record<string, string> {
   const env: Record<string, string> = {};
-  for (const [k, v] of Object.entries(base)) {
-    if (v === undefined) continue;
-    if (/^CLAUDE/i.test(k) || /^ANTHROPIC_(API_KEY|AUTH_TOKEN)$/i.test(k)) continue;
-    env[k] = v;
-  }
+  for (const [k, v] of Object.entries(base)) if (v !== undefined && ALLOW.has(k.toUpperCase())) env[k] = v;
   return { ...env, ...ISOLATION_ENV };
 }
 
@@ -178,6 +187,14 @@ export interface Spawned {
   timedOut: boolean;
 }
 export type ClaudeRunner = (call: ClaudeCall) => Promise<Spawned>;
+
+/** `claude --version` (e.g. "2.1.339 (Claude Code)"); throws when the binary does not answer. */
+export function claudeVersionOf(bin = 'claude'): string {
+  const r = spawnSync(bin, ['--version'], { encoding: 'utf8', windowsHide: true, timeout: 60_000, env: claudeEnv() });
+  const v = (r.stdout ?? '').trim().split(/\r?\n/)[0] ?? '';
+  if (r.status !== 0 || !v) throw new Error(`${bin} --version failed: ${(r.stderr || r.error?.message || '').toString().slice(0, 300)}`);
+  return v;
+}
 
 /** Runs `claude` (or `bin`) once; kills it after `timeoutMs`. */
 export function spawnClaude(bin = 'claude', timeoutMs = 15 * 60_000): ClaudeRunner {
@@ -222,6 +239,8 @@ export interface ClaudeOutcome {
   model: string | null;
   /** A usage or rate limit: stop the run, do not record the question. */
   limit: boolean;
+  /** Not logged in, or the credentials were refused (401 / 403): stop the run, do not record the question. */
+  auth: boolean;
   /** Overloaded, a 5xx, a dropped connection, a killed or unreadable run: not recorded; the resume runs it again. */
   transient: boolean;
   /** The --max-turns backstop ended the session. */
@@ -230,6 +249,7 @@ export interface ClaudeOutcome {
 }
 
 const LIMIT = /usage limit|rate[ _-]?limit|hit your (usage )?limit|limit reached|limit will reset|out of (extra )?usage|too many requests|\b429\b/i;
+const AUTH = /please run \/login|not logged in|invalid api key|authentication[_ ]error|oauth token (has )?(expired|been revoked)|\b40[13]\b|unauthori[sz]ed|forbidden/i;
 const TRANSIENT = /overloaded|\b5\d\d\b|ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE|socket hang up|network|timed? ?out|fetch failed/i;
 
 interface ResultJson {
@@ -263,7 +283,9 @@ export function parseClaudeOutput(stdout: string, stderr: string, code: number |
   const j = resultJson(stdout);
   if (!j) {
     const msg = (stderr.trim() || stdout.trim() || `claude exited with ${code}`).slice(0, 500);
-    return { text: msg, isError: true, subtype: 'no_result', turns: 0, tokensIn: 0, tokensOut: 0, model: null, limit: LIMIT.test(msg), transient: !LIMIT.test(msg), maxTurns: false, error: msg };
+    const auth = AUTH.test(msg);
+    const limit = !auth && LIMIT.test(msg);
+    return { text: msg, isError: true, subtype: 'no_result', turns: 0, tokensIn: 0, tokensOut: 0, model: null, limit, auth, transient: !auth && !limit, maxTurns: false, error: msg };
   }
   const u = j.usage ?? {};
   const models = Object.entries(j.modelUsage ?? {}).sort((a, b) => (b[1].outputTokens ?? 0) - (a[1].outputTokens ?? 0));
@@ -272,8 +294,9 @@ export function parseClaudeOutput(stdout: string, stderr: string, code: number |
   const maxTurns = j.subtype === 'error_max_turns' || j.terminal_reason === 'max_turns';
   const status = typeof j.api_error_status === 'number' ? j.api_error_status : null;
   const errText = (text || j.subtype || 'error').slice(0, 500);
-  const limit = isError && !maxTurns && (status === 429 || LIMIT.test(text));
-  const transient = isError && !maxTurns && !limit && ((status !== null && status >= 500) || TRANSIENT.test(text));
+  const auth = isError && !maxTurns && (status === 401 || status === 403 || AUTH.test(text));
+  const limit = isError && !maxTurns && !auth && (status === 429 || LIMIT.test(text));
+  const transient = isError && !maxTurns && !auth && !limit && ((status !== null && status >= 500) || TRANSIENT.test(text));
   return {
     text,
     isError,
@@ -283,6 +306,7 @@ export function parseClaudeOutput(stdout: string, stderr: string, code: number |
     tokensOut: u.output_tokens ?? 0,
     model: models[0]?.[0] ?? null,
     limit,
+    auth,
     transient,
     maxTurns,
     ...(isError && !maxTurns ? { error: errText } : {}),
@@ -332,6 +356,8 @@ export interface StrongRaw {
   outcome?: string;
   steps?: number;
   trace?: unknown[];
+  /** `claude --version` of the run. */
+  claudeVersion?: string;
   at: string;
 }
 
@@ -384,7 +410,7 @@ export function assembleRaw(method: StrongMethod, q: Question, o: ClaudeOutcome,
   const steps = seen.walk?.state.steps ?? [];
   const trace = steps.map((s) => ({ op: s.op, args: s.args, ok: s.ok, ...(s.refusal ? { refusal: s.refusal } : {}), frontier: s.frontier, ms: s.ms }));
   const answer = seen.walk?.answer;
-  const atCap = seen.calls.some((c) => c.refused) || seen.calls.length >= F_MAX_STEPS || o.maxTurns;
+  const atCap = seen.calls.some((c) => c.refused && !c.error) || seen.calls.filter((c) => !c.refused).length >= F_MAX_STEPS || o.maxTurns;
   const outcome = answer ? 'answered' : o.error ? 'error' : atCap ? 'step_cap' : 'gave_up';
   const params = answer?.params && Object.keys(answer.params).length ? answer.params : undefined;
   return { ...base, cypher: answer?.cypher ?? null, ...(params ? { params } : {}), toolCalls, outcome, steps: steps.length, trace };
@@ -462,7 +488,17 @@ export async function startGateway(o: { port: number; upstream: string; cap: num
       let id: unknown;
       if (req.method === 'POST' && body.length) {
         try {
-          const msg = JSON.parse(body.toString('utf8')) as { method?: string; id?: unknown; params?: { name?: unknown; arguments?: unknown } };
+          type Rpc = { method?: string; id?: unknown; params?: { name?: unknown; arguments?: unknown } };
+          const msg = JSON.parse(body.toString('utf8')) as Rpc | Rpc[];
+          if (Array.isArray(msg) && msg.some((m) => m?.method === 'tools/call')) {
+            // A batch could carry more calls than the cap allows in one go: refused whole, every call counted.
+            const why = 'batched tool calls are not supported';
+            const list = listFor(run);
+            for (const m of msg) if (m?.method === 'tools/call') list.push({ tool: String(m.params?.name ?? ''), args: m.params?.arguments ?? {}, refused: true, error: why });
+            res.writeHead(200, { 'content-type': 'application/json' });
+            res.end(JSON.stringify(msg.filter((m) => m && m.id !== undefined).map((m) => ({ jsonrpc: '2.0', id: m.id, error: { code: -32600, message: why } }))));
+            return;
+          }
           if (msg && !Array.isArray(msg) && msg.method === 'tools/call') {
             id = msg.id;
             rec = { tool: String(msg.params?.name ?? ''), args: msg.params?.arguments ?? {} };
@@ -548,6 +584,35 @@ export async function waitForRam(
   return { waitedMs: waited };
 }
 
+// ---------------------------------------------------------------- the baselines' store
+
+/** The ledger's labels: what recorded walks leave in a store. */
+export const LEDGER_LABELS = ['Walk', 'Step', 'Route'] as const;
+
+/** Ledger nodes in the store (one label count each, so the label index answers). */
+export async function ledgerNodes(engine: Engine): Promise<number> {
+  let n = 0;
+  for (const l of LEDGER_LABELS) {
+    const r = await engine.query(`MATCH (n:${l}) RETURN count(n) AS n`);
+    n += Number((r.rows[0] as Record<string, unknown> | undefined)?.n ?? 0);
+  }
+  return n;
+}
+
+/**
+ * T1 and T2 run on a store with no recorded walks: Relate's get_schema lists every label, and walks recorded by other
+ * runs hold questions and their compiled queries.
+ */
+async function assertBaselineStore(engine: Engine): Promise<void> {
+  const n = await ledgerNodes(engine);
+  if (n > 0) {
+    throw new Error(
+      `T1 and T2 run on a store with no recorded walks, and this one holds ${n} Walk/Step/Route nodes. Pass --store <a clean copy>, ` +
+        'e.g. git archive HEAD stores/offshoreleaks | tar -x -C <dir> (a fresh clone has none).',
+    );
+  }
+}
+
 // ---------------------------------------------------------------- the run
 
 /** A started arm: its servers and gateway, up while the arm's questions are generated. */
@@ -585,6 +650,8 @@ export interface StrongOptions {
   /** Opens the store to score with; called only when there is something to score and the arm holds no store. */
   openScorer: () => Promise<Scorer>;
   env?: NodeJS.ProcessEnv;
+  /** `claude --version`, stamped on every line. */
+  claudeVersion?: string;
   /** Stop after this many transient failures in a row (they are not recorded; the resume runs them again). */
   maxTransientInARow?: number;
   log?: (m: string) => void;
@@ -592,7 +659,7 @@ export interface StrongOptions {
   onCandidate?: (c: Candidate, i: number, n: number) => void;
 }
 
-export type StrongRun = Candidate[] & { stopped?: 'limit' | 'transient' };
+export type StrongRun = Candidate[] & { stopped?: 'limit' | 'auth' | 'infra' | 'transient' };
 
 /** eval/.cache/strong/<name>-<hash of the out path>.gen.jsonl. */
 export function rawPathFor(out: string): string {
@@ -625,6 +692,21 @@ export async function runStrong(o: StrongOptions): Promise<StrongRun> {
   const todo = o.questions.filter((q) => !scored.has(q.id) && !raws.has(q.id));
   let stopped: StrongRun['stopped'];
   let arm: ArmSession | undefined;
+  const baseline = o.method === 'T1' || o.method === 'T2';
+  /** T1: the store opened for the check, kept for scoring (generation does not need it). */
+  let held: Scorer | undefined;
+  if (baseline && todo.length) {
+    // Before any claude call; T2 closes it again so Relate serve is the only process holding the store.
+    const sc = await o.openScorer();
+    try {
+      await assertBaselineStore(sc.engine);
+    } catch (e) {
+      await sc.close();
+      throw e;
+    }
+    if (o.method === 'T1') held = sc;
+    else await sc.close();
+  }
   try {
     if (todo.length) {
       if (o.startArm) arm = await o.startArm();
@@ -638,9 +720,9 @@ export async function runStrong(o: StrongOptions): Promise<StrongRun> {
           const run = await o.claude(call);
           const out = parseClaudeOutput(run.stdout, run.stderr, run.code);
           if (run.timedOut) Object.assign(out, { transient: true, limit: false, error: `timed out after ${Math.round(run.ms / 1000)} s` });
-          if (out.limit) {
-            stopped = 'limit';
-            log(`${q.id}: usage limit: ${out.text.slice(0, 200)}; stopping (the resume runs it again)`);
+          if (out.limit || out.auth) {
+            stopped = out.auth ? 'auth' : 'limit';
+            log(`${q.id}: ${out.auth ? 'not logged in or credentials refused' : 'usage limit'}: ${out.text.slice(0, 200)}; stopping (the resume runs it again)`);
             break;
           }
           if (out.transient) {
@@ -653,7 +735,13 @@ export async function runStrong(o: StrongOptions): Promise<StrongRun> {
           }
           transientRun = 0;
           const seen = arm && o.method !== 'T1' ? await arm.observe(q.id) : { calls: [] };
-          const raw: StrongRaw = { ...assembleRaw(o.method, q, out, seen), ms: run.ms, at: new Date().toISOString() };
+          if (o.method !== 'T1' && !out.error && seen.calls.length === 0) {
+            // No tool call reached the server: its MCP connection failed, so this is not an attempt at the method.
+            stopped = 'infra';
+            log(`${q.id}: no tool call reached the ${MCP_SERVER[o.method]} server; stopping (check the server, then resume)`);
+            break;
+          }
+          const raw: StrongRaw = { ...assembleRaw(o.method, q, out, seen), ...(o.claudeVersion ? { claudeVersion: o.claudeVersion } : {}), ms: run.ms, at: new Date().toISOString() };
           appendFileSync(rawOut, JSON.stringify(raw) + '\n');
           raws.set(q.id, raw);
           o.onRaw?.(raw, raws.size, o.questions.length);
@@ -669,8 +757,10 @@ export async function runStrong(o: StrongOptions): Promise<StrongRun> {
     // ---- score
     const toScore = o.questions.filter((q) => !scored.has(q.id) && raws.has(q.id));
     if (toScore.length) {
-      const sc: Scorer = arm?.scorer ? { ...arm.scorer, close: async () => undefined } : await o.openScorer();
+      const sc: Scorer = arm?.scorer ? { ...arm.scorer, close: async () => undefined } : (held ?? (await o.openScorer()));
+      held = undefined;
       try {
+        if (baseline) await assertBaselineStore(sc.engine);
         const grounding = memoEngine(sc.engine);
         const goldById = new Map(o.gold.map((g) => [g.id, g]));
         for (const q of toScore) {
@@ -686,6 +776,7 @@ export async function runStrong(o: StrongOptions): Promise<StrongRun> {
           if (r.outcome) c.outcome = r.outcome;
           if (r.steps !== undefined) c.steps = r.steps;
           if (r.trace?.length) c.trace = r.trace;
+          if (r.claudeVersion) c.claudeVersion = r.claudeVersion;
           await scoreCandidate(c, { cypher: r.cypher, params: r.params, error: r.error }, { question: q, gold: goldById.get(q.id), engine: sc.engine, catalog: sc.catalog, grounding });
           c.ms = r.ms + Math.round(performance.now() - t0);
           c.at = new Date().toISOString();
@@ -699,6 +790,7 @@ export async function runStrong(o: StrongOptions): Promise<StrongRun> {
     }
   } finally {
     await arm?.close();
+    await held?.close();
   }
 
   const cands = o.questions.map((q) => scored.get(q.id)).filter((c): c is Candidate => !!c) as StrongRun;

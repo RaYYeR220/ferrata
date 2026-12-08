@@ -62,7 +62,7 @@ export function buildProgram(run: (code: number) => void): Command {
     .command('eval')
     .description('run the eval: fetch-gold | pilot | run | report | tune | balance (spawns eval/src/cli.ts under tsx)')
     .argument('<subcommand>', 'fetch-gold | pilot | run | report | tune | balance')
-    .argument('[args...]', 'passed through: --tier small --method T1|T2|F|FR --model --store --record --fresh --resume --limit --out <file>')
+    .argument('[args...]', 'passed through: --tier small|strong --method T1|T2|F|FR --model --store --record --fresh --resume --limit --out <file>')
     .allowUnknownOption()
     .helpOption('-h, --help')
     .action(act(async (sub: string, rest: string[]) => (await import('./commands/eval')).evalCommand([sub, ...rest])));

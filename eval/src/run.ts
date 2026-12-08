@@ -67,6 +67,8 @@ export interface Candidate {
   toolCalls?: number;
   /** Strong tier: how the headless session ended when it was not a plain finish (e.g. 'max_turns'). */
   stop?: string;
+  /** Strong tier: `claude --version` of the run. */
+  claudeVersion?: string;
   at?: string;
 }
 

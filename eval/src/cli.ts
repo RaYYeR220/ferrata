@@ -25,7 +25,7 @@ import type { GoldEntry, Question } from './types';
 import { budgetPath, CAP_USD, loadHeadline, openBudget, readBudgetFile, resultsDir, runEval, runOutputs, runPilot, SMALL_MODELS, type Candidate, type Method } from './run';
 import { writeSummary } from './report';
 import { veniceBalance, veniceKey, veniceLlm } from './llm';
-import { MIN_FREE_RAM, rawPathFor, runStrong, spawnClaude, startFerrataArm, startRelateArm, STRONG_METHODS, strongCwd, waitForRam, type StrongMethod } from './strong';
+import { claudeVersionOf, MIN_FREE_RAM, rawPathFor, runStrong, spawnClaude, startFerrataArm, startRelateArm, STRONG_METHODS, strongCwd, waitForRam, type StrongMethod } from './strong';
 
 const DEMO = { url: 'https://demo.neo4jlabs.com:7473', db: 'offshoreleaks', user: 'offshoreleaks', pass: 'offshoreleaks' };
 const STATEMENT_TIMEOUT_MS = 60_000;
@@ -184,12 +184,15 @@ async function runStrongCmd(args: string[]): Promise<number> {
   const questions = pick(loadQuestions('test'), args);
   const log = (m: string) => console.log(`[${new Date().toISOString().slice(11, 19)}] ${m}`);
   const ram = () => waitForRam(MIN_FREE_RAM, { log });
-  console.log(`strong ${method}: ${questions.length} questions, concurrency ${concurrency}, store ${store}`);
+  const claudeBin = flag(args, '--claude') ?? 'claude';
+  const claudeVersion = claudeVersionOf(claudeBin);
+  console.log(`strong ${method}: ${questions.length} questions, concurrency ${concurrency}, store ${store}, ${claudeBin} ${claudeVersion}`);
   console.log(`writing ${out} (generation: ${rawPathFor(out)}); claude -p runs in ${cwd}`);
 
   const r = await runStrong({
     method, questions, gold: loadGold('test'), concurrency, out, resume: !has(args, '--fresh'), cwd,
-    claude: spawnClaude(flag(args, '--claude') ?? 'claude'),
+    claude: spawnClaude(claudeBin),
+    claudeVersion,
     startArm:
       method === 'T2' ? async () => (await ram(), startRelateArm({ store, relateBin, log }))
       : method === 'F' ? async () => (await ram(), startFerrataArm({ store, record, log }))

@@ -14,7 +14,7 @@ export const EVAL_COMMANDS = ['fetch-gold', 'pilot', 'run', 'report', 'tune', 'b
 export function evalCommand(args: string[]): Promise<number> {
   const [sub] = args;
   if (!sub || !(EVAL_COMMANDS as readonly string[]).includes(sub)) {
-    throw new UsageError(`usage: ferrata eval <${EVAL_COMMANDS.join('|')}> [--tier small] [--method T1|T2|F|FR] [--store dir] [--record] [--fresh]`);
+    throw new UsageError(`usage: ferrata eval <${EVAL_COMMANDS.join('|')}> [--tier small|strong] [--method T1|T2|F|FR] [--store dir] [--record] [--fresh]`);
   }
   const root = repoRootOrNull();
   if (!root) throw new UsageError('`ferrata eval` runs only from a Ferrata repo checkout (the repo root could not be confirmed from this install); nothing was run');

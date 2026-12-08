@@ -28,6 +28,7 @@ import {
   strongPrompt,
   strongRunId,
   waitForRam,
+  ledgerNodes,
   type ArmSession,
   type ClaudeRunner,
   type StrongMethod,
@@ -147,11 +148,15 @@ describe('arg builder', () => {
     expect(readFileSync(join(evalRoot, 'mcp', 'ferrata.json'), 'utf8')).toContain('{run}');
   });
 
-  it('runs with a clean environment: isolation switches on, the parent session and API keys out', () => {
+  it('runs with a clean environment: an allowlist plus the isolation switches; no parent session, no ANTHROPIC_*', () => {
     const env = claudeEnv({
       PATH: '/bin', USERPROFILE: 'C:/u', CLAUDECODE: '1', CLAUDE_CODE_SESSION_ID: 'x', CLAUDE_EFFORT: 'xhigh',
       CLAUDE_CODE_MESSAGING_TOKEN: 't', ANTHROPIC_API_KEY: 'sk-x', ANTHROPIC_AUTH_TOKEN: 'y',
+      ANTHROPIC_BASE_URL: 'http://proxy', ANTHROPIC_MODEL: 'opus', VENICE_API_KEY: 'v', MY_PROJECT_VAR: '1',
+      SystemRoot: 'C:/Windows', HTTPS_PROXY: 'http://corp:8080', CLAUDE_CONFIG_DIR: 'C:/u/.claude-alt',
     });
+    expect(Object.keys(env).sort()).toEqual(['CLAUDE_CONFIG_DIR', 'HTTPS_PROXY', 'PATH', 'SystemRoot', 'USERPROFILE', ...Object.keys(ISOLATION_ENV)].sort());
+    for (const k of ['ANTHROPIC_BASE_URL', 'ANTHROPIC_MODEL', 'VENICE_API_KEY', 'MY_PROJECT_VAR']) expect(env[k]).toBeUndefined();
     for (const [k, v] of Object.entries(ISOLATION_ENV)) expect(env[k]).toBe(v);
     expect(env.CLAUDE_CODE_DISABLE_CLAUDE_MDS).toBe('1');
     expect(env.CLAUDE_CODE_DISABLE_AUTO_MEMORY).toBe('1');
@@ -224,6 +229,19 @@ describe('output parsing', () => {
       expect(o.limit).toBe(true);
     }
     expect(parseClaudeOutput('', 'Claude AI usage limit reached|1796814000', 1).limit).toBe(true);
+  });
+
+  it('flags a login or auth failure, so the run stops instead of recording the question', () => {
+    for (const out of [
+      result('Invalid API key · Please run /login', { isError: true }),
+      result('API Error: 401 {"type":"error","error":{"type":"authentication_error"}}', { isError: true, status: 401 }),
+      result('API Error: 403 forbidden', { isError: true, status: 403 }),
+    ]) {
+      const o = parseClaudeOutput(out, '', 1);
+      expect([o.auth, o.limit, o.transient]).toEqual([true, false, false]);
+    }
+    expect(parseClaudeOutput('', 'Not logged in · Please run /login', 1).auth).toBe(true);
+    expect(parseClaudeOutput(result(fenced('MATCH (n) RETURN n')), '', 0).auth).toBe(false);
   });
 
   it('tells transient failures, the turn cap and model errors apart', () => {
@@ -346,6 +364,25 @@ describe('gateway', () => {
     }
   });
 
+  it('refuses batched tool calls (each counted, none sent on)', async () => {
+    const gw = await startGateway({ port: 0, upstream: `http://127.0.0.1:${upPort}`, cap: 5, capText: 'x' });
+    try {
+      hits = 0;
+      const batch = [1, 2].map((id) => ({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'read_cypher', arguments: { statement: `MATCH (n) RETURN ${id}` } } }));
+      const r = await fetch(`${gw.url}/mcp?run=a`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(batch) });
+      const body = (await r.json()) as { id: number; error?: { message: string } }[];
+      expect(body.map((m) => m.id)).toEqual([1, 2]);
+      expect(body.every((m) => /batched/.test(m.error?.message ?? ''))).toBe(true);
+      expect(hits).toBe(0);
+      expect(gw.calls('a').map((c) => [c.tool, c.refused, c.error])).toEqual([
+        ['read_cypher', true, 'batched tool calls are not supported'],
+        ['read_cypher', true, 'batched tool calls are not supported'],
+      ]);
+    } finally {
+      await gw.close();
+    }
+  });
+
   it('can drop the query string before forwarding', async () => {
     const gw = await startGateway({ port: 0, upstream: `http://127.0.0.1:${upPort}`, cap: 5, capText: 'x', forwardQuery: false });
     try {
@@ -421,6 +458,63 @@ describe('runStrong', () => {
     expect(b.calls[0]!.stdin).toContain('intermediaries');
     expect(second.stopped).toBeUndefined();
     expect(second.map((c) => c.qid)).toEqual(['q1', 'q2']);
+  });
+
+  it('stops at a login failure and leaves the question for the resume', async () => {
+    const out = join(dir, 'auth-T1.jsonl');
+    const a = fakeClaude(() => ({ stdout: result('Invalid API key · Please run /login', { isError: true }), code: 1 }));
+    const r = await runStrong({
+      method: 'T1', questions: Q, gold: G, concurrency: 1, out, rawOut: join(dir, 'auth-T1.gen.jsonl'), resume: true, cwd: cwdFor('T1'),
+      claude: a.run, t1Template: '{question}', openScorer: scorer,
+    });
+    expect(r.stopped).toBe('auth');
+    expect(a.calls).toHaveLength(1);
+    expect(r).toHaveLength(0);
+  });
+
+  it('T2 / F: a session whose tools never reached the server is an infrastructure failure, not an attempt', async () => {
+    const out = join(dir, 'infra-T2.jsonl');
+    const rawOut = join(dir, 'infra-T2.gen.jsonl');
+    const arm = async (): Promise<ArmSession> => ({ mcpConfig: (qid) => mcpConfigFor('T2', qid), observe: async () => ({ calls: [] }), close: async () => undefined });
+    const a = fakeClaude(() => ({ stdout: result(fenced('MATCH (i:Intermediary) RETURN count(i) AS n')) }));
+    const r = await runStrong({
+      method: 'T2', questions: Q, gold: G, concurrency: 1, out, rawOut, resume: true, cwd: cwdFor('T2'), claude: a.run, startArm: arm, openScorer: scorer,
+    });
+    expect(r.stopped).toBe('infra');
+    expect(a.calls).toHaveLength(1);
+    expect(existsSync(rawOut) ? readFileSync(rawOut, 'utf8').trim() : '').toBe('');
+    expect(r).toHaveLength(0);
+  });
+
+  it('T1 / T2 refuse a store that holds recorded walks, before any claude call', async () => {
+    const rw = await openFixture();
+    await rw.query("CREATE (:Walk {id: 'w1', goal: 'How many entities are registered in BVI?', cypher: 'MATCH (e:Entity) RETURN e'})");
+    const dirty = async () => ({ engine: rw, catalog: cat, close: async () => undefined });
+    expect(await ledgerNodes(rw)).toBe(1);
+    expect(await ledgerNodes(ro)).toBe(0);
+    for (const method of ['T1', 'T2'] as const) {
+      const a = fakeClaude(answers);
+      const arm = async (): Promise<ArmSession> => ({ mcpConfig: (qid) => mcpConfigFor('T2', qid), observe: async () => ({ calls: [{ tool: 'get_schema', ok: true }] }), close: async () => undefined });
+      await expect(
+        runStrong({
+          method, questions: Q, gold: G, concurrency: 1, out: join(dir, `dirty-${method}.jsonl`), rawOut: join(dir, `dirty-${method}.gen.jsonl`), resume: true,
+          cwd: cwdFor(method), claude: a.run, t1Template: '{question}', startArm: method === 'T2' ? arm : undefined, openScorer: dirty,
+        }),
+      ).rejects.toThrow(/recorded walks/);
+      expect(a.calls).toHaveLength(0);
+    }
+    await rw.close();
+  });
+
+  it('stamps every line with the Claude Code version', async () => {
+    const out = join(dir, 'ver-T1.jsonl');
+    const rawOut = join(dir, 'ver-T1.gen.jsonl');
+    const c = await runStrong({
+      method: 'T1', questions: Q, gold: G, concurrency: 2, out, rawOut, resume: true, cwd: cwdFor('T1'), claude: fakeClaude(answers).run,
+      t1Template: '{question}', openScorer: scorer, claudeVersion: '2.1.339 (Claude Code)',
+    });
+    expect(c.map((x) => x.claudeVersion)).toEqual(['2.1.339 (Claude Code)', '2.1.339 (Claude Code)']);
+    expect(lines(rawOut).map((x) => (x as unknown as { claudeVersion: string }).claudeVersion)).toEqual(['2.1.339 (Claude Code)', '2.1.339 (Claude Code)']);
   });
 
   it('--fresh starts over', async () => {
