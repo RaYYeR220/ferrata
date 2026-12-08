@@ -21,7 +21,7 @@ const splits: Split[] = which === 'all' ? ['test', 'train-sample'] : [which as S
 interface Row {
   id: string;
   split: string;
-  result: 'identical' | 'different' | 'error' | 'timeout';
+  result: 'identical' | 'different' | 'unverifiable' | 'error' | 'timeout';
   ms: number;
   detail?: string;
 }
@@ -53,8 +53,8 @@ for (const split of splits) {
     try {
       const c = await candidate(eng, q.cypher);
       const s = score(g, c, q.cypher);
-      row = { id: g.id, split, result: s.correct ? 'identical' : 'different', ms: 0 };
-      if (!s.correct) row.detail = `gold ${g.rows.length} rows, relate ${c.rows.length} rows`;
+      row = { id: g.id, split, result: s.correct ? 'identical' : s.reason === 'unverifiable' ? 'unverifiable' : 'different', ms: 0 };
+      if (s.reason === 'mismatch') row.detail = `gold ${g.rows.length} rows, relate ${c.rows.length} rows`;
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
       row = { id: g.id, split, result: /timeout|timed out|interrupted/i.test(msg) ? 'timeout' : 'error', ms: 0, detail: msg.slice(0, 200) };
@@ -69,7 +69,7 @@ await eng.close();
 const summary = (s: string) => {
   const r = results.filter((x) => x.split === s);
   const n = (k: Row['result']) => r.filter((x) => x.result === k).length;
-  return { okGold: r.length, identical: n('identical'), different: n('different'), error: n('error'), timeout: n('timeout') };
+  return { okGold: r.length, identical: n('identical'), different: n('different'), unverifiable: n('unverifiable'), error: n('error'), timeout: n('timeout') };
 };
 const out = {
   store,
@@ -80,4 +80,21 @@ const out = {
 };
 writeFileSync(join(evalRoot, 'gold', 'parity.json'), JSON.stringify(out, null, 1) + '\n');
 console.log(JSON.stringify(out.summary));
+// Headline set: gold ok AND parity identical (unverifiable pools never qualify).
+const headline: Record<string, unknown> = {
+  rule: 'headline = gold status ok AND Relate parity identical AND NOT unverifiable (LIMIT without ORDER BY with a truncated no-limit pool)',
+  generatedAt: out.comparedAt,
+};
+for (const split of splits) {
+  const gold = JSON.parse(readFileSync(goldPath(split), 'utf8')) as GoldEntry[];
+  const par = new Map(results.filter((r) => r.split === split).map((r) => [r.id, r.result]));
+  const items = gold.map((g) => {
+    const p = par.get(g.id);
+    const headlineOk = g.status === 'ok' && p === 'identical';
+    return { id: g.id, headline: headlineOk, reason: headlineOk ? 'ok' : g.status !== 'ok' ? `gold_${g.status}` : (p ?? 'no_parity') };
+  });
+  headline[split] = { size: items.filter((i) => i.headline).length, total: items.length, items };
+}
+writeFileSync(join(evalRoot, 'gold', 'headline-set.json'), JSON.stringify(headline, null, 1) + '\n');
+console.log(splits.map((s) => `${s} headline ${(headline[s] as { size: number }).size}`).join(', '));
 process.exit(0);

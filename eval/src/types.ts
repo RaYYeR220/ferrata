@@ -16,6 +16,10 @@ export interface GoldEntry {
   rowsDigest?: { sorted: string; ordered: string };
   /** Present only for LIMIT-without-ORDER-BY queries: the same Cypher with LIMIT stripped (capped at NO_LIMIT_CAP rows). */
   rowsNoLimit?: unknown[][];
+  /** True when the unlimited pool reached NO_LIMIT_CAP (it is an arbitrary prefix), or the unlimited run failed. Such answers are unverifiable. */
+  rowsNoLimitTruncated?: boolean;
+  /** Why rowsNoLimit is missing, when the unlimited run failed. */
+  rowsNoLimitError?: string;
   ms: number;
   fetchedAt: string;
   error?: string;

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { compactEntry, normalizeValue, score, type GoldEntry } from '../src/score';
+import { compactEntry, hasLimit, normalizeValue, score, unresolvedEndpoints, type GoldEntry } from '../src/score';
+import { stripLimit } from '../src/gold';
 
 const gold = (rows: unknown[][], extra: Partial<GoldEntry> = {}): GoldEntry => ({
   id: 'q',
@@ -85,5 +86,28 @@ describe('large gold digests', () => {
   it('leaves small answers alone', () => {
     const g = gold([[1]]);
     expect(compactEntry(g)).toEqual(g);
+  });
+});
+
+describe('review fixes', () => {
+  it('resolves relationship endpoints inside maps', () => {
+    const rel = { type: 'officer_of', startNodeElementId: 'a', endNodeElementId: 'b' };
+    expect(unresolvedEndpoints([[{ r: rel }]])).toEqual(['a', 'b']);
+    expect(normalizeValue({ r: rel }, new Map([['a', 1], ['b', 2]]))).toEqual({ r: ['officer_of', 1, 2] });
+  });
+
+  it('truncated no-limit pool is unverifiable', () => {
+    const g = gold([[1], [2]], { rowsNoLimit: [[1], [2], [3]], rowsNoLimitTruncated: true });
+    expect(score(g, cand([[1], [2]]), 'MATCH (n) RETURN n.x LIMIT 2')).toEqual({ correct: false, reason: 'unverifiable' });
+    // ORDER BY queries do not use the pool, so they stay scorable
+    expect(score(g, cand([[1], [2]]), 'MATCH (n) RETURN n.x ORDER BY n.x LIMIT 2').reason).toBe('match');
+  });
+
+  it('only the final clause LIMIT outside strings counts', () => {
+    expect(hasLimit("MATCH (n {name: 'LIMIT 5'}) RETURN n")).toBe(false);
+    expect(hasLimit('MATCH (n) WITH n LIMIT 3 RETURN n')).toBe(false);
+    expect(hasLimit('MATCH (n) RETURN n LIMIT 3')).toBe(true);
+    expect(stripLimit("MATCH (n {name: 'LIMIT 5'}) RETURN n LIMIT 3")).toBe("MATCH (n {name: 'LIMIT 5'}) RETURN n LIMIT 5000");
+    expect(stripLimit('MATCH (n) WITH n LIMIT 3 RETURN n')).toBeNull();
   });
 });

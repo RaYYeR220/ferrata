@@ -1,4 +1,4 @@
-import { collectNodeIds, compactEntry, hasLimit, hasOrderBy, normalizeValue, unresolvedEndpoints } from './score';
+import { collectNodeIds, compactEntry, finalLimit, hasLimit, hasOrderBy, normalizeValue, unresolvedEndpoints } from './score';
 import { NO_LIMIT_CAP, type GoldEntry, type Question } from './types';
 
 export type { GoldEntry } from './types';
@@ -79,9 +79,9 @@ async function run(o: FetchGoldOptions, cypher: string): Promise<{ columns: stri
 
 /** Swap the final `LIMIT n` for the cap, so the full candidate pool is known. Null when there is nothing to strip. */
 export function stripLimit(cypher: string): string | null {
-  const m = [...cypher.matchAll(/\bLIMIT\s+\d+/gi)].pop();
-  if (!m || m.index === undefined) return null;
-  return `${cypher.slice(0, m.index)}LIMIT ${NO_LIMIT_CAP}${cypher.slice(m.index + m[0].length)}`;
+  const m = finalLimit(cypher);
+  if (!m) return null;
+  return `${cypher.slice(0, m.index)}LIMIT ${NO_LIMIT_CAP}${cypher.slice(m.index + m.text.length)}`;
 }
 
 async function fetchOne(o: FetchGoldOptions, q: Question): Promise<GoldEntry> {
@@ -92,7 +92,16 @@ async function fetchOne(o: FetchGoldOptions, q: Question): Promise<GoldEntry> {
     const entry: GoldEntry = { ...base, status: rows.length ? 'ok' : 'empty', columns, rows, ms: 0 };
     if (rows.length && hasLimit(q.cypher) && !hasOrderBy(q.cypher)) {
       const stripped = stripLimit(q.cypher);
-      if (stripped) entry.rowsNoLimit = (await run(o, stripped)).rows;
+      if (stripped) {
+        try {
+          entry.rowsNoLimit = (await run(o, stripped)).rows;
+          if (entry.rowsNoLimit.length >= NO_LIMIT_CAP) entry.rowsNoLimitTruncated = true;
+        } catch (e) {
+          // the answer itself is fine; only the superset check is lost
+          entry.rowsNoLimitTruncated = true;
+          entry.rowsNoLimitError = e instanceof Error ? e.message : String(e);
+        }
+      }
     }
     entry.ms = Math.round(performance.now() - t0);
     return compactEntry(entry);

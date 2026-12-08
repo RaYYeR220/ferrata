@@ -33,8 +33,11 @@ export function unresolvedEndpoints(v: unknown, known: IdMap = collectNodeIds(v)
     if (Array.isArray(x)) x.forEach(walk);
     else if (isObj(x)) {
       const ends = relEnds(x);
-      if (ends) for (const e of ends) if (typeof e === 'string' && !known.has(e)) out.add(e);
-      else if (!ends && !(typeof x.elementId === 'string' && Array.isArray(x.labels))) Object.values(x).forEach(walk);
+      if (ends) {
+        for (const e of ends) if (typeof e === 'string' && !known.has(e)) out.add(e);
+      } else if (!(typeof x.elementId === 'string' && Array.isArray(x.labels))) {
+        Object.values(x).forEach(walk);
+      }
     }
   };
   walk(v);
@@ -111,22 +114,35 @@ function subMultiset(sub: string[], sup: string[]): boolean {
   return true;
 }
 
-/** Remove string literals and comments so keywords inside them are not mistaken for clauses. */
-function stripLiterals(cypher: string): string {
+/** Blank out string literals and comments (same length, so indexes stay valid) so keywords inside them are ignored. */
+export function maskLiterals(cypher: string): string {
+  const blank = (s: string) => ' '.repeat(s.length);
   return cypher
-    .replace(/'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|`[^`]*`/g, "''")
-    .replace(/\/\/[^\n]*/g, ' ');
+    .replace(/'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|`[^`]*`/g, blank)
+    .replace(/\/\/[^\n]*/g, blank);
 }
 
 export function hasOrderBy(cypher: string): boolean {
-  return /\bORDER\s+BY\b/i.test(stripLiterals(cypher));
+  return /\bORDER\s+BY\b/i.test(maskLiterals(cypher));
+}
+
+/** The `LIMIT n` of the final RETURN clause (index into the original text), or null. */
+export function finalLimit(cypher: string): { index: number; text: string } | null {
+  const masked = maskLiterals(cypher);
+  const ret = [...masked.matchAll(/\bRETURN\b/gi)].pop();
+  if (!ret || ret.index === undefined) return null;
+  const m = /\bLIMIT\s+\d+/i.exec(masked.slice(ret.index));
+  return m ? { index: ret.index + m.index, text: m[0] } : null;
 }
 
 export function hasLimit(cypher: string): boolean {
-  return /\bLIMIT\b/i.test(stripLiterals(cypher));
+  return finalLimit(cypher) !== null;
 }
 
-export type ScoreResult = { correct: boolean; reason: 'match' | 'mismatch' | 'no_candidate' | 'excluded' };
+export type ScoreResult = {
+  correct: boolean;
+  reason: 'match' | 'mismatch' | 'no_candidate' | 'excluded' | 'unverifiable';
+};
 
 const sha = (keys: string[]): string => createHash('sha256').update(keys.join('\n')).digest('hex');
 
@@ -137,6 +153,12 @@ export function compactEntry(g: GoldEntry): GoldEntry {
   return { ...g, rows: [], rowCount: keys.length, rowsDigest: { sorted: sha([...keys].sort()), ordered: sha(keys) } };
 }
 
+/**
+ * Execution-match scoring. `cand.rows` must already be normalized the same way as the gold
+ * (nodes -> node_id, relationship endpoints resolved to node_ids, see scripts/parity.ts `candidate()`),
+ * otherwise store-specific elementIds leak into the comparison.
+ * LIMIT-without-ORDER-BY questions whose unlimited pool was truncated are 'unverifiable' (neither correct nor wrong).
+ */
 export function score(
   gold: GoldEntry,
   cand: { columns: string[]; rows: unknown[][] } | null,
@@ -150,6 +172,7 @@ export function score(
   const d = gold.rowsDigest;
   const count = gold.rowCount ?? gold.rows.length;
   let ok: boolean;
+  if (limit && !order && gold.rowsNoLimitTruncated) return { correct: false, reason: 'unverifiable' };
   if (limit && !order && gold.rowsNoLimit) {
     ok = c.length === count && subMultiset(c, rowKeys(gold.rowsNoLimit));
   } else if (d) {

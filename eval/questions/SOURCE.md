@@ -22,3 +22,10 @@ extractor turns them into real newlines and quotes.
 Only `ok` entries are scored. Answers over 500 rows are stored as a row count plus hashes.
 Re-fetch with `npx tsx eval/src/cli.ts fetch-gold`.
 `eval/gold/parity.json` records how many `ok` gold queries give identical normalized results on the committed Relate store.
+
+# Headline set
+
+`eval/gold/headline-set.json` marks each question `headline: true` when the gold status is `ok` AND the
+Relate store reproduces the gold (parity `identical`) AND the question is not unverifiable. Unverifiable means
+LIMIT without ORDER BY whose unlimited pool reached the 5,000-row cap (`rowsNoLimitTruncated`) or could not be
+fetched; `score()` returns reason `unverifiable` for those. Rebuilt by `npx tsx eval/scripts/parity.ts`.
