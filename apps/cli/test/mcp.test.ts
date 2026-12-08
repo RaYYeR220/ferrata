@@ -6,7 +6,8 @@ import { buildCatalog, type Catalog, type Engine } from '@ferrata/core';
 import { openFixture } from '../../../packages/core/test/fixture/open';
 import { request } from 'node:http';
 import { createMcpServer, startMcp } from '../src/mcp/server';
-import { WalkSession } from '../src/mcp/session';
+import { mcpInstructions, WalkSession } from '../src/mcp/session';
+import { ANSWER_SHAPE, cursorTools, SYSTEM_PROMPT } from '@ferrata/agent';
 
 const TOOLS = ['find', 'start', 'focus', 'look', 'filter', 'hop', 'filter_rel', 'back', 'connect', 'answer', 'routes', 'confirm', 'reset'];
 
@@ -40,6 +41,34 @@ describe('mcp (in-memory)', () => {
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual([...TOOLS].sort());
     for (const t of tools) expect(t.description && !t.description.includes('\n')).toBeTruthy();
+  });
+
+  it("tool text is the evaluated agent's: the frozen cursorTools descriptions, plus the MCP-only extras", async () => {
+    const { client } = await inMemoryClient();
+    const { tools } = await client.listTools();
+    const frozen = (cursorTools({ routes: true }) as { function: { name: string; description: string; parameters: { properties: Record<string, unknown> } } }[]).map((t) => t.function);
+    for (const f of frozen) {
+      const t = tools.find((x) => x.name === f.name)!;
+      expect(t.description).toBe(f.description);
+      // the argument descriptions are the agent's too; find and start add only the optional goal
+      const props = (t.inputSchema as { properties: Record<string, unknown> }).properties;
+      for (const [k, v] of Object.entries(f.parameters.properties)) expect(props[k]).toEqual(v);
+      expect(Object.keys(props).filter((k) => !(k in f.parameters.properties))).toEqual(f.name === 'find' || f.name === 'start' ? ['goal'] : []);
+    }
+    const extras = tools.filter((t) => !frozen.some((f) => f.name === t.name)).map((t) => t.name).sort();
+    expect(extras).toEqual(['confirm', 'reset']);
+  });
+
+  it("initialize carries the evaluated agent's system prompt as the server instructions, minus its loop-only line", async () => {
+    const { client } = await inMemoryClient();
+    const text = client.getInstructions();
+    expect(text).toBe(mcpInstructions());
+    const lines = SYSTEM_PROMPT.split('\n');
+    const dropped = lines.filter((l) => !text!.split('\n').includes(l));
+    expect(dropped).toEqual(['Every turn you see the goal, the steps taken so far, the current walk and the result of your last step. Call exactly one tool.']);
+    // reuse only: every other line, in order, verbatim
+    expect(text).toBe(SYSTEM_PROMPT.replace(`\n\n${dropped[0]}\n`, '\n'));
+    expect(text).toContain(ANSWER_SHAPE);
   });
 
   it('no cypher tool', async () => {

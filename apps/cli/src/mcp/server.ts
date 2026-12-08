@@ -5,7 +5,7 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { CallToolRequestSchema, isInitializeRequest, ListResourcesRequestSchema, ListToolsRequestSchema, ReadResourceRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import type { Catalog, Engine, WalkState } from '@ferrata/core';
-import { toolDefs, WalkSession } from './session';
+import { mcpInstructions, toolDefs, WalkSession } from './session';
 
 export interface OpenedStore {
   engine: Engine;
@@ -167,7 +167,8 @@ export function createMcpServer(
   catalog?: Catalog | (() => Promise<Catalog>),
   hooks: McpHooks = {},
 ): Server {
-  const server = new Server({ name: 'ferrata', version: '0.1.0' }, { capabilities: { tools: {}, resources: {} } });
+  // The instructions are the evaluated agent's own guidance (mcpInstructions), so every client walks with it.
+  const server = new Server({ name: 'ferrata', version: '0.1.0' }, { capabilities: { tools: {}, resources: {} }, instructions: mcpInstructions() });
   const defs = toolDefs();
   server.setRequestHandler(ListToolsRequestSchema, async () => {
     hooks.onListTools?.();

@@ -13,7 +13,7 @@ import {
   type Scalar,
   type WalkState,
 } from '@ferrata/core';
-import { capAnswer, checkArgs, cursorTools } from '@ferrata/agent';
+import { capAnswer, checkArgs, cursorTools, SYSTEM_PROMPT } from '@ferrata/agent';
 
 type Json = Record<string, unknown>;
 
@@ -39,21 +39,26 @@ function problem(tool: string, a: Json): string | null {
   return null;
 }
 
-const DESCRIPTIONS: Record<string, string> = {
-  find: 'Look up nodes by name; returns every match with its node_id, label and degree.',
-  start: 'Begin a walk from every node with a label.',
-  focus: 'Begin a walk from one node, by node_id taken from find.',
-  look: 'Show the current position again: size, properties, values and hops available.',
-  filter: 'Keep only current nodes whose property matches; use a value the menu shows.',
-  hop: 'Follow a relationship type to its neighbours.',
-  filter_rel: 'Keep only paths whose last relationship has a matching property.',
-  back: 'Undo the last step.',
-  connect: 'Find short paths between two nodes, by node_id.',
-  answer: 'Finish the walk and return rows: say what to return from the current walk, e.g. variable e1.',
-  routes: 'Show routes that worked for similar questions before; a hint, not an answer.',
+/** The MCP-only tools; every cursor tool carries the agent's own text (cursorTools). */
+const EXTRA_DESCRIPTIONS = {
   confirm: 'Mark a recorded walk as a confirmed win (only when the server records walks).',
   reset: 'Drop the current walk and start over.',
 };
+
+/**
+ * The agent's system prompt line that describes its own loop (one rendered message per turn, one tool call per turn).
+ * An MCP client runs its own loop, so the server's instructions leave that line out; every other line is served
+ * verbatim.
+ */
+const LOOP_ONLY = (line: string) => line.startsWith('Every turn you see the goal, the steps taken so far');
+
+/** The server's `instructions` (MCP initialize): the frozen agent SYSTEM_PROMPT without its loop-only line. */
+export function mcpInstructions(): string {
+  return SYSTEM_PROMPT.split('\n')
+    .filter((l) => !LOOP_ONLY(l))
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n');
+}
 
 export interface ToolDef {
   name: string;
@@ -61,17 +66,20 @@ export interface ToolDef {
   inputSchema: { type: 'object'; properties: Record<string, unknown>; required?: string[] };
 }
 
-/** MCP tool definitions: the agent tool schemas, plus goal on find/start, confirm and reset. */
+/**
+ * MCP tool definitions: the agent's tools as the evaluated agent sees them (cursorTools: names, descriptions and
+ * argument schemas), plus the optional goal on find/start, and confirm and reset.
+ */
 export function toolDefs(): ToolDef[] {
   const goalProp = { type: 'string', description: 'What you are trying to find out, in a sentence. Optional; the first one given is kept.' };
-  const base = (cursorTools({ routes: true }) as { function: { name: string; parameters: ToolDef['inputSchema'] } }[]).map((t) => t.function);
+  const base = (cursorTools({ routes: true }) as { function: { name: string; description: string; parameters: ToolDef['inputSchema'] } }[]).map((t) => t.function);
   const defs: ToolDef[] = base.map((f) => {
     const props = { ...f.parameters.properties, ...(f.name === 'find' || f.name === 'start' ? { goal: goalProp } : {}) };
-    return { name: f.name, description: DESCRIPTIONS[f.name] ?? f.name, inputSchema: { type: 'object', properties: props, required: f.parameters.required ?? [] } };
+    return { name: f.name, description: f.description, inputSchema: { type: 'object', properties: props, required: f.parameters.required ?? [] } };
   });
   defs.push(
-    { name: 'confirm', description: DESCRIPTIONS.confirm!, inputSchema: { type: 'object', properties: { walkId: { type: 'string', description: 'walkId returned by answer.' } }, required: ['walkId'] } },
-    { name: 'reset', description: DESCRIPTIONS.reset!, inputSchema: { type: 'object', properties: {}, required: [] } },
+    { name: 'confirm', description: EXTRA_DESCRIPTIONS.confirm, inputSchema: { type: 'object', properties: { walkId: { type: 'string', description: 'walkId returned by answer.' } }, required: ['walkId'] } },
+    { name: 'reset', description: EXTRA_DESCRIPTIONS.reset, inputSchema: { type: 'object', properties: {}, required: [] } },
   );
   return defs;
 }
