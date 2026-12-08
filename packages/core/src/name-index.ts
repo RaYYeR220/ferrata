@@ -13,12 +13,49 @@ const TOKEN = new RegExp(`[${NO_SPACE_SCRIPTS}]|(?:(?![${NO_SPACE_SCRIPTS}])[\\p
 
 const NO_SPACE = new RegExp(`[${NO_SPACE_SCRIPTS}]`, 'u');
 const RUN = /[\p{L}\p{N}\p{M}]+/gu;
+const NON_ASCII = /[^\x00-\x7f]/;
 
-/** Lower-case runs of letters and digits (CJK one character each), in order, with repeats. */
+/**
+ * Lower-case runs of letters and digits (CJK one character each), in order, with repeats. Non-ASCII text is
+ * NFKC-normalized first (CAFE + U+0301 and CAFÉ give one token), and the U+0307 dot that lower-casing İ
+ * leaves behind is dropped (İSTANBUL -> istanbul).
+ */
 export function nameTokens(text: string): string[] {
-  const lower = text.toLowerCase();
+  const lower = NON_ASCII.test(text) ? text.normalize('NFKC').toLowerCase().replace(/̇/g, '') : text.toLowerCase();
   // Most names have no CJK: one simple pass is ~3x faster than the CJK-aware one.
   return (NO_SPACE.test(lower) ? lower.match(TOKEN) : lower.match(RUN)) ?? [];
+}
+
+/** Keeps the best `k` items seen, by `better` (a total order); O(n log k). */
+function topK<T>(items: Iterable<T>, k: number, better: (a: T, b: T) => number): T[] {
+  const heap: T[] = []; // worst kept item at the root
+  const worse = (i: number, j: number) => better(heap[i]!, heap[j]!) > 0;
+  const swap = (i: number, j: number) => ([heap[i], heap[j]] = [heap[j]!, heap[i]!]);
+  for (const x of items) {
+    if (k <= 0) break;
+    if (heap.length < k) {
+      heap.push(x);
+      for (let i = heap.length - 1; i > 0; ) {
+        const p = (i - 1) >> 1;
+        if (!worse(i, p)) break;
+        swap(i, p);
+        i = p;
+      }
+    } else if (better(x, heap[0]!) < 0) {
+      heap[0] = x;
+      for (let i = 0; ; ) {
+        const l = 2 * i + 1;
+        const r = l + 1;
+        let m = i;
+        if (l < heap.length && worse(l, m)) m = l;
+        if (r < heap.length && worse(r, m)) m = r;
+        if (m === i) break;
+        swap(i, m);
+        i = m;
+      }
+    }
+  }
+  return heap.sort(better);
 }
 
 const uniq = (xs: string[]) => [...new Set(xs)];
@@ -194,41 +231,49 @@ export class NameIndex {
     const li = opts.label === undefined ? -1 : this.labels.indexOf(opts.label);
     if (opts.label !== undefined && li < 0) return { exact: [], ranked: [] };
     const inLabel = (e: number) => li < 0 || this.labelOf[e] === li;
+    // Exact means the stored name equals the text, both trimmed; tokens decide only who is a candidate.
+    const isExact = (e: number) => this.names[e]!.trim() === want;
     const seen = new Set<number>();
     const keep = (e: number) => {
-      if (!inLabel(e) || seen.has(this.ids[e]!)) return false;
+      if (seen.has(this.ids[e]!)) return false;
       seen.add(this.ids[e]!);
       return true;
     };
     const terms = uniq(nameTokens(want));
     if (!terms.length) {
       const exact: NameMatch[] = [];
-      for (let e = 0; e < this.names.length; e++) if (this.names[e] === want && keep(e)) exact.push(this.match(e, 1));
+      for (let e = 0; e < this.names.length; e++) if (inLabel(e) && isExact(e) && keep(e)) exact.push(this.match(e, 1));
       return { exact, ranked: [] };
     }
     const lists = terms.map((t) => this.list(t));
     const all = lists.every((l) => l.length) ? intersect(lists) : [];
-    const exact = all.filter((e) => this.names[e] === want && keep(e)).map((e) => this.match(e, 1));
-    const byScore = (cands: { e: number; s: number }[]) => {
-      cands.sort((a, b) => b.s - a.s || this.names[a.e]!.length - this.names[b.e]!.length || a.e - b.e);
+    const exact = all.filter((e) => inLabel(e) && isExact(e) && keep(e)).map((e) => this.match(e, 1));
+    // Best `candidates` by score, then shorter name, then node id; the label filter applies before ranking.
+    const best = (cands: Iterable<{ e: number; s: number }>) => {
+      const order = (a: { e: number; s: number }, b: { e: number; s: number }) =>
+        b.s - a.s || this.names[a.e]!.length - this.names[b.e]!.length || this.ids[a.e]! - this.ids[b.e]!;
       const out: NameMatch[] = [];
-      for (const c of cands) {
+      // A node under two labels can appear twice: take a little more than needed, then drop repeats.
+      for (const c of topK(cands, opts.candidates + 8, order)) {
         if (out.length >= opts.candidates) break;
         if (keep(c.e)) out.push(this.match(c.e, c.s));
       }
       return out;
     };
     if (all.length) {
-      const cands = all.filter((e) => this.names[e] !== want).map((e) => ({ e, s: Math.min(1, terms.length / Math.max(1, this.width[e]!)) }));
-      return { exact, ranked: byScore(cands) };
+      const cands = function* (self: NameIndex) {
+        for (const e of all) if (inLabel(e) && !isExact(e)) yield { e, s: Math.min(1, terms.length / Math.max(1, self.width[e]!)) };
+      };
+      return { exact, ranked: best(cands(this)) };
     }
     if (terms.length < 2) return { exact, ranked: [] };
-    // No name holds every word: count matched words per name, keep the best-matching tiers.
+    // No name holds every word: count matched words per name, rank by that.
     const hits = new Map<number, number>();
-    for (const l of lists) for (const e of l) hits.set(e, (hits.get(e) ?? 0) + 1);
-    const cands: { e: number; s: number }[] = [];
-    for (const [e, n] of hits) cands.push({ e, s: n + Math.min(1, n / Math.max(1, this.width[e]!)) / 2 });
-    return { exact, ranked: byScore(cands) };
+    for (const l of lists) for (const e of l) if (inLabel(e)) hits.set(e, (hits.get(e) ?? 0) + 1);
+    const cands = function* (self: NameIndex) {
+      for (const [e, n] of hits) yield { e, s: n + Math.min(1, n / Math.max(1, self.width[e]!)) / 2 };
+    };
+    return { exact, ranked: best(cands(this)) };
   }
 }
 
@@ -251,4 +296,12 @@ export function nameIndexFor(engine: Engine, labels: string[]): { promise: Promi
 /** The index for this engine if its build has finished; never starts one. */
 export function readyNameIndex(engine: Engine): NameIndex | undefined {
   return shared.get(engine)?.ready;
+}
+
+/**
+ * Starts (or joins) this engine's name-index build. Call it right after opening a store (MCP server, CLI)
+ * so the first find() does not pay the build (12-17 s on the full store); every Cursor on the engine shares it.
+ */
+export function prepareNames(engine: Engine, catalog: { labels: { name: string }[] }): Promise<NameIndex> {
+  return nameIndexFor(engine, catalog.labels.map((l) => l.name)).promise;
 }

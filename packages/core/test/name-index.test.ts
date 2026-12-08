@@ -74,6 +74,41 @@ describe('NameIndex', () => {
     expect(built.approxBytes()).toBeGreaterThan(0);
   });
 
+  it('normalizes scripts: CJK per character, composed and decomposed é, ß, dotted İ', () => {
+    const u = NameIndex.fromEntries([
+      { nodeId: 1, label: 'Entity', name: 'CAFÉ HOLDINGS' },
+      { nodeId: 2, label: 'Entity', name: 'CAFÉ HOLDINGS' },
+      { nodeId: 3, label: 'Entity', name: '東京株式会社' },
+      { nodeId: 4, label: 'Entity', name: 'STRAẞE GMBH' },
+      { nodeId: 5, label: 'Entity', name: 'İSTANBUL TRADING' },
+    ]);
+    expect(nameTokens('CAFÉ')).toEqual(nameTokens('CAFÉ'));
+    expect(nameTokens('東京株式会社ABC')).toEqual(['東', '京', '株', '式', '会', '社', 'abc']);
+    expect(nameTokens('İSTANBUL')).toEqual(['istanbul']);
+    expect(ids(u.search('café holdings', { candidates: 5 }).ranked)).toEqual([1, 2]);
+    expect(ids(u.search('東京', { candidates: 5 }).ranked)).toEqual([3]);
+    expect(ids(u.search('株式会社', { candidates: 5 }).ranked)).toEqual([3]);
+    expect(ids(u.search('straße', { candidates: 5 }).ranked)).toEqual([4]);
+    expect(ids(u.search('istanbul', { candidates: 5 }).ranked)).toEqual([5]);
+    // Exact stays exact on the raw text: the decomposed spelling is a different name.
+    expect(ids(u.search('CAFÉ HOLDINGS', { candidates: 5 }).exact)).toEqual([1]);
+  });
+
+  it('compares exact names trimmed, breaks ties by node id, filters the label before ranking', () => {
+    const t = NameIndex.fromEntries([
+      { nodeId: 4, label: 'Entity', name: 'WINTRIS INC. ' },
+      { nodeId: 20, label: 'Entity', name: 'ACME LTD' },
+      { nodeId: 10, label: 'Entity', name: 'ACME LTD' },
+      { nodeId: 30, label: 'Officer', name: 'ACME' },
+      { nodeId: 40, label: 'Entity', name: 'ACME HOLDINGS LIMITED' },
+    ]);
+    expect(ids(t.search('WINTRIS INC.', { candidates: 5 }).exact)).toEqual([4]);
+    // Same score and length: node id order, whatever the storage order.
+    expect(ids(t.search('acme', { candidates: 5 }).ranked)).toEqual([30, 10, 20, 40]);
+    // The Officer scores best overall, but with label Entity the single candidate is an Entity.
+    expect(ids(t.search('acme', { label: 'Entity', candidates: 1 }).ranked)).toEqual([10]);
+  });
+
   it('is browser-safe: no node: imports', () => {
     const src = readFileSync(new URL('../src/name-index.ts', import.meta.url), 'utf8');
     expect(src).not.toMatch(/from ['"]node:/);
