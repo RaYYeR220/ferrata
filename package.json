@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "type": "module",
   "license": "MIT",
-  "engines": { "node": ">=20" },
+  "engines": { "node": ">=22.12" },
   "workspaces": ["packages/*", "apps/*", "eval"],
   "scripts": {
     "build": "npm run build --workspaces --if-present",

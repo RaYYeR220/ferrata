@@ -1,6 +1,6 @@
-# Every push and pull request: install, build, the unit and integration suite, and the docs check.
-# No test in the suite opens the full store: the ≈7 GB checks (scripts/smoke-full.mjs, eval/scripts/parity.ts) run
-# by hand. The suite uses the fixture store and the committed slice.
+# Every push and pull request: install, build, the unit and integration suite, the eval summary regenerated from the
+# committed results, and the docs check. No test in the suite opens the full store: the ≈8 GB checks
+# (scripts/smoke-full.mjs, eval/scripts/parity.ts) run by hand. The suite uses the fixture store and the committed slice.
 name: ci
 
 on:
@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node: [20, 22]
+        node: [22, 24]
     env:
       RELATE_TELEMETRY: '0'
     steps:
@@ -28,10 +28,12 @@ jobs:
       - run: npm ci
       - run: npm run build
       - name: Link the ferrata bin (as npm run setup does)
-        run: npm rebuild ferrata && npx ferrata --help
+        run: npm rebuild ferrata && npx --no-install ferrata --help
       - name: Unit and integration tests
         run: npx vitest run
       - name: render-docs tests
         run: node --test scripts/test/render.test.mjs
-      - name: Every number in the docs matches the data
+      - name: The eval summary regenerates byte for byte from the committed results
+        run: npx --no-install ferrata eval report && git diff --exit-code eval/results/summary.json
+      - name: Every number in the docs matches the data, and every store part is in the checkout
         run: node scripts/render-docs.mjs --check
