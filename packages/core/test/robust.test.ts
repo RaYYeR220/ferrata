@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { buildCatalog, checkGrounding, compile, Cursor, stagedFrontierCypher, type Catalog, type Engine, type Pattern } from '@ferrata/core';
+import { buildCatalog, checkGrounding, compile, Cursor, ensureLedgerSchema, executeQuery, recordWalk, splitFinalReturn, stagedFrontierCypher, type Catalog, type Engine, type Pattern } from '@ferrata/core';
 // Test-only: small synthetic stores, through the workspace alias (as fixture/open.ts does).
 import { openNative } from '@ferrata/engine-native';
 import { openFixture } from './fixture/open';
@@ -217,7 +217,7 @@ describe('answers over the engine value limit are read in pages (8c: 21321, 2133
     await expect(small.query('MATCH (e0:Entity) RETURN e0')).rejects.toThrow(/single value/);
   });
 
-  it('a whole-node answer comes back complete and equal to the one-statement result', async () => {
+  it('a whole-node answer is read in node id order, complete, and marked as paged (8c fix round 1: keyset)', async () => {
     const log = wrapped(small);
     // A 100-node menu sample keeps the menu's own sort (whole sample nodes) under this tiny limit.
     const cur = new Cursor(log, c, { sampleAbove: 100 });
@@ -225,16 +225,20 @@ describe('answers over the engine value limit are read in pages (8c: 21321, 2133
     expect((await cur.filter('jurisdiction', '=', 'BVI')).ok).toBe(true);
     const a = await cur.answer({ return: [{ v: 'e0' }] });
     if (!a.ok) throw new Error(a.refusal.message);
+    // The cypher is the one-statement query whose rows these are; the page statement is in `paged`.
     expect(a.result.cypher).toBe('MATCH (e0:Entity)\nWHERE e0.jurisdiction = $p0\nRETURN e0 AS e0');
+    const statement = 'MATCH (e0:Entity)\nWHERE e0.jurisdiction = $p0 AND id(e0) > $__after\nWITH e0\nORDER BY id(e0)\nLIMIT $__limit\nRETURN e0 AS e0';
+    expect(a.result.paged).toEqual({ pages: expect.any(Number), pageRows: expect.any(Number), order: 'id', statement });
+    expect(a.result.paged!.pages).toBeGreaterThan(2);
     expect(a.result.rows).toHaveLength(800);
     const ref = (await normal.query(a.result.cypher, a.result.params)).rows;
-    expect(a.result.rows.map(idOf)).toEqual(ref.map(idOf));
-    // Counted first (the pattern's rows: no big value), then pages of the same query; a page over the
-    // limit is read again in quarter pages.
+    expect(a.result.rows.map(idOf).sort((x, y) => x - y)).toEqual(ref.map(idOf).sort((x, y) => x - y));
+    // Node id order, page after page: each page continues after the last id.
+    const ids = a.result.rows.map((r) => (r.e0 as { id: number }).id);
+    expect(ids).toEqual([...ids].sort((x, y) => x - y));
     expect(log.log).toContain('MATCH (e0:Entity)\nWHERE e0.jurisdiction = $p0\nRETURN count(e0) AS n');
-    const pages = log.log.filter((q) => /\nSKIP \d+\nLIMIT \d+$/.test(q));
-    expect(pages[0]).toBe('MATCH (e0:Entity)\nWHERE e0.jurisdiction = $p0\nRETURN e0 AS e0\nSKIP 0\nLIMIT 800');
-    expect(pages.length).toBeGreaterThan(2);
+    // The page bounds are parameters, never spliced into the text.
+    expect(log.log.filter((q) => q === statement).length).toBeGreaterThan(2);
   });
 
   it('a limit survives the paging', async () => {
@@ -242,8 +246,22 @@ describe('answers over the engine value limit are read in pages (8c: 21321, 2133
     await cur.start('Entity');
     const lim = await cur.answer({ return: [{ v: 'e0' }], limit: 1000 });
     if (!lim.ok) throw new Error(lim.refusal.message);
-    const ref = (await normal.query('MATCH (e0:Entity) RETURN e0 LIMIT 1000')).rows;
-    expect(lim.result.rows.map(idOf)).toEqual(ref.map(idOf));
+    expect(lim.result.rows).toHaveLength(1000);
+    expect(new Set(lim.result.rows.map(idOf)).size).toBe(1000);
+    expect(lim.result.cypher).toBe('MATCH (e0:Entity)\nRETURN e0 AS e0\nLIMIT 1000');
+  });
+
+  it('any other answer over the limit pages in engine order with SKIP/LIMIT parameters', async () => {
+    const log = wrapped(small);
+    const cur = new Cursor(log, c);
+    await cur.start('Entity');
+    const a = await cur.answer({ return: [{ v: 'e0' }, { v: 'e0', key: 'jurisdiction' }] });
+    if (!a.ok) throw new Error(a.refusal.message);
+    const statement = 'MATCH (e0:Entity)\nRETURN e0 AS e0, e0.jurisdiction AS e0_jurisdiction\nSKIP $__skip\nLIMIT $__limit';
+    expect(a.result.paged).toMatchObject({ order: 'engine', statement });
+    expect(a.result.cypher).toBe('MATCH (e0:Entity)\nRETURN e0 AS e0, e0.jurisdiction AS e0_jurisdiction');
+    expect(new Set(a.result.rows.map(idOf)).size).toBe(1200);
+    expect(log.log).toContain('MATCH (e0:Entity)\nRETURN count(*) AS __n');
   });
 
   it('more rows than an answer can page through is refused, never thrown', async () => {
@@ -252,7 +270,55 @@ describe('answers over the engine value limit are read in pages (8c: 21321, 2133
     const a = await cur.answer({ return: [{ v: 'e0' }] });
     if (a.ok) throw new Error('expected a refusal');
     expect(a.refusal.code).toBe('too_costly');
-    expect(a.refusal.message).toContain('the answer has 1,200 rows');
+    expect(a.refusal.message).toContain('it has 1,200 rows, more than the 500 read in pages');
+  });
+
+  it('the shared executor pages a hand-written query the same way (T1/T2 candidates, 8c fix round 1)', async () => {
+    const r = await executeQuery(small, "MATCH (e:Entity) WHERE e.jurisdiction = 'BVI' RETURN e;", {});
+    if (!r.ok) throw new Error(r.reason);
+    expect(r.rows).toHaveLength(800);
+    expect(r.columns).toEqual(['e']);
+    expect(r.cypher).toBe("MATCH (e:Entity) WHERE e.jurisdiction = 'BVI' RETURN e;");
+    expect(r.paged).toMatchObject({ order: 'engine', statement: "MATCH (e:Entity) WHERE e.jurisdiction = 'BVI'\nRETURN e\nSKIP $__skip\nLIMIT $__limit" });
+    const capped = await executeQuery(small, 'MATCH (e:Entity) RETURN e', {}, { maxRows: 1000 });
+    expect(capped).toEqual({ ok: false, reason: 'the result has 1,200 rows, more than the 1,000 read in pages' });
+  });
+
+  it('paging stops at its time limit with a refusal (8c fix round 1)', async () => {
+    const slow: Engine = {
+      ...small,
+      profile: undefined,
+      query: async (q, p) => {
+        if (q.includes('$__after')) await new Promise((r) => setTimeout(r, 80));
+        return small.query(q, p);
+      },
+    };
+    const cur = new Cursor(slow, c, { answerPagingMs: 50 });
+    await cur.start('Entity');
+    const a = await cur.answer({ return: [{ v: 'e0' }] });
+    if (a.ok) throw new Error('expected a refusal');
+    expect(a.refusal.code).toBe('too_costly');
+    expect(a.refusal.message).toMatch(/reading the result in pages ran past 0 s \(\d+ rows read\)/);
+  });
+
+  it('pages that do not add up to the counted rows are refused, never thrown (8c fix round 1)', async () => {
+    let dropped = false;
+    const lossy: Engine = {
+      ...small,
+      profile: undefined,
+      query: async (q, p) => {
+        const r = await small.query(q, p);
+        if (!q.includes('$__after') || dropped) return r;
+        dropped = true;
+        return { ...r, rows: r.rows.slice(1) };
+      },
+    };
+    const cur = new Cursor(lossy, c);
+    await cur.start('Entity');
+    const a = await cur.answer({ return: [{ v: 'e0' }] });
+    if (a.ok) throw new Error('expected a refusal');
+    expect(a.refusal.code).toBe('too_costly');
+    expect(a.refusal.message).toMatch(/the pages returned [0-9,]+ rows where the walk counts 1,200/);
   });
 });
 
@@ -292,6 +358,36 @@ describe('an ordered answer over the value limit sorts in a WITH (8c: 44585)', {
     expect(log.log).toContain('MATCH (o0:Officer)-[r1:officer_of]->(e1:Entity)\nRETURN o0.name AS o0_name, count(e1) AS count_e1\nORDER BY count_e1 DESC\nLIMIT 3');
     expect(checkGrounding(a.result.cypher, c).ok).toBe(true);
   });
+  it('the shared executor sorts a hand-written ordered aggregate in a WITH, keeping its column names', async () => {
+    const q = 'MATCH (o:Officer)-[:officer_of]->(x:Entity)\nRETURN o.name, count(x) ORDER BY count(x) DESC LIMIT 3';
+    await expect(e.query(q)).rejects.toThrow(/single value/);
+    const r = await executeQuery(e, q);
+    if (!r.ok) throw new Error(r.reason);
+    expect(r.columns).toEqual(['o.name', 'count(x)']);
+    expect(r.rows.map((x) => x['count(x)'])).toEqual([667, 667, 666]);
+    expect(r.cypher).toBe('MATCH (o:Officer)-[:officer_of]->(x:Entity)\nWITH o.name AS `o.name`, count(x) AS `count(x)`\nORDER BY `count(x)` DESC\nLIMIT 3\nRETURN `o.name`, `count(x)`');
+    expect(r.paged!.statement).toContain('SKIP $__skip\nLIMIT $__limit\nRETURN `o.name`, `count(x)`');
+  });
+});
+
+describe('splitFinalReturn reads only the final RETURN of a query', () => {
+  it('ignores strings, comments and brackets; keeps DISTINCT, aliases, ORDER BY, SKIP and LIMIT', () => {
+    const q = "MATCH (n:Entity) WHERE n.name = 'x RETURN y' // RETURN z\nCALL { WITH n RETURN n AS m }\nRETURN DISTINCT n.name AS name, count(*), [x IN n.tags | x] ORDER BY count(*) DESC, name SKIP $s LIMIT 10;";
+    expect(splitFinalReturn(q)).toEqual({
+      head: "MATCH (n:Entity) WHERE n.name = 'x RETURN y' // RETURN z\nCALL { WITH n RETURN n AS m }",
+      distinct: true,
+      items: [{ expr: 'n.name', alias: 'name' }, { expr: 'count(*)' }, { expr: '[x IN n.tags | x]' }],
+      orderBy: 'count(*) DESC, name',
+      skip: '$s',
+      limit: '10',
+    });
+  });
+
+  it('leaves other shapes alone', () => {
+    expect(splitFinalReturn('MATCH (n) RETURN n UNION MATCH (m) RETURN m')).toBeNull();
+    expect(splitFinalReturn('MATCH (n) RETURN n LIMIT 3 SKIP 1')).toBeNull();
+    expect(splitFinalReturn('CREATE (n:X)')).toBeNull();
+  });
 });
 
 describe('a statement the engine stops is a refusal, and the walk stays put (8c safety net)', () => {
@@ -318,6 +414,12 @@ describe('a statement the engine stops is a refusal, and the walk stays put (8c 
     expect(after.pattern).toEqual(before.pattern);
     expect(after.frontier).toBe(before.frontier);
     expect(after.steps.at(-1)).toMatchObject({ op: 'hop', ok: false, refusal: 'too_costly' });
+    // The step keeps the engine's code and message and the statement it stopped (8c fix round 1).
+    expect(after.steps.at(-1)!.engineError).toEqual({
+      code: 'Neo.ClientError.Transaction.TransactionTimedOutClientConfiguration',
+      message: 'query timed out after 60s',
+      statement: expect.stringContaining('[r1:officer_of]'),
+    });
     failing = false;
     expect((await cur.hop('officer_of', 'in', 'Officer')).ok).toBe(true);
   });
@@ -334,6 +436,21 @@ describe('a statement the engine stops is a refusal, and the walk stays put (8c 
     const v = await cur.answer({ return: [{ v: 'e0' }] });
     expect(!v.ok && v.refusal.code).toBe('too_costly');
     expect(!v.ok && v.refusal.message).toContain("memory limit (256 MB)");
+  });
+
+  it("the ledger keeps a too_costly step's engine error and a paged answer's pages (8c fix round 1)", async () => {
+    const w = await openFixture();
+    const e = wrapped(w, (q) => (q.includes('officer_of') ? relateError('value') : undefined));
+    const cur = new Cursor(e, await buildCatalog(w));
+    await cur.start('Entity');
+    expect((await cur.hop('officer_of', 'in', 'Officer')).ok).toBe(false);
+    const s = cur.state();
+    const paged = { pages: 3, pageRows: 50000, order: 'id' as const, statement: 'MATCH (e0:Entity)\nWHERE id(e0) > $__after\nWITH e0\nORDER BY id(e0)\nLIMIT $__limit\nRETURN e0 AS e0' };
+    await ensureLedgerSchema(w);
+    await recordWalk(w, { goal: 'ledger', method: 'ferrata', steps: s.steps, pattern: s.pattern, outcome: 'answered', cypher: 'MATCH (e0:Entity)\nRETURN e0 AS e0', paged, ms: 1 });
+    const rows = (await w.query("MATCH (x:Walk {goal: 'ledger'})-[:STEP]->(st:Step {op: 'hop'}) RETURN x.paged AS paged, st.engineError AS err")).rows;
+    expect(JSON.parse(String(rows[0]!.paged))).toEqual(paged);
+    expect(JSON.parse(String(rows[0]!.err))).toMatchObject({ code: 'Neo.ClientError.General.TransactionOutOfMemoryError', statement: expect.stringContaining('officer_of') });
   });
 
   it('other engine failures still propagate', async () => {

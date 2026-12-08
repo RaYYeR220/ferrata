@@ -1,5 +1,6 @@
 import { EXCLUDED_LABELS } from './catalog';
 import type { Engine } from './engine';
+import type { Paged } from './execute';
 import type { Pattern } from './pattern';
 import type { StepRecord } from './cursor';
 import { compile } from './compile';
@@ -18,6 +19,8 @@ export interface WalkRecord {
   outcome: 'answered' | 'gave_up' | 'step_cap' | 'error';
   cypher?: string;
   params?: Record<string, unknown>;
+  /** The answer was over the engine's value limit and was read in pages (AnswerResult.paged). */
+  paged?: Paged;
   answerNodeIds?: number[];
   tokensIn?: number;
   tokensOut?: number;
@@ -113,12 +116,12 @@ export async function recordWalk(
     await tx.query(
       `CREATE (w:Walk {id: $id, goal: $goal, method: $method, model: $model, runId: $runId, questionId: $questionId,
                        startedAt: $startedAt, ms: $ms, steps: $steps, tokensIn: $tokensIn, tokensOut: $tokensOut,
-                       usd: $usd, outcome: $outcome, cypher: $cypher, params: $params, confirmed: $win})`,
+                       usd: $usd, outcome: $outcome, cypher: $cypher, params: $params, paged: $paged, confirmed: $win})`,
       {
         id: walkId, goal: w.goal, method: w.method, model: w.model ?? null, runId: w.runId ?? null,
         questionId: w.questionId ?? null, startedAt, ms: Math.round(w.ms), steps: w.steps.length,
         tokensIn: w.tokensIn ?? null, tokensOut: w.tokensOut ?? null, usd: w.usd ?? null, outcome: w.outcome,
-        cypher, params: params === null ? null : json(params), win,
+        cypher, params: params === null ? null : json(params), paged: w.paged ? json(w.paged) : null, win,
       },
     );
 
@@ -127,10 +130,12 @@ export async function recordWalk(
       await tx.query(
         `MATCH (w:Walk {id: $wid})
          CREATE (w)-[:STEP {i: $i}]->(:Step {op: $op, args: $args, ok: $ok, refused: $refused,
-                                             menuSize: $menuSize, frontier: $frontier, frontierCapped: $capped, ms: $ms})`,
+                                             menuSize: $menuSize, frontier: $frontier, frontierCapped: $capped, ms: $ms,
+                                             engineError: $engineError})`,
         {
           wid: walkId, i: s.i, op: s.op, args: json(s.args), ok: s.ok, refused: s.refusal ?? null,
           menuSize: s.menuSize, frontier: s.frontier ?? null, capped: s.frontierCapped ?? null, ms: Math.round(s.ms),
+          engineError: s.engineError ? json(s.engineError) : null,
         },
       );
       for (const id of uniqueInts(s.sawNodeIds ?? [], MAX_SAW)) pairs.push({ i: s.i, id });

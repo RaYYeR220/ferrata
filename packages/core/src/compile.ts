@@ -82,14 +82,13 @@ function itemExpr(it: ReturnItem): { expr: string; as: string } {
 
 /**
  * How an answer is compiled. `staged`: the walk's MATCH is deduplicated hop by hop (`stagedMatch`); only for
- * answers whose rows depend on the set of last nodes, never on how many paths reach them. `orderInWith`: the
- * projection, ORDER BY, SKIP and LIMIT go in a WITH and the RETURN only names the columns (the same rows: Relate
- * then sorts in a bounded top-k instead of one value holding every row). `skip`: rows to skip before the limit.
+ * answers whose rows depend on the set of last nodes, never on how many paths reach them. `keyset`: one page of
+ * an answer of one whole node per row, in node id order: `... AND id(x) > $__after WITH x ORDER BY id(x)
+ * LIMIT $__limit RETURN x AS <alias>` (the answer's own limit is the caller's bound).
  */
 export interface CompileOptions {
   staged?: boolean;
-  orderInWith?: boolean;
-  skip?: number;
+  keyset?: boolean;
 }
 
 /** Without an AnswerSpec the query ends `RETURN <last>.node_id AS <last>_node_id`. */
@@ -106,8 +105,17 @@ export function compile(p: Pattern, a?: AnswerSpec, opts: CompileOptions = {}): 
     if (aliases.has(r.as)) throw new Error(`duplicate return alias: ${r.as}`);
     aliases.add(r.as);
   }
-  const project = `${a?.distinct ? 'DISTINCT ' : ''}${rendered.map((r) => `${r.expr} AS ${r.as}`).join(', ')}`;
-  const tail = [`${opts.orderInWith ? 'WITH' : 'RETURN'} ${project}`];
+  if (opts.keyset) {
+    const it = items[0]!;
+    if (items.length !== 1 || it.key !== undefined || it.agg !== undefined || a?.orderBy?.length) throw new Error('keyset pages need one whole node per row');
+    const cond = `id(${it.v}) > $__after`;
+    const at = head.length - 1;
+    if (head[at]!.startsWith('WHERE ')) head[at] += ` AND ${cond}`;
+    else head.push(`WHERE ${cond}`);
+    const tail = [`WITH ${a?.distinct ? 'DISTINCT ' : ''}${it.v}`, `ORDER BY id(${it.v})`, 'LIMIT $__limit', `RETURN ${it.v} AS ${rendered[0]!.as}`];
+    return { cypher: [...head, ...tail].join('\n'), params: params.values };
+  }
+  const tail = [`RETURN ${a?.distinct ? 'DISTINCT ' : ''}${rendered.map((r) => `${r.expr} AS ${r.as}`).join(', ')}`];
   if (a?.orderBy?.length) {
     const parts = a.orderBy.map((o) => {
       const r = rendered[o.item];
@@ -116,15 +124,10 @@ export function compile(p: Pattern, a?: AnswerSpec, opts: CompileOptions = {}): 
     });
     tail.push(`ORDER BY ${parts.join(', ')}`);
   }
-  if (opts.skip !== undefined) {
-    if (!Number.isInteger(opts.skip) || opts.skip < 0) throw new Error('skip must be a non-negative integer');
-    tail.push(`SKIP ${opts.skip}`);
-  }
   if (a?.limit !== undefined) {
     if (!Number.isInteger(a.limit) || a.limit < 0) throw new Error('limit must be a non-negative integer');
     tail.push(`LIMIT ${a.limit}`);
   }
-  if (opts.orderInWith) tail.push(`RETURN ${rendered.map((r) => r.as).join(', ')}`);
   return { cypher: [...head, ...tail].join('\n'), params: params.values };
 }
 
