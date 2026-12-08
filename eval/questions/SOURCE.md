@@ -85,7 +85,8 @@ server is configured). T2 has Relate's own MCP server (`relate serve -d <store> 
 `get_schema` and `read_cypher`. F has Ferrata's MCP server over HTTP (`startMcp`, what `ferrata mcp --http <port>`
 runs), with the small tier's F tools (`find start focus look filter hop filter_rel back connect answer`) allowed and
 `routes`, `confirm` and `reset` removed (`--disallowedTools`). `--strict-mcp-config` loads only the arm's server
-(`eval/mcp/relate.json`, `eval/mcp/ferrata.json`, each tagged `?run=<question id>`).
+(`eval/mcp/relate.json`, `eval/mcp/ferrata.json`, each tagged `?run=`: the question id for T2,
+`eval-strong-F.<question id>` for F, which Ferrata records as the walk's `runId`).
 
 **Same caps.** Claude Code reaches the arm's server through a gateway in the runner that counts `tools/call`
 requests per question and answers every call past the cap itself, as an MCP tool error, without sending it on:
@@ -110,9 +111,13 @@ Claude Code's default. The parent's `CLAUDE*` variables and any Anthropic API ke
 holds Claude Code's one-line SDK preamble, the method's system prompt, the method's tools, a short environment note
 (working directory, platform, date) and an account note; no files, memory, skills or other tools.
 
-**Store.** T1 and T2 run and are scored on a store with no recorded walks (a fresh clone, or a `git archive HEAD`
-copy of `stores/offshoreleaks`): Relate's `get_schema` lists every label in the store, and walks recorded by other runs
-(`Walk`, `Step`, `Route`) hold questions and their queries. F records its walks (`--record`) like the small tier.
+**Store.** The baselines (T1, T2) ran, and were scored, against the committed store (a `git archive` copy of
+`stores/offshoreleaks` at the commit the runner was committed in): its schema includes Ferrata's catalog labels
+(`FerrataCatalog`, `FLabel`, `FRelType`, `FProp`, 176 nodes), and it has no recorded walks. Relate's `get_schema`
+lists every label in the store, and walks recorded by other runs (`Walk`, `Step`, `Route`) hold questions and their
+queries, so T2 must not see a store that has them. F runs on the working store with `--record`, like the small tier:
+its walks go into the same ledger as the small tier's, told apart by `runId` (`eval-strong-F.<question id>` here,
+`eval-small-F` there); the store is opened once, by the runner, and closed when the run ends.
 
 **Runs.** Concurrency 3. A run first generates every question (one line per question in
 `eval/.cache/strong/`), then opens the store once to score; both phases resume, so no question is sent twice. A

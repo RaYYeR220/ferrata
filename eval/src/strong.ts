@@ -713,6 +713,12 @@ export const MIN_FREE_RAM = 9e9;
 /** Where the servers themselves listen; Claude Code reaches them through the gateway on the eval/mcp/*.json port. */
 export const UPSTREAM_PORT = { T2: 17477, F: 17478 } as const;
 
+/**
+ * F's run tag for one question: the MCP session's `?run=`, which the server records as the walk's runId, so the
+ * strong tier's walks are told apart from the small tier's (runId `eval-small-F`) in the same store's ledger.
+ */
+export const strongRunId = (qid: string): string => `eval-strong-F.${qid}`;
+
 /** The gateway's port: the one in the committed MCP config. */
 export function gatewayPort(method: 'T2' | 'F'): number {
   const cfg = JSON.parse(mcpConfigFor(method, 'x')) as { mcpServers: Record<string, { url: string }> };
@@ -803,10 +809,10 @@ export async function startFerrataArm(o: { store: string; record: boolean; log?:
     };
     const gw = await startGateway({ port: gatewayPort('F'), upstream: `http://127.0.0.1:${UPSTREAM_PORT.F}`, cap: STRONG_CAP.F, capText: F_CAP_TEXT, log: o.log });
     return {
-      mcpConfig: (qid) => mcpConfigFor('F', qid),
+      mcpConfig: (qid) => mcpConfigFor('F', strongRunId(qid)),
       observe: async (qid) => {
-        const r = await fetch(`http://127.0.0.1:${UPSTREAM_PORT.F}/runs/${encodeURIComponent(qid)}`);
-        return { calls: gw.calls(qid), ...(r.ok ? { walk: (await r.json()) as WalkSnapshot } : {}) };
+        const r = await fetch(`http://127.0.0.1:${UPSTREAM_PORT.F}/runs/${encodeURIComponent(strongRunId(qid))}`);
+        return { calls: gw.calls(strongRunId(qid)), ...(r.ok ? { walk: (await r.json()) as WalkSnapshot } : {}) };
       },
       scorer: { engine, catalog },
       close: async () => {

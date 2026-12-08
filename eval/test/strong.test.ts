@@ -26,6 +26,7 @@ import {
   strongCall,
   strongCwd,
   strongPrompt,
+  strongRunId,
   waitForRam,
   type ArmSession,
   type ClaudeRunner,
@@ -138,6 +139,9 @@ describe('arg builder', () => {
     expect(t2.mcpServers.relate).toEqual({ type: 'http', url: 'http://127.0.0.1:17475/mcp?run=q%201%2Fx' });
     const f = JSON.parse(mcpConfigFor('F', 'q1'));
     expect(f.mcpServers).toEqual({ ferrata: { type: 'http', url: 'http://127.0.0.1:17476/mcp?run=q1' } });
+    // F's run tag becomes the recorded walk's runId: the strong tier's walks stay apart from the small tier's
+    expect(strongRunId('instance_id_1')).toBe('eval-strong-F.instance_id_1');
+    expect(JSON.parse(mcpConfigFor('F', strongRunId('q1'))).mcpServers.ferrata.url).toBe('http://127.0.0.1:17476/mcp?run=eval-strong-F.q1');
     // the committed templates are what the arms load
     expect(readFileSync(join(evalRoot, 'mcp', 'relate.json'), 'utf8')).toContain('{run}');
     expect(readFileSync(join(evalRoot, 'mcp', 'ferrata.json'), 'utf8')).toContain('{run}');
