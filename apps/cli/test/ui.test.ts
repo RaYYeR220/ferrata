@@ -72,6 +72,9 @@ describe('ui server', () => {
       'MATCH (n) CALL { WITH n CREATE (:X) } RETURN n',
       'MATCH (n:Entity) WITH n LIMIT 1 SET n.x = 1',
       'CALL db.create.setNodeVectorProperty',
+      'CALL/**/db.create.setNodeVectorProperty',
+      "CALL/*x*/db.create.setNodeVectorProperty(n, 'k', [1.0])",
+      'call\n// c\n db.create.x',
     ]) {
       const r = await raw(ui.port, 'POST', '/query', { cypher });
       expect(r.status, cypher).toBe(403);

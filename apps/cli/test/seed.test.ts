@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Cursor, loadCatalog, type Engine } from '@ferrata/core';
 import { openNative } from '@ferrata/engine-native';
 import { openFixture } from '../../../packages/core/test/fixture/open';
-import { exportSeed, SeedCapError, SeedStoryError, selectSlice, storyWalk, type StoryPins } from '../src/commands/seed';
+import { exportSeed, SEED_EPOCH, SeedCapError, SeedStoryError, selectSlice, storyWalk, type StoryPins } from '../src/commands/seed';
 
 const REPO = fileURLToPath(new URL('../../../', import.meta.url));
 const SLICE_STORE = join(REPO, 'stores', 'offshoreleaks-slice');
@@ -146,12 +146,14 @@ describe('seed slice', () => {
     expect(io.rows).toEqual([{ c: 16 }]);
     await slice.close();
 
-    // Re-running replaces the seed files; only the catalog's build time differs.
+    // The shipped catalog is dated from the source (the fixture has no catalog: the epoch), not the clock.
+    expect(manifest.slice.catalogBuiltAt).toBe(SEED_EPOCH);
+    const bytes = () => Object.fromEntries(readdirSync(out).map((f) => [f, readFileSync(join(out, f)).toString('base64')]));
+    const first = bytes();
+    // Re-running replaces the seed files with the same bytes, catalog included.
     const again = await exportSeed({ ...quiet, engine: fixture, out, sliceStore: null, top: 3 });
     expect(again.nodes).toBe(r.nodes);
-    expect(JSON.parse(readFileSync(join(out, 'manifest.json'), 'utf8')).files.filter((f: { path: string }) => !/ferratacatalog/.test(f.path))).toEqual(
-      manifest.files.filter((f: { path: string }) => !/ferratacatalog/.test(f.path)),
-    );
+    expect(bytes()).toEqual(first);
   });
 
   it.skipIf(!hasSlice)('the committed slice store answers the canonical walk with 612 and keeps the officers of the story', async () => {

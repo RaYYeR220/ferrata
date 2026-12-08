@@ -39,6 +39,8 @@ export const SEED_TOP = 300;
 export const SEED_MAX_NODES = 120_000;
 export const SEED_MAX_GZ_BYTES = 15_000_000;
 export const SLICE_MAX_STORE_BYTES = 20_000_000;
+/** The slice catalog's builtAt when the source store has no catalog to take it from. */
+export const SEED_EPOCH = '1970-01-01T00:00:00.000Z';
 /** Room kept under the node cap for the catalog nodes the seed carries (about 150 on the full slice). */
 const CATALOG_RESERVE = 500;
 
@@ -453,6 +455,7 @@ export async function exportSeed(o: SeedOptions = {}): Promise<SeedReport> {
     if (owned) log(`opened the source store read-only in ${secs(tOpen - t0)}`);
 
     const size = await sourceSize(source);
+    const catalogBuiltAt = (await loadCatalog(source))?.builtAt ?? SEED_EPOCH;
     const sel = await selectSlice(source, { top: topN, maxNodes: maxNodes - CATALOG_RESERVE, story });
     const tSelect = performance.now();
     const c = sel.counts;
@@ -481,7 +484,8 @@ export async function exportSeed(o: SeedOptions = {}): Promise<SeedReport> {
       const r = reader(parts);
       const { named } = await loadSeed(mem, r.manifest, r.read);
       await prepareSeeded(mem, { named, ledgerSchema: ensureLedgerSchema });
-      await writeCatalog(mem, await buildCatalog(mem));
+      // builtAt from the source store's catalog, not the clock: the same store gives byte-identical seed files.
+      await writeCatalog(mem, { ...(await buildCatalog(mem)), builtAt: catalogBuiltAt });
       if (storySource) {
         storySlice = await storyWalk(mem, story.intermediaries[0]);
         if (!sameStory(storySource, storySlice)) {
@@ -507,6 +511,7 @@ export async function exportSeed(o: SeedOptions = {}): Promise<SeedReport> {
           rule: SLICE_RULE,
           maxNodes,
           counts: { ...c, ledgerNodes: sel.ledgerNodes, catalogNodes: catalogParts.nodes.reduce((s, n) => s + n.rows.length, 0) },
+          catalogBuiltAt,
           story: sel.story,
           topConsidered: topN,
           top: sel.top.map((t) => ({ nodeId: t.nodeId, degree: t.degree })),

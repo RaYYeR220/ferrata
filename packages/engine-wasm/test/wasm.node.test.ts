@@ -9,7 +9,7 @@ import { initSync } from '@relate/relate-wasm';
 import { buildCatalog, Cursor, loadCatalog, recordWalk, writeCatalog, type Engine } from '@ferrata/core';
 import { openFixture } from '../../core/test/fixture/open';
 import { bootSeed, createHost, type FromWorker } from '../src/worker';
-import { encodeSeed, exportSeedParts, openWasm, QueryTimeoutError, type BootProgress, type SeedManifest, type WorkerLike } from '../src/index';
+import { encodeSeed, exportSeedParts, openWasm, QueryTimeoutError, writeRefusal, type BootProgress, type SeedManifest, type WorkerLike } from '../src/index';
 
 const require = createRequire(import.meta.url);
 const dirs: string[] = [];
@@ -64,6 +64,39 @@ const canonicalCount = async (engine: Engine) => {
   return Number(Object.values(a.result.rows[0] ?? {})[0]);
 };
 
+describe('write guard', () => {
+  it('sees writes through comments, quoted names and odd spacing', () => {
+    for (const cypher of [
+      'CALL/**/db.create.setNodeVectorProperty',
+      "CALL/*x*/db.create.setNodeVectorProperty(n, 'k', [1.0])",
+      'call\n// c\n db.create.x',
+      'CALL `db`.`create`.setNodeVectorProperty',
+      'CALL db . create . x',
+      'MATCH (n) /* c */ DETACH/**/DELETE n',
+      'LOAD/**/CSV FROM $u AS r RETURN r',
+      'MATCH (n) WITH n RETURN db.create.x(n)',
+      'CALL dbms.setConfigValue',
+      'CALL db.index.fulltext.createNodeIndex',
+    ]) {
+      expect(writeRefusal(cypher), cypher).not.toBeNull();
+    }
+  });
+
+  it('lets reads through, write words in literals, names and comments included', () => {
+    for (const cypher of [
+      "MATCH (n:`Entity`) WHERE n.`name` = 'CREATE (x)' RETURN n.`status` AS s",
+      'MATCH (n) // CREATE (x)\nRETURN count(n) AS c',
+      'MATCH (n) /* DELETE n */ RETURN n.set AS s',
+      'CALL db.labels() YIELD label RETURN label',
+      'CALL db.schema.nodeTypeProperties() YIELD nodeType RETURN nodeType',
+      'MATCH (a:Address) RETURN a.address AS address, count(*) AS settings',
+      "MATCH (n) WHERE n.name STARTS WITH \"LOAD CSV\" RETURN n",
+    ]) {
+      expect(writeRefusal(cypher), cypher).toBeNull();
+    }
+  });
+});
+
 describe('wasm engine', () => {
   it('wasm engine loads seed and finds namesakes', async () => {
     const progress: BootProgress[] = [];
@@ -104,6 +137,7 @@ describe('wasm engine', () => {
     await expect(engine.query('CALL { CREATE (:Entity) } RETURN 1')).rejects.toThrow(/read-only/);
     await expect(engine.query("LOAD CSV FROM 'file:///etc/passwd' AS r RETURN r")).rejects.toThrow(/LOAD CSV/);
     await expect(engine.query('CALL db.create.setNodeVectorProperty')).rejects.toThrow(/read-only/);
+    await expect(engine.query('CALL/**/db.create.setNodeVectorProperty')).rejects.toThrow(/read-only/);
     // A write keyword inside a string literal is only a value.
     expect((await engine.query('MATCH (n:Entity) WHERE n.name = $n RETURN count(n) AS c', { n: 'CREATE' })).rows).toEqual([{ c: 0 }]);
     await engine.close();
