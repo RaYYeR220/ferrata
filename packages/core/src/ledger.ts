@@ -1,3 +1,4 @@
+import { EXCLUDED_LABELS } from './catalog';
 import type { Engine } from './engine';
 import type { Pattern } from './pattern';
 import type { StepRecord } from './cursor';
@@ -28,7 +29,6 @@ export interface WalkRecord {
 // A step's focus node plus up to 5 sampled frontier nodes.
 const MAX_SAW = 6;
 const MAX_ANSWER = 25;
-const LEDGER_LABELS = new Set(['Walk', 'Step', 'Route']);
 
 const DDL = [
   'CREATE CONSTRAINT walk_id IF NOT EXISTS FOR (w:Walk) REQUIRE w.id IS UNIQUE',
@@ -72,9 +72,10 @@ function routeIdOf(str: string): string {
 
 const ident = (n: string) => (/^[A-Za-z_][A-Za-z0-9_]*$/.test(n) ? n : '`' + n.replace(/`/g, '``') + '`');
 
+/** Every label but Ferrata's own (catalog and ledger), so SAW never links a catalog or ledger node. */
 async function dataLabels(engine: Engine): Promise<string[]> {
   const r = await engine.query('CALL db.labels() YIELD label RETURN label');
-  return r.rows.map((x) => String(x.label)).filter((l) => !LEDGER_LABELS.has(l));
+  return r.rows.map((x) => String(x.label)).filter((l) => !EXCLUDED_LABELS.has(l));
 }
 
 const uniqueInts = (xs: unknown[], max: number): number[] => {

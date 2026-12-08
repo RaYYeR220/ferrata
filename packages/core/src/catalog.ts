@@ -29,7 +29,7 @@ export interface CatalogSample {
 export const CATALOG_SAMPLES = 5;
 
 /** Labels that belong to Ferrata itself (catalog, walk ledger); never part of the catalog. */
-const EXCLUDED_LABELS = new Set(['FerrataCatalog', 'FLabel', 'FRelType', 'FProp', 'Walk', 'Step', 'Route']);
+export const EXCLUDED_LABELS: ReadonlySet<string> = new Set(['FerrataCatalog', 'FLabel', 'FRelType', 'FProp', 'Walk', 'Step', 'Route']);
 const DATE_RE = /^\d{2}-[A-Z]{3}-\d{4}$/;
 const SAMPLE = 200;
 const EXAMPLES = 5;

@@ -1,6 +1,6 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import {
-  confirmWalk, embed, ensureLedgerSchema, recallRoutes, recordWalk, routeSignature, compile,
+  buildCatalog, confirmWalk, embed, ensureLedgerSchema, recallRoutes, recordWalk, routeSignature, compile, writeCatalog,
   type Engine, type Pattern, type StepRecord, type WalkRecord,
 } from '@ferrata/core';
 import { openFixture } from './fixture/open';
@@ -93,7 +93,7 @@ describe('ledger', () => {
     log.length = 0;
     await recordWalk(counting, walk({ goal: 'ids' }), undefined, { labels: ['Intermediary', 'Entity'] });
     expect(log.filter((q) => q.includes(':SAW'))).toHaveLength(2);
-    expect(log.some((q) => /MATCH (d)/.test(q))).toBe(false);
+    expect(log.some((q) => /MATCH \(d\)/.test(q))).toBe(false);
   }, 60000);
 
   it('confirmWalk on an unknown id returns false', async () => {
@@ -125,5 +125,19 @@ describe('ledger', () => {
     expect(await count('MATCH (r:Route) RETURN count(r) AS n')).toBe(1);
     const row = (await engine.query('MATCH (r:Route {id: $id}) RETURN r.uses AS u, r.wins AS w', { id: r.routeId })).rows[0]!;
     expect([Number(row.u), Number(row.w)]).toEqual([2, 2]);
+  }, 60000);
+
+  it('resolves SAW and answers on data labels only, never catalog or ledger labels', async () => {
+    await writeCatalog(engine, await buildCatalog(engine));
+    const log: string[] = [];
+    const counting: Engine = { ...engine, query: (c, p) => (log.push(c), engine.query(c, p)) };
+    counting.transaction = (fn) => engine.transaction!(() => fn(counting));
+    await recordWalk(counting, walk({ goal: 'labels' }));
+    const lookups = log.filter((q) => q.includes(':SAW') || q.includes(':ANSWERED_WITH'));
+    expect(lookups.length).toBeGreaterThan(0);
+    for (const l of ['FerrataCatalog', 'FLabel', 'FRelType', 'FProp', 'Walk', 'Step', 'Route']) {
+      expect(lookups.some((q) => q.includes(`MATCH (n:${l})`))).toBe(false);
+    }
+    expect(lookups.some((q) => q.includes('MATCH (n:Intermediary)'))).toBe(true);
   }, 60000);
 });
