@@ -5,7 +5,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { extname, join, resolve, sep } from 'node:path';
-import { confirmWalk, embed, ensureLedgerSchema, EXCLUDED_LABELS, loadCatalog, prepareNames, recordWalk, type Engine, type WalkRecord } from '@ferrata/core';
+import { confirmWalk, embed, ensureLedgerSchema, EXCLUDED_LABELS, loadCatalog, prepareNames, recordWalk, type Catalog, type Engine, type WalkRecord } from '@ferrata/core';
 import { openNative } from '@ferrata/engine-native';
 import { writeRefusal } from '@ferrata/engine-wasm';
 import { repoRoot } from './repo';
@@ -142,13 +142,12 @@ const count = async (engine: Engine, cypher: string) => Number((await engine.que
  * Data totals: every node less the catalog's and the ledger's own (catalog label counts would count an
  * Intermediary:Officer node twice), and the catalog's relationship total (all relationships without one).
  */
-async function dataSize(engine: Engine): Promise<{ nodes: number; rels: number }> {
+async function dataSize(engine: Engine, cat: Catalog | null): Promise<{ nodes: number; rels: number }> {
   let nodes = await count(engine, 'MATCH (n) RETURN count(n) AS c');
   const labels = (await engine.query('CALL db.labels() YIELD label RETURN label')).rows.map((r) => String(r.label));
   for (const l of labels.filter((x) => EXCLUDED_LABELS.has(x))) {
     nodes -= await count(engine, `MATCH (n:\`${l.replace(/`/g, '``')}\`) RETURN count(n) AS c`);
   }
-  const cat = await loadCatalog(engine);
   const rels = cat ? cat.relTypes.reduce((s, r) => s + r.count, 0) : await count(engine, 'MATCH ()-[r]->() RETURN count(r) AS c');
   return { nodes, rels };
 }
@@ -195,11 +194,11 @@ export async function startUi(o: UiOptions = {}): Promise<UiServer> {
   }
   const slice = o.engine ? null : sliceInfo(store);
   const mode = o.mode ?? (slice ? 'slice' : 'full');
-  const size = await dataSize(engine);
+  const catalog = await loadCatalog(engine);
+  const size = await dataSize(engine, catalog);
   const banner = mode === 'slice' && slice?.banner ? slice.banner : `${mode === 'slice' ? 'slice' : 'full graph'} · ${size.nodes.toLocaleString('en-US')} nodes`;
   const meta = { mode, ...size, record, banner };
   // Name resolution for the page: built once here, so the page never pulls every name over /query.
-  const catalog = await loadCatalog(engine);
   const nameLabels = catalog
     ? catalog.labels.map((l) => ({ name: l.name }))
     : (await engine.query('CALL db.labels() YIELD label RETURN label')).rows.map((r) => String(r.label)).filter((l) => !EXCLUDED_LABELS.has(l)).map((name) => ({ name }));

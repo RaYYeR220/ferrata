@@ -18,35 +18,32 @@ export interface RouteRow {
 
 const num = (v: unknown) => (typeof v === 'bigint' ? Number(v) : Number(v ?? 0));
 
+/** Routes in this store's ledger; none in a store without one. A failed read throws. */
 async function readRoutes(engine: Engine): Promise<RouteRow[]> {
-  try {
-    const r = await engine.query(
-      `MATCH (r:Route)
+  const r = await engine.query(
+    `MATCH (r:Route)
 RETURN r.id AS id, r.signature AS signature, r.template AS template, r.goal AS goal, r.uses AS uses, r.wins AS wins, r.steps AS steps
 ORDER BY wins DESC, uses DESC
 LIMIT 200`,
-    );
-    return r.rows.map((x) => {
-      let steps: RouteRow['steps'] = [];
-      try {
-        const v = JSON.parse(String(x.steps ?? '[]'));
-        if (Array.isArray(v)) steps = v;
-      } catch {
-        /* a route without readable steps still shows */
-      }
-      return {
-        id: String(x.id),
-        signature: String(x.signature),
-        template: String(x.template ?? ''),
-        goal: String(x.goal ?? ''),
-        uses: num(x.uses),
-        wins: num(x.wins),
-        steps,
-      };
-    });
-  } catch {
-    return [];
-  }
+  );
+  return r.rows.map((x) => {
+    let steps: RouteRow['steps'] = [];
+    try {
+      const v = JSON.parse(String(x.steps ?? '[]'));
+      if (Array.isArray(v)) steps = v;
+    } catch {
+      /* a route without readable steps still shows */
+    }
+    return {
+      id: String(x.id),
+      signature: String(x.signature),
+      template: String(x.template ?? ''),
+      goal: String(x.goal ?? ''),
+      uses: num(x.uses),
+      wins: num(x.wins),
+      steps,
+    };
+  });
 }
 
 /** Steps after the route's own start (find/start/focus): the part that carries over to another node. */
@@ -69,8 +66,10 @@ export function Routes({
 }) {
   const [routes, setRoutes] = useState<RouteRow[] | null>(null);
   const [sel, setSel] = useState<RouteRow | null>(null);
+  const [error, setError] = useState<string | null>(null);
   useEffect(() => {
-    if (engine) readRoutes(engine).then(setRoutes);
+    if (!engine) return;
+    readRoutes(engine).then(setRoutes, (e: unknown) => setError(e instanceof Error ? e.message : String(e)));
   }, [engine]);
   return (
     <>
@@ -78,7 +77,12 @@ export function Routes({
         <div className="pane-inner">
           <span className="pane-label">Routes in this store</span>
           {!engine && <p className="muted small">Routes are read from the store once the engine is up.</p>}
-          {engine && routes === null && <p className="muted small">Reading routes…</p>}
+          {engine && routes === null && !error && <p className="muted small">Reading routes…</p>}
+          {error && (
+            <p className="error small" role="alert" data-testid="routes-error">
+              Routes could not be read: {error}
+            </p>
+          )}
           {routes?.length === 0 && (
             <p className="muted small">
               No routes yet. A walk that answers becomes a route when it is recorded (`ferrata ui --record`, or the eval's train pass).

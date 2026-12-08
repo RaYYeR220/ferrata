@@ -14,6 +14,6 @@
       "@ferrata/engine-wasm": ["packages/engine-wasm/dist/index.d.ts"]
     }
   },
-  "include": ["src"],
+  "include": ["src", "test"],
   "exclude": ["dist", "node_modules"]
 }

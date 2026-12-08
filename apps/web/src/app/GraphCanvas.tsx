@@ -54,14 +54,12 @@ export function GraphCanvas({ frames, menu, onStep, busy }: { frames: Frame[]; m
   const size = menu.at.size;
   const fan =
     size > 1
-      ? menu.samples
-          .slice(0, 7)
-          .map((s) => ({
-            key: `n${s.nodeId}`,
-            text: clip(s.name ?? `node ${s.nodeId}`, 24),
-            n: s.degree,
-            step: ['focus', { nodeId: s.nodeId }] as const,
-          }))
+      ? menu.samples.slice(0, 7).map((s) => ({
+          key: `n${s.nodeId}`,
+          text: clip(s.name ?? `node ${s.nodeId}`, 24),
+          n: s.degree,
+          step: ['focus', { nodeId: s.nodeId }] as const,
+        }))
       : menu.hops.slice(0, 7).map((h) => ({
           key: `h${h.type}${h.dir}${h.label}`,
           text: `${h.dir === 'out' ? '→' : '←'} ${h.type} ${h.label}`,

@@ -190,7 +190,14 @@ export class WalkSession {
 
   async find(text: string, label?: string, limit = 10): Promise<FindResult> {
     const remote = this.ctx.remote;
-    if (remote) await remote.prefetch(text, label, Math.min(200, limit * 2)).catch(() => undefined);
+    // Only when the cursor will search (it refuses bad text or labels itself). A failed name search throws here:
+    // the empty cache it would leave reads as "no node has these words", which would be false.
+    const searches =
+      typeof text === 'string' &&
+      text.trim() !== '' &&
+      text.length <= 500 &&
+      (label == null || this.ctx.catalog.labels.some((l) => l.name === label));
+    if (remote && searches) await remote.prefetch(text, label, Math.min(200, limit * 2));
     const r = await this.cursor.find(text, label, limit);
     if (r.ok && remote && r.namesakeTotal !== undefined) {
       const total = remote.namesakeTotal(text, label);

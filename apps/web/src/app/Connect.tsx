@@ -12,12 +12,14 @@ export interface ConnectState {
   paths: { nodes: FindHit[]; rels: string[] }[] | null;
   truncated: boolean;
   error: string | null;
-  open: Record<number, Menu | 'loading'>;
+  /** Expanded nodes: their menu, 'loading', or why it could not be read. */
+  open: Record<number, Menu | 'loading' | { error: string }>;
 }
 
 export const newConnectState = (): ConnectState => ({ from: null, to: null, paths: null, truncated: false, error: null, open: {} });
 
 const MAX_HOPS = 6;
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 function Picker({
   ctx,
@@ -35,13 +37,22 @@ function Picker({
   const [text, setText] = useState('');
   const [hits, setHits] = useState<FindHit[] | null>(null);
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const search = async (e: FormEvent) => {
     e.preventDefault();
     if (!ctx || !text.trim()) return;
     setBusy(true);
+    setError(null);
     try {
       const r = await new WalkSession(ctx).find(text, undefined, 8);
-      setHits(r.ok ? r.hits : []);
+      if (r.ok) setHits(r.hits);
+      else {
+        setHits(null);
+        setError(r.refusal.message);
+      }
+    } catch (err) {
+      setHits(null);
+      setError(`the search did not run: ${message(err)}`);
     } finally {
       setBusy(false);
     }
@@ -61,7 +72,14 @@ function Picker({
       ) : (
         <>
           <form className="search-row" onSubmit={search}>
-            <input data-testid={`${testid}-input`} value={text} onChange={(e) => setText(e.target.value)} placeholder="a name" disabled={!ctx} />
+            <input
+              data-testid={`${testid}-input`}
+              aria-label={`${title}: a name`}
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              placeholder="a name"
+              disabled={!ctx}
+            />
             <button type="submit" className="btn" disabled={!ctx || busy}>
               {busy ? '…' : 'Find'}
             </button>
@@ -78,6 +96,11 @@ function Picker({
               </span>
             </button>
           ))}
+          {error && (
+            <p className="error small" role="alert">
+              {error}
+            </p>
+          )}
           {hits?.length === 0 && <p className="muted small">No node has these words in its name.</p>}
         </>
       )}
@@ -129,9 +152,12 @@ export function Connect({
     }
     state.open[nodeId] = 'loading';
     onChange();
-    const r = await new WalkSession(ctx).step('focus', { nodeId });
-    if (r.ok && 'menu' in r) state.open[nodeId] = r.menu;
-    else delete state.open[nodeId];
+    try {
+      const r = await new WalkSession(ctx).step('focus', { nodeId });
+      state.open[nodeId] = r.ok && 'menu' in r ? r.menu : { error: r.ok ? 'no menu here' : r.refusal.message };
+    } catch (e) {
+      state.open[nodeId] = { error: message(e) };
+    }
     onChange();
   };
 
@@ -139,6 +165,7 @@ export function Connect({
   const walkPath = async (path: { nodes: FindHit[]; rels: string[] }) => {
     if (!ctx) return;
     setBusy(true);
+    state.error = null;
     try {
       const s = new WalkSession(ctx, `${path.nodes[0]!.name} ↔ ${path.nodes.at(-1)!.name}`);
       let r = await s.step('focus', { nodeId: path.nodes[0]!.nodeId });
@@ -151,8 +178,11 @@ export function Connect({
         if (r.ok) r = await s.step('focus', { nodeId: next.nodeId });
       }
       onWalk(s);
+    } catch (e) {
+      state.error = `the path could not be walked: ${message(e)}`;
     } finally {
       setBusy(false);
+      onChange();
     }
   };
 
@@ -220,6 +250,8 @@ export function Connect({
                         <span className="pane-label">{clip(n.name, 40)} · ways on</span>
                         {m === 'loading' ? (
                           <p className="muted small">reading its menu…</p>
+                        ) : 'error' in m ? (
+                          <p className="error small">Its menu could not be read: {m.error}</p>
                         ) : (
                           m.hops.map((h) => (
                             <span key={`${h.type}${h.dir}${h.label}`} className="chip quiet">

@@ -17,6 +17,8 @@ interface Props {
   onSearch: (text: string, label?: string) => void;
   onPick: (hit: FindHit) => void;
   onStart: (label: string) => void;
+  /** The search itself failed (not: nothing matched). */
+  error?: string | null;
 }
 
 /** Where a node is: a country, or a jurisdiction. */
@@ -26,7 +28,7 @@ function place(h: FindHit): string | null {
   return v === undefined ? null : String(v);
 }
 
-export function Search({ catalog, ready, busy, hits, query, log, goal, onGoal, onSearch, onPick, onStart }: Props) {
+export function Search({ catalog, ready, busy, hits, query, log, goal, onGoal, onSearch, onPick, onStart, error }: Props) {
   const [text, setText] = useState(query);
   const [label, setLabel] = useState('');
   const submit = (e: FormEvent) => {
@@ -67,6 +69,11 @@ export function Search({ catalog, ready, busy, hits, query, log, goal, onGoal, o
         </button>
       </form>
 
+      {error && (
+        <p className="error small" role="alert" data-testid="search-error">
+          The search did not run: {error}
+        </p>
+      )}
       {hits && !hits.ok && <p className="error small">{hits.refusal.message}</p>}
       {hits?.ok && (
         <div className="hits" data-testid="hits">

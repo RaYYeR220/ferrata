@@ -16,6 +16,7 @@ import { Search } from './Search';
 import { newReplayState, Replays } from './Replays';
 import { Connect, newConnectState } from './Connect';
 import { portable, Routes, type RouteRow } from './Routes';
+import { ErrorBoundary } from './ErrorBoundary';
 
 type Tab = 'walk' | 'connect' | 'replays' | 'routes' | 'eval';
 const TABS: { id: Tab; label: string }[] = [
@@ -122,6 +123,7 @@ export function Workbench() {
   const [goal, setGoal] = useState('');
   const [refusedTotal, setRefusedTotal] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [searchError, setSearchError] = useState<string | null>(null);
   const [saved, setSaved] = useState<Saved | null>(null);
   const replay = useRef(newReplayState());
   const connect = useRef(newConnectState());
@@ -233,7 +235,14 @@ export function Workbench() {
         if (!ctx) return;
         const s = new WalkSession(ctx, goal);
         search.current = { session: s, text, label };
-        await s.find(text, label, 12);
+        setSearchError(null);
+        try {
+          await s.find(text, label, 12);
+        } catch (e) {
+          // Not "no node has these words": the search itself failed, so say that.
+          s.hits = null;
+          setSearchError(message(e));
+        }
       },
       () => search.current.session,
     );
@@ -450,21 +459,34 @@ export function Workbench() {
         </span>
       </header>
 
+      {boot.status === 'failed' && (
+        <div className="boot-failed" role="alert" data-testid="boot-failed">
+          <span>
+            The engine did not start{boot.mode === 'wasm' ? ' (Relate WASM, in this tab)' : boot.mode === 'http' ? ' (ferrata ui)' : ''}: {boot.error}
+          </span>
+          <button type="button" className="btn" onClick={() => window.location.reload()}>
+            Reload
+          </button>
+        </div>
+      )}
+
       {tab === 'eval' ? (
         <main className="main full">
-          <Scoreboard
-            data={results}
-            error={resultsError}
-            onOpenWalk={(qid) => {
-              const it = evalWalks?.find((w) => w.questionId === qid && w.method === 'F');
-              if (it) {
-                replay.current.selected = it;
-                replay.current.session = null;
-                replay.current.snap = null;
-              }
-              setTab('replays');
-            }}
-          />
+          <ErrorBoundary what="the scoreboard">
+            <Scoreboard
+              data={results}
+              error={resultsError}
+              onOpenWalk={(qid) => {
+                const it = evalWalks?.find((w) => w.questionId === qid && w.method === 'F');
+                if (it) {
+                  replay.current.selected = it;
+                  replay.current.session = null;
+                  replay.current.snap = null;
+                }
+                setTab('replays');
+              }}
+            />
+          </ErrorBoundary>
         </main>
       ) : (
         <main className="main">
@@ -483,13 +505,14 @@ export function Workbench() {
                   onSearch={onSearch}
                   onPick={onPick}
                   onStart={onStart}
+                  error={searchError}
                 />
               </aside>
               <section className="centre pane" aria-busy={busy}>
                 {!ready ? (
                   <BootPanel boot={boot} />
                 ) : (
-                  <>
+                  <ErrorBoundary what="the walk" onReset={() => s && (s.refused = null)}>
                     <GraphCanvas frames={s?.frames ?? []} menu={s?.menu ?? null} onStep={onStep} busy={busy} />
                     <MenuPanel
                       catalog={catalog!}
@@ -500,14 +523,26 @@ export function Workbench() {
                       onStep={onStep}
                       onBack={onBack}
                     />
-                  </>
+                  </ErrorBoundary>
                 )}
               </section>
             </>
           )}
-          {tab === 'replays' && <Replays ctx={ctx} catalog={catalog} evalWalks={evalWalks} state={replay.current} onChange={bump} />}
-          {tab === 'connect' && <Connect ctx={ctx} state={connect.current} onChange={bump} onWalk={(w) => (newWalk(w), setTab('walk'), bump())} />}
-          {tab === 'routes' && <Routes engine={ctx?.engine ?? null} canApply={!!s?.pattern} onWalk={walkRoute} onApply={applyRoute} />}
+          {tab === 'replays' && (
+            <ErrorBoundary what="this replay" onReset={() => (replay.current = newReplayState())}>
+              <Replays ctx={ctx} catalog={catalog} evalWalks={evalWalks} state={replay.current} onChange={bump} />
+            </ErrorBoundary>
+          )}
+          {tab === 'connect' && (
+            <ErrorBoundary what="Connect" onReset={() => (connect.current = newConnectState())}>
+              <Connect ctx={ctx} state={connect.current} onChange={bump} onWalk={(w) => (newWalk(w), setTab('walk'), bump())} />
+            </ErrorBoundary>
+          )}
+          {tab === 'routes' && (
+            <ErrorBoundary what="Routes">
+              <Routes engine={ctx?.engine ?? null} canApply={!!s?.pattern} onWalk={walkRoute} onApply={applyRoute} />
+            </ErrorBoundary>
+          )}
           <aside className="right pane">{right}</aside>
         </main>
       )}
@@ -524,7 +559,9 @@ export function Workbench() {
           </button>
           {drawer && (
             <div className="drawer-body">
-              <Scoreboard data={results} error={resultsError} />
+              <ErrorBoundary what="the scoreboard">
+                <Scoreboard data={results} error={resultsError} />
+              </ErrorBoundary>
             </div>
           )}
         </section>
@@ -537,7 +574,7 @@ export function Workbench() {
         </p>
         <p className="muted">
           Data: ICIJ Offshore Leaks Database (ODbL; contents CC BY-SA). Questions: Neo4j text2cypher-2025v1 (Apache-2.0). Engine: Relate 1.5.0,{' '}
-          {info?.mode === 'wasm' ? 'in this tab' : 'behind ferrata ui'}.
+          {boot.mode === 'wasm' ? 'WASM, in this tab' : boot.mode === 'http' ? 'native, behind ferrata ui' : 'starting'}.
         </p>
       </footer>
     </div>

@@ -55,10 +55,17 @@ button:disabled {
 /* ------------------------------------------------------------------ frame */
 
 .app {
-  display: grid;
-  grid-template-rows: var(--h-top) minmax(0, 1fr) auto auto;
+  display: flex;
+  flex-direction: column;
   height: 100vh;
   min-height: 560px;
+}
+.app > .top {
+  flex: none;
+  height: var(--h-top);
+}
+.app > .main {
+  flex: 1 1 auto;
 }
 .top {
   display: flex;
@@ -233,10 +240,22 @@ select {
   font-size: var(--fs-sm);
   min-width: 0;
 }
-input:focus,
-select:focus {
-  border-color: var(--c-fg);
-  outline: none;
+input:focus-visible,
+select:focus-visible {
+  border-color: var(--c-accent);
+  outline: 2px solid var(--c-accent);
+  outline-offset: 1px;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
 }
 .chip {
   display: inline-flex;
@@ -1361,6 +1380,20 @@ button.chip:hover:not(:disabled) {
   overflow: auto;
   padding: 0 var(--s4) var(--s4);
 }
+.boot-failed {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  padding: var(--s2) var(--s4);
+  background: var(--c-refuse-soft);
+  border-bottom: var(--hair) solid var(--c-refuse);
+  color: var(--c-refuse);
+  font-size: var(--fs-sm);
+}
+.pane-error {
+  grid-column: 1 / 3;
+  padding: var(--s5);
+}
 .foot {
   border-top: var(--hair) solid var(--c-hairline);
   padding: 6px var(--s4);
@@ -1394,7 +1427,7 @@ button.chip:hover:not(:disabled) {
     display: block;
     height: auto;
   }
-  .top {
+  .app > .top {
     flex-wrap: wrap;
     height: auto;
     padding: var(--s2) var(--s3);

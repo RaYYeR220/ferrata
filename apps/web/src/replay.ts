@@ -66,22 +66,17 @@ const parse = (v: unknown) => {
   }
 };
 
-/** Walks recorded in this store's ledger, newest first. A store without a ledger has none. */
+/** Walks recorded in this store's ledger, newest first. A store without a ledger has none; a failed read throws. */
 export async function ledgerWalks(engine: Engine): Promise<ReplayItem[]> {
-  let rows: Record<string, unknown>[] = [];
-  try {
-    rows = (
-      await engine.query(
-        `MATCH (w:Walk)
+  const rows = (
+    await engine.query(
+      `MATCH (w:Walk)
 RETURN w.id AS id, w.goal AS goal, w.method AS method, w.model AS model, w.questionId AS questionId, w.outcome AS outcome,
        w.steps AS steps, w.startedAt AS startedAt, w.cypher AS cypher, w.confirmed AS confirmed
 ORDER BY startedAt DESC
 LIMIT 200`,
-      )
-    ).rows;
-  } catch {
-    return [];
-  }
+    )
+  ).rows;
   return rows.map((r) => ({
     id: String(r.id),
     source: 'ledger' as const,

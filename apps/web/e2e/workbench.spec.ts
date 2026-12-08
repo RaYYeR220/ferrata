@@ -9,6 +9,8 @@ const CANONICAL =
   'RETURN count(e1) AS count_e1';
 
 const size = (page: Page) => page.getByTestId('frontier-size');
+/** The exact statement, line breaks included (toHaveText would collapse whitespace). */
+const cypherIs = (page: Page, text: string) => expect.poll(() => page.getByTestId('cypher').textContent()).toBe(text);
 
 test('walk the story, see a refusal with its fix-it, replay the walk', async ({ page }) => {
   const errors: string[] = [];
@@ -37,8 +39,17 @@ test('walk the story, see a refusal with its fix-it, replay the walk', async ({ 
   await page.locator('[data-testid="facet-value"][data-key="status"][data-value="Shelf company"]').click();
   await expect(size(page)).toHaveText('612');
 
-  // The compiled query is the canonical one, and it runs to its count.
-  await expect(page.getByTestId('cypher')).toHaveText(CANONICAL);
+  // The compiled query is the canonical one, with its values as params, and it runs to its count.
+  await cypherIs(page, CANONICAL);
+  for (const [name, value] of [
+    ['p0', "'MOSSACK FONSECA & CO.'"],
+    ['p1', "'Panama'"],
+    ['p2', "'BVI'"],
+    ['p3', "'Shelf company'"],
+  ]) {
+    await expect(page.locator(`[data-testid="param"][data-name="${name}"] dd`)).toHaveText(value!);
+  }
+  await expect(page.getByTestId('param')).toHaveCount(4);
   await page.getByTestId('run').click();
   await expect(page.getByTestId('answer-count')).toHaveText('612');
   await page.locator('.centre').evaluate((e) => (e as HTMLElement).scrollTo(0, 0));
@@ -51,8 +62,8 @@ test('walk the story, see a refusal with its fix-it, replay the walk', async ({ 
   const refusal = page.getByTestId('refusal');
   await expect(refusal).toContainText('British Virgin Islands');
   await expect(refusal.locator('[data-testid="fixit"][data-value="BVI"]')).toBeVisible();
-  await expect(page.getByTestId('cypher')).toHaveText(CANONICAL);
-  await expect(page.getByTestId('refused-count')).toContainText('1');
+  await cypherIs(page, CANONICAL);
+  await expect(page.getByTestId('refused-count')).toHaveText('refused: 1 this session');
   await shoot(page, 'http-1440-refusal');
 
   // Write the walk to the ledger, then replay it from the store, step by step.
@@ -68,11 +79,11 @@ test('walk the story, see a refusal with its fix-it, replay the walk', async ({ 
   await expect(page.getByTestId('replay-pos')).toHaveText('step 1 of 9');
   await expect(page.getByTestId('cypher-empty')).toBeVisible();
   await page.getByTestId('replay-next').click();
-  await expect(page.getByTestId('cypher')).toHaveText('MATCH (i0:Intermediary)\nRETURN count(i0) AS count_i0');
+  await cypherIs(page, 'MATCH (i0:Intermediary)\nRETURN count(i0) AS count_i0');
   await page.getByTestId('replay-next').click();
-  await expect(page.getByTestId('cypher')).toHaveText('MATCH (i0:Intermediary)\nWHERE i0.name = $p0\nRETURN count(i0) AS count_i0');
+  await cypherIs(page, 'MATCH (i0:Intermediary)\nWHERE i0.name = $p0\nRETURN count(i0) AS count_i0');
   await page.getByTestId('replay-end').click();
-  await expect(page.getByTestId('cypher')).toHaveText(CANONICAL);
+  await cypherIs(page, CANONICAL);
   await shoot(page, 'http-1440-replay');
 
   await page.setViewportSize({ width: 390, height: 844 });

@@ -12,11 +12,22 @@ const port = process.argv[2] ?? '7411';
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 process.env.RELATE_TELEMETRY = '0';
 
-// Copies left by earlier runs that were killed before they could clean up.
+// Copies left by runs that were killed before they could clean up (Playwright stops this server with a hard
+// kill on Windows). Each copy is named after the process that made it; only copies whose process is gone are
+// removed, never one another run is still using.
+const alive = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return e.code === 'EPERM';
+  }
+};
 for (const d of readdirSync(tmpdir())) {
-  if (d.startsWith('ferrata-e2e-')) rmSync(join(tmpdir(), d), { recursive: true, force: true, maxRetries: 2 });
+  const m = /^ferrata-e2e-(\d+)-/.exec(d);
+  if (m && !alive(Number(m[1]))) rmSync(join(tmpdir(), d), { recursive: true, force: true, maxRetries: 2 });
 }
-const store = join(mkdtempSync(join(tmpdir(), 'ferrata-e2e-')), 'slice');
+const store = join(mkdtempSync(join(tmpdir(), `ferrata-e2e-${process.pid}-`)), 'slice');
 cpSync(join(root, 'stores', 'offshoreleaks-slice'), store, { recursive: true });
 
 const { main } = await tsImport(pathToFileURL(join(root, 'apps', 'cli', 'src', 'cli.ts')).href, {

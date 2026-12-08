@@ -146,7 +146,7 @@ export function Scoreboard({ data, error, onOpenWalk }: { data: ResultsIndex | n
           return (
             <div key={m.method} className="sb-total" data-testid={`total-${m.method}`}>
               <span className="sb-total-label">
-                <span className={`mark-dot m-${m.method}`} /> {m.title}
+                <span className={`mark-dot m-${m.method}`} aria-hidden="true" /> {m.title}
               </span>
               {run ? (
                 <>
@@ -184,12 +184,13 @@ export function Scoreboard({ data, error, onOpenWalk }: { data: ResultsIndex | n
               {MARKS.map((m) => {
                 const v = runFor(data.runs, m.method, t)?.byQ[q.id];
                 const cls = !v ? 'pend' : v.c === true ? 'ok' : v.c === null ? 'unv' : 'bad';
+                const verdict = !v ? 'pending' : v.c === true ? 'correct' : v.c === null ? 'unverifiable' : (v.r ?? 'wrong');
                 return (
-                  <span
-                    key={m.method}
-                    className={`tile-mark ${cls}`}
-                    title={`${m.title}: ${!v ? 'pending' : v.c === true ? 'correct' : v.c === null ? 'unverifiable' : (v.r ?? 'wrong')}`}
-                  />
+                  <span key={m.method} className={`tile-mark ${cls}`} title={`${m.title}: ${verdict}`}>
+                    <span className="sr-only">
+                      {m.label}: {verdict};
+                    </span>
+                  </span>
                 );
               })}
             </span>
@@ -210,7 +211,7 @@ export function Scoreboard({ data, error, onOpenWalk }: { data: ResultsIndex | n
               const v = runFor(data.runs, m.method, t)?.byQ[openQ.id];
               return (
                 <li key={m.method}>
-                  <span className={`mark-dot m-${m.method}`} /> {m.title}:{' '}
+                  <span className={`mark-dot m-${m.method}`} aria-hidden="true" /> {m.title}:{' '}
                   {!v ? 'pending' : v.c === true ? 'correct' : v.c === null ? 'unverifiable' : `wrong (${v.e ?? v.r ?? 'mismatch'})`}
                   {v && v.v > 0 ? ` · ${v.v} schema violation${v.v === 1 ? '' : 's'}` : ''}
                 </li>

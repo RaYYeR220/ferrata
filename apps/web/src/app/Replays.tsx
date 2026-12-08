@@ -16,9 +16,13 @@ export interface ReplayState {
   session: ReplaySession | null;
   snap: Snapshot | null;
   error: string | null;
+  /** The ledger could not be read (not the same as an empty ledger). */
+  ledgerError: string | null;
 }
 
-export const newReplayState = (): ReplayState => ({ ledger: null, selected: null, session: null, snap: null, error: null });
+export const newReplayState = (): ReplayState => ({ ledger: null, selected: null, session: null, snap: null, error: null, ledgerError: null });
+
+const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 interface Props {
   ctx: WalkContext | null;
@@ -68,22 +72,33 @@ export function Replays({ ctx, catalog, evalWalks, state, onChange }: Props) {
   const [busy, setBusy] = useState(false);
   const engine = ctx?.engine ?? null;
 
-  useEffect(() => {
-    if (!engine || state.ledger) return;
-    ledgerWalks(engine).then((xs) => {
-      state.ledger = xs;
-      onChange();
-    });
-  }, [engine]);
-
-  const refresh = async () => {
+  const readLedger = async () => {
     if (!engine) return;
-    state.ledger = await ledgerWalks(engine);
+    state.ledgerError = null;
+    try {
+      state.ledger = await ledgerWalks(engine);
+    } catch (e) {
+      state.ledger = null;
+      state.ledgerError = message(e);
+    }
     onChange();
   };
 
+  useEffect(() => {
+    if (engine && !state.ledger && !state.ledgerError) readLedger();
+  }, [engine]);
+
   const pick = async (it: ReplayItem) => {
-    if (!ctx || busy) return;
+    if (busy) return;
+    if (!ctx) {
+      // The engine is still loading: show the walk now; the effect below runs it once the engine is up.
+      state.selected = it;
+      state.session = null;
+      state.snap = null;
+      state.error = null;
+      onChange();
+      return;
+    }
     setBusy(true);
     try {
       state.selected = it;
@@ -92,7 +107,7 @@ export function Replays({ ctx, catalog, evalWalks, state, onChange }: Props) {
       state.session = new ReplaySession(ctx, it, steps);
       state.snap = await state.session.to(0);
     } catch (e) {
-      state.error = e instanceof Error ? e.message : String(e);
+      state.error = message(e);
     } finally {
       setBusy(false);
       onChange();
@@ -111,7 +126,7 @@ export function Replays({ ctx, catalog, evalWalks, state, onChange }: Props) {
     try {
       state.snap = await s.to(k);
     } catch (e) {
-      state.error = e instanceof Error ? e.message : String(e);
+      state.error = message(e);
     } finally {
       setBusy(false);
       onChange();
@@ -129,13 +144,18 @@ export function Replays({ ctx, catalog, evalWalks, state, onChange }: Props) {
         <div className="pane-inner">
           <div className="pane-head">
             <span className="pane-label">In this store's ledger</span>
-            <button type="button" className="link" onClick={refresh} disabled={!engine}>
+            <button type="button" className="link" onClick={readLedger} disabled={!engine}>
               refresh
             </button>
           </div>
           <div className="replay-list" data-testid="ledger-walks">
             {!engine && <p className="muted small">Ledger walks are read from the store once the engine is up.</p>}
-            {engine && state.ledger === null && <p className="muted small">Reading the ledger…</p>}
+            {engine && state.ledger === null && !state.ledgerError && <p className="muted small">Reading the ledger…</p>}
+            {state.ledgerError && (
+              <p className="error small" role="alert" data-testid="ledger-error">
+                The ledger could not be read: {state.ledgerError}
+              </p>
+            )}
             {state.ledger?.length === 0 && (
               <p className="muted small">No walks recorded in this store yet. `ferrata ui --record` saves the walks you take here.</p>
             )}
@@ -172,24 +192,56 @@ export function Replays({ ctx, catalog, evalWalks, state, onChange }: Props) {
                     {n0(sel.tokens.in)} tokens in · {n0(sel.tokens.out)} out
                   </span>
                 )}
-                {sel.source === 'eval' && !ctx && <span className="muted">steps replay once the engine is up</span>}
               </p>
             </div>
+            {!ctx && (
+              <p className="replay-now" data-testid="replay-waiting">
+                The engine is still loading; the replay starts when it is up.
+              </p>
+            )}
             {s && (
               <div className="scrubber">
-                <button type="button" className="btn" data-testid="replay-start" disabled={busy || k === 0} onClick={() => go(0)}>
+                <button
+                  type="button"
+                  className="btn"
+                  data-testid="replay-start"
+                  aria-label="First step"
+                  disabled={busy || k === 0}
+                  onClick={() => go(0)}
+                >
                   ⏮
                 </button>
-                <button type="button" className="btn" data-testid="replay-prev" disabled={busy || k === 0} onClick={() => go(k - 1)}>
+                <button
+                  type="button"
+                  className="btn"
+                  data-testid="replay-prev"
+                  aria-label="Previous step"
+                  disabled={busy || k === 0}
+                  onClick={() => go(k - 1)}
+                >
                   ◀ prev
                 </button>
                 <span className="scrub-pos num" data-testid="replay-pos">
                   step {k} of {s.length}
                 </span>
-                <button type="button" className="btn" data-testid="replay-next" disabled={busy || k >= s.length} onClick={() => go(k + 1)}>
+                <button
+                  type="button"
+                  className="btn"
+                  data-testid="replay-next"
+                  aria-label="Next step"
+                  disabled={busy || k >= s.length}
+                  onClick={() => go(k + 1)}
+                >
                   next ▶
                 </button>
-                <button type="button" className="btn" data-testid="replay-end" disabled={busy || k >= s.length} onClick={() => go(s.length)}>
+                <button
+                  type="button"
+                  className="btn"
+                  data-testid="replay-end"
+                  aria-label="Last step"
+                  disabled={busy || k >= s.length}
+                  onClick={() => go(s.length)}
+                >
                   ⏭
                 </button>
                 <input type="range" min={0} max={s.length} value={k} disabled={busy} onChange={(e) => go(Number(e.target.value))} aria-label="Step" />

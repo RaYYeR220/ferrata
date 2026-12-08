@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { lastVar, type Catalog, type HopOption, type Menu, type PropFacet, type Scalar } from '@ferrata/core';
 import type { Attempt, Frame } from '../walk';
+import { fixitCount, fixitsOf } from '../fixits';
 import { clip, n0, showValue } from '../format';
 
 export type StepFn = (op: string, args: Record<string, unknown>) => void;
@@ -54,8 +55,7 @@ export function Breadcrumb({ frames, onBack, busy }: { frames: Frame[]; onBack?:
 
 function RefusalRow({ refused, onStep, busy, readOnly }: { refused: Attempt; onStep?: StepFn; busy: boolean; readOnly?: boolean }) {
   const r = refused.refusal;
-  const fn = refused.op === 'filterRel' ? 'filterRel' : 'filter';
-  const sug = (r.suggestions ?? []).slice(0, 8) as Record<string, unknown>[];
+  const fixits = fixitsOf(r, refused.op);
   const el = useRef<HTMLDivElement>(null);
   // A block body: scrollIntoView returns a Promise in current browsers, which must not become the effect's cleanup.
   useEffect(() => {
@@ -66,74 +66,32 @@ function RefusalRow({ refused, onStep, busy, readOnly }: { refused: Attempt; onS
       <div className="refusal-head">
         <span className="dot" aria-hidden="true" />
         <s className="refusal-step">{refused.text}</s>
-        <span className="refusal-code">refused · {r.code.replace(/_/g, ' ')}</span>
+        <span className="refusal-code">refused · {String(r.code ?? '').replace(/_/g, ' ')}</span>
       </div>
-      <p className="refusal-msg">{r.message}</p>
-      {sug.length > 0 && (
+      <p className="refusal-msg">{String(r.message ?? '')}</p>
+      {fixits.length > 0 && (
         <div className="fixits">
           <span className="fixits-label">Fix-it</span>
-          {sug.map((s, i) => {
-            if ('value' in s && 'key' in s) {
-              const value = s.value as Scalar;
-              return (
-                <button
-                  key={i}
-                  type="button"
-                  className="chip fixit"
-                  data-testid="fixit"
-                  data-value={String(value)}
-                  disabled={busy || readOnly}
-                  onClick={() => onStep?.(fn, { key: s.key, op: '=', value })}
-                >
-                  <span className="mono">
-                    {String(s.key)} = {showValue(value)}
-                  </span>
-                  {typeof s.count === 'number' && <span className="chip-n">{n0(s.count)}</span>}
-                </button>
-              );
-            }
-            if ('type' in s && 'dir' in s) {
-              return (
-                <button
-                  key={i}
-                  type="button"
-                  className="chip fixit"
-                  data-testid="fixit"
-                  data-value={String(s.type)}
-                  disabled={busy || readOnly}
-                  onClick={() => onStep?.('hop', { type: s.type, dir: s.dir, label: s.label })}
-                >
-                  <span className="mono">
-                    {s.dir === 'in' ? '←' : '→'} {String(s.type)} {String(s.label ?? '')}
-                  </span>
-                  {typeof s.nodes === 'number' && <span className="chip-n">{n0(s.nodes)}</span>}
-                </button>
-              );
-            }
-            if ('label' in s && 'count' in s) {
-              return (
-                <button
-                  key={i}
-                  type="button"
-                  className="chip fixit"
-                  data-testid="fixit"
-                  data-value={String(s.label)}
-                  disabled={busy || readOnly}
-                  onClick={() => onStep?.('start', { label: s.label })}
-                >
-                  <span className="mono">{String(s.label)}</span>
-                  <span className="chip-n">{n0(s.count as number)}</span>
-                </button>
-              );
-            }
-            if ('key' in s) {
-              return (
-                <span key={i} className="chip quiet mono" data-testid="fixit" data-value={String(s.key)}>
-                  {String(s.key)}
-                </span>
-              );
-            }
-            return null;
+          {fixits.map((f, i) => {
+            const n = fixitCount(f);
+            return f.kind === 'step' ? (
+              <button
+                key={i}
+                type="button"
+                className="chip fixit"
+                data-testid="fixit"
+                data-value={f.value}
+                disabled={busy || readOnly}
+                onClick={() => f.step && onStep?.(f.step[0], f.step[1])}
+              >
+                <span className="mono">{f.text}</span>
+                {n && <span className="chip-n">{n}</span>}
+              </button>
+            ) : (
+              <span key={i} className="chip quiet mono" data-testid="fixit" data-value={f.value}>
+                {f.text}
+              </span>
+            );
           })}
         </div>
       )}

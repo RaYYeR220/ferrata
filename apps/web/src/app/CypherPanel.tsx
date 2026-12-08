@@ -74,7 +74,7 @@ export function CypherPanel(p: Props) {
       {params.length > 0 && (
         <dl className="params">
           {params.map(([k, v]) => (
-            <div key={k} className="param">
+            <div key={k} className="param" data-testid="param" data-name={k}>
               <dt className="mono cy-param">${k}</dt>
               <dd className="mono">{showValue(v)}</dd>
             </div>

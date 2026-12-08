@@ -27,9 +27,11 @@ test('connect two names, walk the path, record it, walk the route', async ({ pag
   // Walking the path compiles it: every node pinned, every hop a real edge in its real direction.
   await path.getByRole('button', { name: 'Walk this path' }).click();
   await expect(page.getByTestId('tab-walk')).toHaveAttribute('aria-current', 'page');
-  await expect(page.getByTestId('cypher')).toContainText('MATCH (e0:Entity)<-[r1:intermediary_of]-(i1:Intermediary)-[r2:intermediary_of]->(e2:Entity)');
+  await expect(page.getByTestId('cypher')).toContainText(
+    'MATCH (e0:Entity)<-[r1:intermediary_of]-(i1:Intermediary)-[r2:intermediary_of]->(e2:Entity)',
+  );
   await expect(page.getByTestId('frontier-size')).toHaveText('1');
-  await expect(page.getByTestId('refused-count')).toContainText('refused: 0');
+  await expect(page.getByTestId('refused-count')).toHaveText('refused: 0 this session');
 
   // An answered walk, recorded, becomes a route; walking the route rebuilds the same query.
   await page.getByTestId('run').click();
@@ -44,7 +46,65 @@ test('connect two names, walk the path, record it, walk the route', async ({ pag
   await shoot(page, 'http-1440-routes');
   await page.getByRole('button', { name: 'Walk this route' }).click();
   await expect(page.getByTestId('tab-walk')).toHaveAttribute('aria-current', 'page');
-  await expect(page.getByTestId('cypher')).toHaveText(query!);
+  await expect.poll(() => page.getByTestId('cypher').textContent()).toBe(query);
 
+  expect(errors).toEqual([]);
+});
+
+test('a failed name search says so, instead of "no node has these words"', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.route('**/names/search', (r) =>
+    r.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ error: 'index unavailable' }) }),
+  );
+  await page.goto('/');
+  await expect(page.locator('[data-engine="ready"]')).toBeAttached();
+  await page.getByTestId('search-input').fill('MOSSACK FONSECA & CO.');
+  await page.getByTestId('search-input').press('Enter');
+  await expect(page.getByTestId('search-error')).toContainText('name search failed: index unavailable');
+  await expect(page.getByText('No node has these words in its name.')).toHaveCount(0);
+  await expect(page.getByTestId('hit')).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
+test('a replayed answer refused with plain-text suggestions renders in place', async ({ page, request }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto('/');
+  const token = await page.locator('meta[name="ferrata-token"]').getAttribute('content');
+  // An agent walk whose answer named a variable the walk does not have: core refuses with bad_answer and suggests
+  // the walk's variables as plain strings.
+  const step = (i: number, op: string, args: unknown, ok: boolean, refusal?: string) => ({
+    i,
+    op,
+    args,
+    ok,
+    ...(refusal ? { refusal } : {}),
+    frontier: 26768,
+    menuSize: 0,
+    sawNodeIds: [],
+    ms: 1,
+  });
+  const res = await request.post('/ledger/walk', {
+    headers: { 'x-ferrata-token': token! },
+    data: {
+      goal: 'fixture: an answer refused with plain-text suggestions',
+      method: 'ferrata',
+      model: 'fixture',
+      steps: [step(0, 'start', { label: 'Intermediary' }, true), step(1, 'answer', { return: [{ v: 'zz' }] }, false, 'bad_answer')],
+      pattern: null,
+      outcome: 'error',
+      ms: 5,
+    },
+  });
+  expect(res.ok()).toBe(true);
+
+  await page.getByTestId('tab-replays').click();
+  await page.getByTestId('ledger-walks').getByTestId('replay-item').filter({ hasText: 'fixture: an answer refused' }).click();
+  await page.getByTestId('replay-end').click();
+  const refusal = page.getByTestId('refusal');
+  await expect(refusal).toContainText("no variable 'zz'");
+  await expect(refusal.locator('[data-testid="fixit"][data-value="i0"]')).toBeVisible();
+  await expect(page.getByTestId('pane-error')).toHaveCount(0);
   expect(errors).toEqual([]);
 });
