@@ -5,7 +5,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { extname, join, resolve, sep } from 'node:path';
-import { confirmWalk, embed, ensureLedgerSchema, EXCLUDED_LABELS, loadCatalog, recordWalk, type Engine, type WalkRecord } from '@ferrata/core';
+import { confirmWalk, embed, ensureLedgerSchema, EXCLUDED_LABELS, loadCatalog, prepareNames, recordWalk, type Engine, type WalkRecord } from '@ferrata/core';
 import { openNative } from '@ferrata/engine-native';
 import { writeRefusal } from '@ferrata/engine-wasm';
 import { repoRoot } from './repo';
@@ -17,6 +17,8 @@ export const TOKEN_HEADER = 'x-ferrata-token';
 const STATEMENT_TIMEOUT_MS = 15_000;
 const MAX_BODY = 4_000_000;
 const MAX_CYPHER = 100_000;
+/** /names/search returns at most this many exact namesakes ('THE BEARER' has 70,871 on the full store); `namesakeTotal` counts them all. */
+const NAMESAKE_REPLY_CAP = 5_000;
 
 export interface UiOptions {
   /** The store directory; ignored when `engine` is given. Default <repo>/stores/offshoreleaks. */
@@ -196,6 +198,16 @@ export async function startUi(o: UiOptions = {}): Promise<UiServer> {
   const size = await dataSize(engine);
   const banner = mode === 'slice' && slice?.banner ? slice.banner : `${mode === 'slice' ? 'slice' : 'full graph'} · ${size.nodes.toLocaleString('en-US')} nodes`;
   const meta = { mode, ...size, record, banner };
+  // Name resolution for the page: built once here, so the page never pulls every name over /query.
+  const catalog = await loadCatalog(engine);
+  const nameLabels = catalog
+    ? catalog.labels.map((l) => ({ name: l.name }))
+    : (await engine.query('CALL db.labels() YIELD label RETURN label')).rows.map((r) => String(r.label)).filter((l) => !EXCLUDED_LABELS.has(l)).map((name) => ({ name }));
+  const namesStarted = performance.now();
+  prepareNames(engine, { labels: nameLabels }).then(
+    (ix) => log(`name index ready: ${ix.size.toLocaleString('en-US')} names in ${((performance.now() - namesStarted) / 1000).toFixed(1)} s`),
+    (e) => log(`name index failed (retried on the next search): ${e instanceof Error ? e.message : String(e)}`),
+  );
   const webDir = resolve(o.webDir ?? defaultWebDir());
   const embedGoal = o.embed ?? embed;
   let warnedEmbed = false;
@@ -223,6 +235,25 @@ export async function startUi(o: UiOptions = {}): Promise<UiServer> {
       if (/read.?only/i.test(msg)) return send(res, 403, { error: `refused: ${msg}` });
       return send(res, 400, { error: msg });
     }
+  };
+
+  /** The name index's search(), for the page's cursor: {exact, ranked} as NameIndex.search returns them, plus namesakeTotal. */
+  const namesSearch = async (req: IncomingMessage, res: ServerResponse) => {
+    const body = await readJson(req);
+    if (!isObject(body) || typeof body.text !== 'string' || body.text.trim() === '') throw new HttpError(400, 'expected {text, label?, limit?}');
+    if (body.text.length > 500) throw new HttpError(400, 'text is limited to 500 characters');
+    if (body.label != null && typeof body.label !== 'string') throw new HttpError(400, 'label is a label name');
+    const limit = body.limit ?? 20;
+    if (typeof limit !== 'number' || !Number.isInteger(limit) || limit < 1 || limit > 200) throw new HttpError(400, 'limit is a whole number from 1 to 200');
+    const index = await prepareNames(engine, { labels: nameLabels });
+    const found = index.search(body.text, { label: typeof body.label === 'string' ? body.label : undefined, candidates: limit });
+    const capped = found.exact.length > NAMESAKE_REPLY_CAP;
+    send(res, 200, {
+      exact: capped ? found.exact.slice(0, NAMESAKE_REPLY_CAP) : found.exact,
+      ranked: found.ranked,
+      namesakeTotal: found.exact.length,
+      ...(capped ? { truncated: true } : {}),
+    });
   };
 
   const ledgerWalk = async (req: IncomingMessage, res: ServerResponse) => {
@@ -289,10 +320,11 @@ export async function startUi(o: UiOptions = {}): Promise<UiServer> {
     }
     const m = req.method ?? 'GET';
     if (pathname === '/meta') return m === 'GET' ? send(res, 200, meta) : send(res, 405, { error: 'method not allowed' });
-    if ((pathname === '/query' || pathname.startsWith('/ledger/')) && !sameToken(req.headers[TOKEN_HEADER], token)) {
+    if ((pathname === '/query' || pathname === '/names/search' || pathname.startsWith('/ledger/')) && !sameToken(req.headers[TOKEN_HEADER], token)) {
       return send(res, 401, { error: `missing or wrong ${TOKEN_HEADER} header; the page ferrata ui serves carries it` });
     }
     if (pathname === '/query') return m === 'POST' ? query(req, res) : send(res, 405, { error: 'method not allowed' });
+    if (pathname === '/names/search') return m === 'POST' ? namesSearch(req, res) : send(res, 405, { error: 'method not allowed' });
     if (pathname.startsWith('/ledger/')) {
       if (m !== 'POST') return send(res, 405, { error: 'method not allowed' });
       if (!record) return send(res, 403, { error: 'the ledger is read-only; start `ferrata ui --record` to record walks' });
