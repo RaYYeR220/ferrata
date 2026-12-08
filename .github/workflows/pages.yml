@@ -1,0 +1,74 @@
+# The static site on GitHub Pages: the landing at /ferrata/ and the workbench at /ferrata/app/, which boots Relate
+# WASM over the browser seed slice (apps/web/public/seed, committed) in the visitor's tab. Built with the eval results
+# committed in eval/results. After the deploy, a Playwright smoke test runs against the live URL.
+name: pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+        env:
+          RELATE_TELEMETRY: '0'
+      - name: Build the site (landing + workbench + seed)
+        run: npm run build -w apps/web
+        env:
+          FERRATA_BASE: /ferrata/
+          RELATE_TELEMETRY: '0'
+      - name: Check the seed is in the build
+        run: test -f apps/web/dist/seed/manifest.json && test -f apps/web/dist/app/index.html
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: apps/web/dist
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    outputs:
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
+
+  smoke:
+    needs: deploy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+        env:
+          RELATE_TELEMETRY: '0'
+      - run: npx playwright install --with-deps chromium
+        working-directory: apps/web
+      - name: Smoke-test the live site
+        run: npx playwright test -c e2e/pages.config.ts
+        working-directory: apps/web
+        env:
+          PAGES_URL: ${{ needs.deploy.outputs.url }}
