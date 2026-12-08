@@ -21,34 +21,68 @@ function sumDbHits(node: PlanNode): number {
 
 const asParams = (p: Params) => p as Record<string, ParamValue> | undefined;
 
+/**
+ * Relate's begin/commit/rollback are synchronous and refuse to start while an async query is in flight on
+ * the connection ("a synchronous begin cannot start while an async query is in flight"; e.g. a background
+ * name-index build racing a ledger write in `ui --record`). So a transaction begins, commits and rolls back
+ * only once no query is in flight, and transactions run one after another. Statements stay on the one
+ * connection: `fn` gets this engine, as before (wrapping engines delegate to it inside a transaction).
+ */
 function wrap(conn: Conn, readOnly: boolean, close: () => void): Engine {
+  let inFlight = 0;
+  const drained: (() => void)[] = [];
+  /** The transaction queue: each one starts after the previous has finished. */
+  let txQueue: Promise<unknown> = Promise.resolve();
+
+  async function run<R>(fn: () => Promise<R>): Promise<R> {
+    inFlight++;
+    try {
+      return await fn();
+    } finally {
+      if (--inFlight === 0) for (const f of drained.splice(0)) f();
+    }
+  }
+  /** Resolves with no query in flight; the caller acts synchronously right after it. */
+  async function idle(): Promise<void> {
+    while (inFlight > 0) await new Promise<void>((resolve) => drained.push(resolve));
+  }
+
   const engine: Engine = {
     kind: 'native',
     readOnly,
-    async query(cypher, params): Promise<QueryResult> {
-      const r = await conn.queryAsync(cypher, asParams(params));
-      return { columns: r.columns, rows: r.rows as Row[] };
-    },
-    async profile(cypher, params) {
-      const t0 = performance.now();
-      const r = await conn.queryAsync(`PROFILE ${cypher}`, asParams(params));
-      const ms = performance.now() - t0;
-      return { rows: r.rows as Row[], dbHits: r.plan ? sumDbHits(r.plan.root) : 0, ms };
-    },
-    async transaction<T>(fn: (tx: Engine) => Promise<T>): Promise<T> {
-      conn.begin();
-      try {
-        const out = await fn(engine);
-        conn.commit();
-        return out;
-      } catch (e) {
+    query: (cypher, params) =>
+      run(async () => {
+        const r = await conn.queryAsync(cypher, asParams(params));
+        return { columns: r.columns, rows: r.rows as Row[] } as QueryResult;
+      }),
+    profile: (cypher, params) =>
+      run(async () => {
+        const t0 = performance.now();
+        const r = await conn.queryAsync(`PROFILE ${cypher}`, asParams(params));
+        const ms = performance.now() - t0;
+        return { rows: r.rows as Row[], dbHits: r.plan ? sumDbHits(r.plan.root) : 0, ms };
+      }),
+    transaction<T>(fn: (tx: Engine) => Promise<T>): Promise<T> {
+      const mine = txQueue.then(async () => {
+        await idle();
+        conn.begin();
         try {
-          conn.rollback();
-        } catch {
-          /* keep the original error */
+          const out = await fn(engine);
+          await idle();
+          conn.commit();
+          return out;
+        } catch (e) {
+          await idle();
+          try {
+            conn.rollback();
+          } catch {
+            /* keep the original error */
+          }
+          throw e;
         }
-        throw e;
-      }
+      });
+      txQueue = mine.catch(() => undefined);
+      return mine;
     },
     async close() {
       close();

@@ -93,6 +93,27 @@ describe('native engine', () => {
     expect(err).not.toBeInstanceOf(StoreLockedError);
   });
 
+  it('a transaction begins and commits only with no query in flight; transactions run one at a time', async () => {
+    // Relate's synchronous begin()/commit() throw while an async query runs on the connection (a background
+    // name-index build racing a ledger write in `ui --record`).
+    const e = await openFixture();
+    const slow = e.query('UNWIND range(1, 3000000) AS i RETURN count(i) AS c');
+    const one = e.transaction!(async (t) => {
+      await t.query('CREATE (:TxProbe {x: 1})');
+      return 'one';
+    });
+    const two = e.transaction!(async (t) => {
+      await t.query('CREATE (:TxProbe {x: 2})');
+      return 'two';
+    });
+    expect((await slow).rows[0]?.c).toBe(3000000);
+    expect([await one, await two]).toEqual(['one', 'two']);
+    expect((await e.query('MATCH (n:TxProbe) RETURN n.x AS x ORDER BY x')).rows).toEqual([{ x: 1 }, { x: 2 }]);
+    // A failed transaction rolls back and the next one still runs.
+    await expect(e.transaction!(async (t) => (await t.query('CREATE (:TxProbe {x: 3})'), Promise.reject(new Error('boom'))))).rejects.toThrow('boom');
+    expect((await e.query('MATCH (n:TxProbe) RETURN count(n) AS c')).rows[0]?.c).toBe(2);
+  });
+
   it('profile returns dbHits', async () => {
     const e = await openFixture();
     expect(e.profile).toBeDefined();
