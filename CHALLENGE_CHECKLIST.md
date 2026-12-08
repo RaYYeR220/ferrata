@@ -44,7 +44,8 @@ Each judging criterion, and where to look or what to run for it. Commands run fr
 | Every number in the docs is rendered from the data, and checked | `node scripts/render-docs.mjs --check` |
 | Every claim with an evidence tier and a command | [CLAIMS.md](CLAIMS.md) |
 | Pre-registered eval rules, recorded before any test run | [eval/questions/SOURCE.md](eval/questions/SOURCE.md); CLAIMS E5 |
-| The eval re-scores from its cache with no key | `npx ferrata eval report` |
+| The eval re-scores from its cache with no key, byte for byte | `npx ferrata eval report && git diff --exit-code eval/results/summary.json` |
+| CI on every push: build, tests on Node 20 and 22, docs check | `.github/workflows/ci.yml` |
 | The store can be rebuilt from Neo4j | README, [Setup and run](README.md#setup-and-run) (Rebuild the store) |
 | Licenses and attribution | [LICENSE](LICENSE), [stores/offshoreleaks/ATTRIBUTION.md](stores/offshoreleaks/ATTRIBUTION.md), [models/README.md](models/README.md) |
 

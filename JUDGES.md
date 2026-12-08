@@ -13,7 +13,7 @@ Node 20+ and git; macOS, Linux or Windows.
 ```sh
 git clone https://github.com/RaYYeR220/ferrata
 cd ferrata
-npm run setup    # npm ci, build, and fetch the relate CLI v1.5.0 into .tools/ (sha256-checked)
+npm run setup    # npm ci, build, link the ferrata command, fetch the relate CLI v1.5.0 into .tools/ (sha256-checked)
 ```
 
 ## 2. Walk the graph (2 minutes)
@@ -79,6 +79,7 @@ Walk, press **Save walk to the ledger**, then open **Replays** to step through i
 
 ```sh
 npx ferrata eval report                   # rebuilds eval/results/summary.json from the per-question JSONL
+git diff --exit-code eval/results/summary.json   # byte-identical: the summary is dated by its newest result line
 node scripts/render-docs.mjs --check      # every number in README, CLAIMS and this page matches it
 ```
 

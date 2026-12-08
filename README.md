@@ -129,7 +129,7 @@ Needs Node 20+ and git, on macOS, Linux or Windows (every script is Node). The f
 ```sh
 git clone https://github.com/RaYYeR220/ferrata
 cd ferrata
-npm run setup    # npm ci, build, and fetch the relate CLI v1.5.0 into .tools/ (sha256-checked)
+npm run setup    # npm ci, build, link the ferrata command, fetch the relate CLI v1.5.0 into .tools/ (sha256-checked)
 ```
 
 **See the graph in the workbench**, from the repo root:
@@ -166,7 +166,7 @@ Then ask, for example: *How many BVI shelf companies did the Panama Mossack Fons
 
 The relate CLI can send anonymous usage metrics (`relate telemetry status` shows the setting); Ferrata's own scripts always run it with `RELATE_TELEMETRY=0`.
 
-**Check it:** `npm test` (unit and integration tests), `npm run e2e -w apps/web` (the workbench in a browser, over HTTP and over WASM; needs `npx playwright install chromium` once), `node scripts/smoke-full.mjs` (the cursor on the full graph, with time budgets), `node scripts/render-docs.mjs --check` (every number in these docs matches the data).
+**Check it:** `npm test` (unit and integration tests), `npm run e2e -w apps/web` (the workbench in a browser, over HTTP and over WASM; needs `npx playwright install chromium` once), `node scripts/smoke-full.mjs` (the cursor on the full graph, with time budgets), `node scripts/render-docs.mjs --check` (every number in these docs matches the data). CI runs the suite and the docs check on Node 20 and 22 (`.github/workflows/ci.yml`).
 
 **Rebuild the store from Neo4j** (optional, network, <!-- num:measured.pullMinutes -->≈30 min<!-- /num -->):
 
@@ -233,7 +233,7 @@ A pre-registered eval on Neo4j's own `text2cypher-2025v1` benchmark: the <!-- nu
 
 How Ferrata's small-tier walks ended: v1, <!-- num:v1.F.outcomes -->60 of 95 produced a query (18 correct); 21 hit the step cap; 14 stopped on an engine error (9 timeouts, 5 value-size limits).<!-- /num --> v2, <!-- num:v2.F.outcomes -->pending<!-- /num -->
 
-**Reproduce from the cached results** (no key, no model calls): `npx ferrata eval report` rebuilds `eval/results/summary.json` from the per-question JSONL, and `node scripts/render-docs.mjs --check` confirms every number above. Re-running a method calls the model: `npx ferrata eval run --tier small --method F --fresh` with `VENICE_API_KEY` set (v1's F run cost <!-- num:v1.F.usd -->$0.104<!-- /num --> on these questions). The workbench's Eval tab shows every question with each method's verdict and Ferrata's walks step by step.
+**Reproduce from the cached results** (no key, no model calls): `npx ferrata eval report` rebuilds `eval/results/summary.json` from the per-question JSONL, byte for byte (`git diff --exit-code eval/results/summary.json` stays clean), and `node scripts/render-docs.mjs --check` confirms every number above. Re-running a method calls the model: `npx ferrata eval run --tier small --method F --fresh` with `VENICE_API_KEY` set (v1's F run cost <!-- num:v1.F.usd -->$0.104<!-- /num --> on these questions). The workbench's Eval tab shows every question with each method's verdict and Ferrata's walks step by step.
 
 ## Honest limits
 
