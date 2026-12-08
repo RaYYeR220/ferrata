@@ -1,0 +1,193 @@
+{
+  "format": "ferrata-seed/1",
+  "nodes": 118767,
+  "rels": 89697,
+  "labels": {
+    "Address": 6,
+    "Entity": 89074,
+    "Intermediary": 26768,
+    "Officer": 1139,
+    "Other": 2919
+  },
+  "relTypes": {
+    "intermediary_of": 89074,
+    "registered_address": 7,
+    "same_as": 1,
+    "same_company_as": 562,
+    "same_intermediary_as": 4,
+    "same_name_as": 24,
+    "similar": 21,
+    "similar_company_as": 4
+  },
+  "bytes": 3367558,
+  "source": {
+    "nodes": 1969309,
+    "rels": 3273524
+  },
+  "slice": {
+    "rule": "every Intermediary and Other; the walk ledger and the nodes its walks saw or answered with; the 1-hop neighbourhoods of the pinned intermediaries, then of the top intermediaries by intermediary_of degree in rank order while the node cap holds",
+    "maxNodes": 120000,
+    "topConsidered": 300,
+    "top": 6,
+    "topMinDegree": 8149,
+    "pinned": [
+      11011863
+    ],
+    "stoppedAt": {
+      "rank": 7,
+      "nodeId": 11001746,
+      "degree": 7016,
+      "wouldBe": 125783
+    },
+    "cut": 597527
+  },
+  "files": [
+    {
+      "path": "nodes-address-000.json.gz",
+      "kind": "nodes",
+      "name": "Address",
+      "count": 6,
+      "bytes": 753
+    },
+    {
+      "path": "nodes-entity-000.json.gz",
+      "kind": "nodes",
+      "name": "Entity",
+      "count": 25000,
+      "bytes": 677441
+    },
+    {
+      "path": "nodes-entity-001.json.gz",
+      "kind": "nodes",
+      "name": "Entity",
+      "count": 25000,
+      "bytes": 628002
+    },
+    {
+      "path": "nodes-entity-002.json.gz",
+      "kind": "nodes",
+      "name": "Entity",
+      "count": 25000,
+      "bytes": 553069
+    },
+    {
+      "path": "nodes-entity-003.json.gz",
+      "kind": "nodes",
+      "name": "Entity",
+      "count": 14074,
+      "bytes": 293954
+    },
+    {
+      "path": "nodes-intermediary-000.json.gz",
+      "kind": "nodes",
+      "name": "Intermediary",
+      "count": 25000,
+      "bytes": 851955
+    },
+    {
+      "path": "nodes-intermediary-001.json.gz",
+      "kind": "nodes",
+      "name": "Intermediary",
+      "count": 629,
+      "bytes": 10344
+    },
+    {
+      "path": "nodes-intermediary_officer-000.json.gz",
+      "kind": "nodes",
+      "name": "Intermediary:Officer",
+      "count": 1139,
+      "bytes": 21290
+    },
+    {
+      "path": "nodes-other-000.json.gz",
+      "kind": "nodes",
+      "name": "Other",
+      "count": 2919,
+      "bytes": 50737
+    },
+    {
+      "path": "rels-intermediary_of-intermediary-entity-000.json.gz",
+      "kind": "rels",
+      "name": "intermediary_of",
+      "count": 25000,
+      "bytes": 81082
+    },
+    {
+      "path": "rels-intermediary_of-intermediary-entity-001.json.gz",
+      "kind": "rels",
+      "name": "intermediary_of",
+      "count": 25000,
+      "bytes": 80944
+    },
+    {
+      "path": "rels-intermediary_of-intermediary-entity-002.json.gz",
+      "kind": "rels",
+      "name": "intermediary_of",
+      "count": 25000,
+      "bytes": 72722
+    },
+    {
+      "path": "rels-intermediary_of-intermediary-entity-003.json.gz",
+      "kind": "rels",
+      "name": "intermediary_of",
+      "count": 14074,
+      "bytes": 39307
+    },
+    {
+      "path": "rels-registered_address-intermediary-address-000.json.gz",
+      "kind": "rels",
+      "name": "registered_address",
+      "count": 7,
+      "bytes": 249
+    },
+    {
+      "path": "rels-same_as-entity-entity-000.json.gz",
+      "kind": "rels",
+      "name": "same_as",
+      "count": 1,
+      "bytes": 138
+    },
+    {
+      "path": "rels-same_company_as-entity-entity-000.json.gz",
+      "kind": "rels",
+      "name": "same_company_as",
+      "count": 562,
+      "bytes": 4221
+    },
+    {
+      "path": "rels-same_intermediary_as-intermediary-intermediary-000.json.gz",
+      "kind": "rels",
+      "name": "same_intermediary_as",
+      "count": 4,
+      "bytes": 228
+    },
+    {
+      "path": "rels-same_name_as-intermediary-intermediary-000.json.gz",
+      "kind": "rels",
+      "name": "same_name_as",
+      "count": 22,
+      "bytes": 365
+    },
+    {
+      "path": "rels-same_name_as-other-other-000.json.gz",
+      "kind": "rels",
+      "name": "same_name_as",
+      "count": 2,
+      "bytes": 218
+    },
+    {
+      "path": "rels-similar-intermediary-intermediary-000.json.gz",
+      "kind": "rels",
+      "name": "similar",
+      "count": 21,
+      "bytes": 304
+    },
+    {
+      "path": "rels-similar_company_as-entity-entity-000.json.gz",
+      "kind": "rels",
+      "name": "similar_company_as",
+      "count": 4,
+      "bytes": 235
+    }
+  ]
+}

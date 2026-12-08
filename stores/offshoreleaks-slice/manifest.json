@@ -1,0 +1,371 @@
+{
+  "format_version": 5,
+  "next_node_id": 118868,
+  "next_rel_id": 89797,
+  "checkpoint_lsn": 71,
+  "commit_ts": 76,
+  "node_parts": [
+    {
+      "path": "nodes/0-262144-08f8311b0ea192cb67396b066bd1991f.parquet",
+      "id_lo": 0,
+      "id_hi": 262144,
+      "rows": 118868,
+      "bytes": 6366732
+    }
+  ],
+  "rel_parts": [
+    {
+      "path": "relationships/0-262144-8ba03b19e3d4643d4d770995d822d0ad.parquet",
+      "id_lo": 0,
+      "id_hi": 262144,
+      "rows": 89797,
+      "bytes": 1047427
+    }
+  ],
+  "bytes_per_node": 55.85954790341958,
+  "bytes_per_rel": 11.664387451696605,
+  "codec": "parquet",
+  "indexes": [
+    {
+      "name": "ferrata_address_name",
+      "label": "Address",
+      "property": "name"
+    },
+    {
+      "name": "ferrata_address_node_id",
+      "label": "Address",
+      "property": "node_id"
+    },
+    {
+      "name": "ferrata_entity_name",
+      "label": "Entity",
+      "property": "name"
+    },
+    {
+      "name": "ferrata_entity_node_id",
+      "label": "Entity",
+      "property": "node_id"
+    },
+    {
+      "name": "ferrata_intermediary_name",
+      "label": "Intermediary",
+      "property": "name"
+    },
+    {
+      "name": "ferrata_intermediary_node_id",
+      "label": "Intermediary",
+      "property": "node_id"
+    },
+    {
+      "name": "ferrata_names",
+      "label": "Entity",
+      "property": "name,address#FULLTEXT#ferrata_names"
+    },
+    {
+      "name": "ferrata_officer_name",
+      "label": "Officer",
+      "property": "name"
+    },
+    {
+      "name": "ferrata_officer_node_id",
+      "label": "Officer",
+      "property": "node_id"
+    },
+    {
+      "name": "ferrata_other_name",
+      "label": "Other",
+      "property": "name"
+    },
+    {
+      "name": "ferrata_other_node_id",
+      "label": "Other",
+      "property": "node_id"
+    },
+    {
+      "name": "route_goal",
+      "label": "Route",
+      "property": "goalEmbedding#VECTOR#route_goal"
+    },
+    {
+      "name": "route_signature",
+      "label": "Route",
+      "property": "signature#RANGE#route_signature"
+    },
+    {
+      "name": "walk_id",
+      "label": "Walk",
+      "property": "id#RANGE#walk_id"
+    }
+  ],
+  "constraints": [
+    {
+      "name": "route_signature",
+      "relationship": false,
+      "label": "Route",
+      "properties": [
+        "signature"
+      ],
+      "kind": "unique",
+      "property_type": null
+    },
+    {
+      "name": "walk_id",
+      "relationship": false,
+      "label": "Walk",
+      "properties": [
+        "id"
+      ],
+      "kind": "unique",
+      "property_type": null
+    }
+  ],
+  "theater": {
+    "databases": {
+      "neo4j": [
+        25,
+        false
+      ],
+      "system": [
+        25,
+        false
+      ],
+      "system_ontologies": [
+        25,
+        false
+      ]
+    },
+    "index_details": {
+      "ferrata_address_name": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Address"
+        ],
+        "properties": [
+          "name"
+        ],
+        "with_properties": []
+      },
+      "ferrata_address_node_id": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Address"
+        ],
+        "properties": [
+          "node_id"
+        ],
+        "with_properties": []
+      },
+      "ferrata_entity_name": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Entity"
+        ],
+        "properties": [
+          "name"
+        ],
+        "with_properties": []
+      },
+      "ferrata_entity_node_id": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Entity"
+        ],
+        "properties": [
+          "node_id"
+        ],
+        "with_properties": []
+      },
+      "ferrata_intermediary_name": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Intermediary"
+        ],
+        "properties": [
+          "name"
+        ],
+        "with_properties": []
+      },
+      "ferrata_intermediary_node_id": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Intermediary"
+        ],
+        "properties": [
+          "node_id"
+        ],
+        "with_properties": []
+      },
+      "ferrata_names": {
+        "kind": "Fulltext",
+        "relationship": false,
+        "labels": [
+          "Entity",
+          "Officer",
+          "Intermediary",
+          "Other",
+          "Address"
+        ],
+        "properties": [
+          "name",
+          "address"
+        ],
+        "with_properties": []
+      },
+      "ferrata_officer_name": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Officer"
+        ],
+        "properties": [
+          "name"
+        ],
+        "with_properties": []
+      },
+      "ferrata_officer_node_id": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Officer"
+        ],
+        "properties": [
+          "node_id"
+        ],
+        "with_properties": []
+      },
+      "ferrata_other_name": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Other"
+        ],
+        "properties": [
+          "name"
+        ],
+        "with_properties": []
+      },
+      "ferrata_other_node_id": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Other"
+        ],
+        "properties": [
+          "node_id"
+        ],
+        "with_properties": []
+      },
+      "route_goal": {
+        "kind": "Vector",
+        "relationship": false,
+        "labels": [
+          "Route"
+        ],
+        "properties": [
+          "goalEmbedding"
+        ],
+        "with_properties": [
+          "wins"
+        ]
+      },
+      "route_signature": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Route"
+        ],
+        "properties": [
+          "signature"
+        ],
+        "with_properties": []
+      },
+      "walk_id": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Walk"
+        ],
+        "properties": [
+          "id"
+        ],
+        "with_properties": []
+      }
+    },
+    "index_options": {
+      "ferrata_address_name": {},
+      "ferrata_address_node_id": {},
+      "ferrata_entity_name": {},
+      "ferrata_entity_node_id": {},
+      "ferrata_intermediary_name": {},
+      "ferrata_intermediary_node_id": {},
+      "ferrata_names": {
+        "indexConfig": {
+          "t": "map",
+          "v": {
+            "fulltext.analyzer": {
+              "t": "string",
+              "v": "standard-no-stop-words"
+            },
+            "fulltext.eventually_consistent": {
+              "t": "bool",
+              "v": false
+            }
+          }
+        }
+      },
+      "ferrata_officer_name": {},
+      "ferrata_officer_node_id": {},
+      "ferrata_other_name": {},
+      "ferrata_other_node_id": {},
+      "route_goal": {
+        "indexConfig": {
+          "t": "map",
+          "v": {
+            "vector.default_search_expansion_factor": {
+              "t": "float",
+              "v": 3.0
+            },
+            "vector.dimensions": {
+              "t": "int",
+              "v": 384
+            },
+            "vector.hnsw.ef_construction": {
+              "t": "int",
+              "v": 100
+            },
+            "vector.hnsw.m": {
+              "t": "int",
+              "v": 16
+            },
+            "vector.quantization.type": {
+              "t": "string",
+              "v": "BINARY"
+            },
+            "vector.similarity_function": {
+              "t": "string",
+              "v": "COSINE"
+            }
+          }
+        }
+      },
+      "route_signature": {},
+      "walk_id": {}
+    },
+    "graph_types": {},
+    "current_graph_type": {
+      "node_types": [],
+      "edge_types": [],
+      "constraints": [],
+      "drop_constraint_names": []
+    },
+    "derived_constraints": {}
+  },
+  "query_engine": "in-memory",
+  "write_engine": "local"
+}

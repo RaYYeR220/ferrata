@@ -1,0 +1,26 @@
+{
+  "format": "ferrata-seed/1",
+  "nodes": 118767,
+  "rels": 89697,
+  "source": {
+    "nodes": 1969309,
+    "rels": 3273524
+  },
+  "slice": {
+    "rule": "every Intermediary and Other; the walk ledger and the nodes its walks saw or answered with; the 1-hop neighbourhoods of the pinned intermediaries, then of the top intermediaries by intermediary_of degree in rank order while the node cap holds",
+    "maxNodes": 120000,
+    "topConsidered": 300,
+    "top": 6,
+    "topMinDegree": 8149,
+    "pinned": [
+      11011863
+    ],
+    "stoppedAt": {
+      "rank": 7,
+      "nodeId": 11001746,
+      "degree": 7016,
+      "wouldBe": 125783
+    },
+    "cut": 597527
+  }
+}
