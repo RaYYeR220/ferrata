@@ -1,0 +1,89 @@
+import { describe, expect, it } from 'vitest';
+import { compactEntry, normalizeValue, score, type GoldEntry } from '../src/score';
+
+const gold = (rows: unknown[][], extra: Partial<GoldEntry> = {}): GoldEntry => ({
+  id: 'q',
+  status: 'ok',
+  columns: rows[0] ? rows[0].map((_, i) => `c${i}`) : [],
+  rows,
+  ms: 1,
+  fetchedAt: '2026-12-08T00:00:00Z',
+  ...extra,
+});
+const cand = (rows: unknown[][], columns?: string[]) => ({ columns: columns ?? (rows[0] ?? []).map((_, i) => `x${i}`), rows });
+
+describe('score', () => {
+  it('multiset equal ignoring column names and order', () => {
+    const g = gold([[1, 'a'], [2, 'b'], [2, 'b']]);
+    expect(score(g, cand([['b', 2], [1, 'a'], ['b', 2]], ['n', 'm']), 'MATCH (n) RETURN n.a, n.b').correct).toBe(true);
+    expect(score(g, cand([[1, 'a'], [2, 'b']]), 'MATCH (n) RETURN n').reason).toBe('mismatch');
+  });
+
+  it('order matters only with ORDER BY', () => {
+    const g = gold([[1], [2], [3]]);
+    expect(score(g, cand([[3], [2], [1]]), 'MATCH (n) RETURN n.x').correct).toBe(true);
+    expect(score(g, cand([[3], [2], [1]]), 'MATCH (n) RETURN n.x ORDER BY n.x').correct).toBe(false);
+    expect(score(g, cand([[1], [2], [3]]), 'MATCH (n) RETURN n.x ORDER BY n.x').correct).toBe(true);
+    // ORDER BY + LIMIT: ordered prefix compared
+    const g2 = gold([[3], [2]]);
+    expect(score(g2, cand([[3], [2]]), 'MATCH (n) RETURN n.x ORDER BY n.x DESC LIMIT 2').correct).toBe(true);
+    expect(score(g2, cand([[2], [3]]), 'MATCH (n) RETURN n.x ORDER BY n.x DESC LIMIT 2').correct).toBe(false);
+  });
+
+  it('limit without order uses superset', () => {
+    const g = gold([[1], [2]], { rowsNoLimit: [[1], [2], [3], [4]] });
+    const cy = 'MATCH (n) RETURN n.x LIMIT 2';
+    expect(score(g, cand([[4], [3]]), cy).correct).toBe(true);
+    expect(score(g, cand([[4]]), cy).correct).toBe(false);
+    expect(score(g, cand([[4], [9]]), cy).correct).toBe(false);
+    expect(score(g, cand([[4], [4]]), cy).correct).toBe(false); // multiset: only one 4 available
+  });
+
+  it('node normalized to node_id', () => {
+    const node = { elementId: '4:abc:1', labels: ['Entity'], properties: { node_id: 42, name: 'X' } };
+    expect(normalizeValue(node)).toBe(42);
+    expect(normalizeValue({ type: 'officer_of', startNodeElementId: 'a', endNodeElementId: 'b' }, new Map([['a', 1], ['b', 2]]))).toEqual(['officer_of', 1, 2]);
+    expect(normalizeValue(1.23456789)).toBe(1.234568);
+    expect(normalizeValue(['a', node])).toEqual(['a', 42]);
+    const g = gold([[42]]);
+    expect(score(g, cand([[node]]), 'MATCH (n) RETURN n').correct).toBe(true);
+  });
+
+  it('excluded when gold not ok', () => {
+    for (const status of ['error', 'timeout', 'empty'] as const) {
+      expect(score(gold([], { status }), cand([]), 'RETURN 1')).toEqual({ correct: false, reason: 'excluded' });
+    }
+  });
+
+  it('count exact', () => {
+    const g = gold([[5]]);
+    expect(score(g, cand([[5]]), 'MATCH (n) RETURN count(n)').correct).toBe(true);
+    expect(score(g, cand([[6]]), 'MATCH (n) RETURN count(n)').correct).toBe(false);
+    expect(score(g, cand([[5], [5]]), 'MATCH (n) RETURN count(n)').correct).toBe(false);
+    expect(score(g, null, 'MATCH (n) RETURN count(n)')).toEqual({ correct: false, reason: 'no_candidate' });
+  });
+});
+
+describe('large gold digests', () => {
+  const rows = Array.from({ length: 700 }, (_, i) => [i, `n${i}`]);
+
+  it('compacts big answers to a digest that still scores exactly', () => {
+    const full = gold(rows);
+    const small = compactEntry(full);
+    expect(small.rows).toEqual([]);
+    expect(small.rowCount).toBe(700);
+    expect(JSON.stringify(small).length).toBeLessThan(1000);
+    const cy = 'MATCH (n) RETURN n.id, n.name';
+    expect(score(small, cand([...rows].reverse()), cy).correct).toBe(true);
+    expect(score(small, cand(rows.slice(1)), cy).correct).toBe(false);
+    expect(score(small, cand([...rows.slice(1), [0, 'zzz']]), cy).correct).toBe(false);
+    const ordered = 'MATCH (n) RETURN n.id, n.name ORDER BY n.id';
+    expect(score(small, cand(rows), ordered).correct).toBe(true);
+    expect(score(small, cand([...rows].reverse()), ordered).correct).toBe(false);
+  });
+
+  it('leaves small answers alone', () => {
+    const g = gold([[1]]);
+    expect(compactEntry(g)).toEqual(g);
+  });
+});

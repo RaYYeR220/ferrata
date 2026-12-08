@@ -1,0 +1,752 @@
+[
+  {
+    "id": "instance_id_21128",
+    "question": "Provide the names of entities with a jurisdiction of 'SAM' and an inactivation date on '15-FEB-2012'.",
+    "cypher": "MATCH (e:Entity)\nWHERE e.jurisdiction = 'SAM' AND e.inactivation_date = '15-FEB-2012'\nRETURN e.name"
+  },
+  {
+    "id": "instance_id_21135",
+    "question": "Which entities have a jurisdiction of 'SAM' and a service provider of 'Mossack Fonseca'?",
+    "cypher": "MATCH (e:Entity)\nWHERE e.jurisdiction = 'SAM' AND e.service_provider = 'Mossack Fonseca'\nRETURN e"
+  },
+  {
+    "id": "instance_id_21138",
+    "question": "List all entities with a country code of 'HKG' that are in default status.",
+    "cypher": "MATCH (e:Entity {country_codes: 'HKG', status: 'Defaulted'})\nRETURN e"
+  },
+  {
+    "id": "instance_id_21140",
+    "question": "Identify officers connected to entities with a jurisdiction description of 'Samoa'.",
+    "cypher": "MATCH (o:Officer)-[:officer_of]->(e:Entity)\nWHERE e.jurisdiction_description = 'Samoa'\nRETURN o"
+  },
+  {
+    "id": "instance_id_21143",
+    "question": "Which entities have an address in Tsim Sha Tsui, Kowloon, Hong Kong?",
+    "cypher": "MATCH (e:Entity)-[:registered_address]->(a:Address)\nWHERE a.address CONTAINS \"Tsim Sha Tsui, Kowloon, Hong Kong\"\nRETURN e"
+  },
+  {
+    "id": "instance_id_21154",
+    "question": "Identify all 'Other' nodes with a jurisdiction of 'AW' and their types.",
+    "cypher": "MATCH (o:Other {jurisdiction: 'AW'})\nRETURN o.node_id, o.name, o.type"
+  },
+  {
+    "id": "instance_id_21157",
+    "question": "List all entities that have a struck off date of '15-FEB-2014' and their jurisdictions.",
+    "cypher": "MATCH (e:Entity)\nWHERE e.struck_off_date = '15-FEB-2014'\nRETURN e.name, e.jurisdiction"
+  },
+  {
+    "id": "instance_id_21169",
+    "question": "Find entities that have been both struck off and inactivated in the same year.",
+    "cypher": "MATCH (e:Entity)\nWHERE e.struck_off_date IS NOT NULL AND e.inactivation_date IS NOT NULL   AND substring(e.struck_off_date, 7) = substring(e.inactivation_date, 7)\nRETURN e"
+  },
+  {
+    "id": "instance_id_21206",
+    "question": "Show the top 5 entities sorted by their node_id.",
+    "cypher": "MATCH (e:Entity)\nRETURN e\nORDER BY e.node_id DESC\nLIMIT 5"
+  },
+  {
+    "id": "instance_id_21215",
+    "question": "What is the status of entities that were incorporated on '23-MAR-2006'?",
+    "cypher": "MATCH (e:Entity {incorporation_date: '23-MAR-2006'})\nRETURN e.name, e.status"
+  },
+  {
+    "id": "instance_id_21230",
+    "question": "Identify officers linked to entities with a company number starting with '240'.",
+    "cypher": "MATCH (o:Officer)-[:officer_of]->(e:Entity)\nWHERE e.company_number STARTS WITH '240'\nRETURN o"
+  },
+  {
+    "id": "instance_id_21244",
+    "question": "List the intermediary names that have a registered address linked to them.",
+    "cypher": "MATCH (i:Intermediary)-[:registered_address]->(a:Address)\nRETURN i.name AS IntermediaryName"
+  },
+  {
+    "id": "instance_id_21246",
+    "question": "What are the details of entities that have an incorporation date in 2006?",
+    "cypher": "MATCH (e:Entity)\nWHERE e.incorporation_date CONTAINS '2006'\nRETURN e"
+  },
+  {
+    "id": "instance_id_21249",
+    "question": "What addresses in Samoa are linked to more than one entity?",
+    "cypher": "MATCH (a:Address)<-[:registered_address]-(e:Entity)\nWHERE e.jurisdiction_description = 'Samoa'\nWITH a, count(e) AS entityCount\nWHERE entityCount > 1\nRETURN a.address, entityCount"
+  },
+  {
+    "id": "instance_id_21257",
+    "question": "What is the address linked to the 'registered_address' relationship for entity node_id 10000002?",
+    "cypher": "MATCH (e:Entity {node_id: 10000002})-[:registered_address]->(a:Address)\nRETURN a.address AS Address"
+  },
+  {
+    "id": "instance_id_21265",
+    "question": "Identify the officers linked to the entity with node id '12174285'.",
+    "cypher": "MATCH (e:Entity {node_id: 12174285})-[:officer_of]->(o:Officer)\nRETURN o"
+  },
+  {
+    "id": "instance_id_21269",
+    "question": "What are the names of intermediaries located in South Africa?",
+    "cypher": "MATCH (i:Intermediary {countries: \"South Africa\"})\nRETURN i.name"
+  },
+  {
+    "id": "instance_id_21307",
+    "question": "List all officers with the country code 'KOR'.",
+    "cypher": "MATCH (o:Officer {country_codes: 'KOR'})\nRETURN o"
+  },
+  {
+    "id": "instance_id_21311",
+    "question": "Which entities are served by the intermediary with node_id 11000001?",
+    "cypher": "MATCH (i:Intermediary {node_id: 11000001})-[:intermediary_of]->(e:Entity)\nRETURN e"
+  },
+  {
+    "id": "instance_id_21324",
+    "question": "Which entities have a different former name and current name?",
+    "cypher": "MATCH (e:Entity)\nWHERE e.former_name IS NOT NULL AND e.name IS NOT NULL AND e.former_name <> e.name\nRETURN e"
+  },
+  {
+    "id": "instance_id_21334",
+    "question": "List all entities with their incorporation dates between 2005 and 2010.",
+    "cypher": "MATCH (e:Entity)\nWHERE e.incorporation_date >= '01-JAN-2005' AND e.incorporation_date <= '31-DEC-2010'\nRETURN e"
+  },
+  {
+    "id": "instance_id_21335",
+    "question": "What officers are shareholders of entities incorporated on '10-JAN-2006'?",
+    "cypher": "MATCH (o:Officer)-[r:officer_of]->(e:Entity)\nWHERE e.incorporation_date = '10-JAN-2006' AND r.link = 'shareholder of'\nRETURN o"
+  },
+  {
+    "id": "instance_id_21339",
+    "question": "Which entities have a closed date of '28-NOV-2012' and what are their names?",
+    "cypher": "MATCH (e:Entity)\nWHERE e.closed_date = '28-NOV-2012'\nRETURN e.name"
+  },
+  {
+    "id": "instance_id_21346",
+    "question": "What is the address of the intermediary with internal_id '10001'?",
+    "cypher": "MATCH (i:Intermediary {internal_id: '10001'})-[:registered_address]->(a:Address)\nRETURN a.address AS Address"
+  },
+  {
+    "id": "instance_id_21348",
+    "question": "Which entities are intermediaries of 'Top Games Holdings Inc.'?",
+    "cypher": "MATCH (i:Intermediary)-[:intermediary_of]->(e:Entity {name: 'Top Games Holdings Inc.'})\nRETURN i"
+  },
+  {
+    "id": "instance_id_21358",
+    "question": "List all entities with a 'registered_address' relationship to the address node_id 14048584.",
+    "cypher": "MATCH (e:Entity)-[:registered_address]->(a:Address {node_id: 14048584})\nRETURN e"
+  },
+  {
+    "id": "instance_id_21622",
+    "question": "Identify entities with a jurisdiction description of 'Samoa'.",
+    "cypher": "MATCH (e:Entity)\nWHERE e.jurisdiction_description = 'Samoa'\nRETURN e"
+  },
+  {
+    "id": "instance_id_21949",
+    "question": "Name intermediaries that are currently active.",
+    "cypher": "MATCH (i:Intermediary)\nWHERE i.status = 'ACTIVE'\nRETURN i.name"
+  },
+  {
+    "id": "instance_id_21959",
+    "question": "What addresses are linked as registered addresses to entities in Samoa?",
+    "cypher": "MATCH (e:Entity)-[:registered_address]->(a:Address)\nWHERE e.jurisdiction_description = 'Samoa'\nRETURN a"
+  },
+  {
+    "id": "instance_id_21961",
+    "question": "List the original addresses associated with the sourceID 'Panama Papers'.",
+    "cypher": "MATCH (a:Address)\nWHERE a.sourceID = 'Panama Papers' AND a.original_address IS NOT NULL\nRETURN a.original_address"
+  },
+  {
+    "id": "instance_id_21962",
+    "question": "Which entities have the same name as 'TIANSHENG INDUSTRY AND TRADING CO., LTD.'?",
+    "cypher": "MATCH (e:Entity {name: 'TIANSHENG INDUSTRY AND TRADING CO., LTD.'})-[:same_name_as]->(sameNameEntity)\nRETURN sameNameEntity"
+  },
+  {
+    "id": "instance_id_21964",
+    "question": "Which officers have been linked to the entity 'NINGBO SUNRISE ENTERPRISES UNITED CO., LTD.'?",
+    "cypher": "MATCH (o:Officer)-[:officer_of]->(e:Entity {name: 'NINGBO SUNRISE ENTERPRISES UNITED CO., LTD.'})\nRETURN o.name AS OfficerName"
+  },
+  {
+    "id": "instance_id_21968",
+    "question": "What are the most common addresses used by entities?",
+    "cypher": "MATCH (e:Entity)-[:registered_address]->(a:Address)\nRETURN a.address, count(e) AS entity_count\nORDER BY entity_count DESC"
+  },
+  {
+    "id": "instance_id_21971",
+    "question": "List the entities that have a tax description available.",
+    "cypher": "MATCH (e:Entity)\nWHERE e.tax_stat_description IS NOT NULL\nRETURN e"
+  },
+  {
+    "id": "instance_id_21972",
+    "question": "Which intermediaries serve as officers of entities?",
+    "cypher": "MATCH (i:Intermediary)-[:officer_of]->(e:Entity)\nRETURN i, e"
+  },
+  {
+    "id": "instance_id_21974",
+    "question": "Identify entities with the same ID as other entities.",
+    "cypher": "MATCH (e1:Entity)-[:same_id_as]->(e2:Entity)\nRETURN e1, e2"
+  },
+  {
+    "id": "instance_id_21976",
+    "question": "Find officers who have the same name as other officers.",
+    "cypher": "MATCH (o1:Officer)-[:same_name_as]->(o2:Officer)\nRETURN o1, o2"
+  },
+  {
+    "id": "instance_id_21989",
+    "question": "Find the entities that are registered in the jurisdiction of 'Samoa'.",
+    "cypher": "MATCH (e:Entity {jurisdiction: 'SAM'})\nRETURN e"
+  },
+  {
+    "id": "instance_id_21991",
+    "question": "Which intermediaries have a source ID of 'Panama Papers'?",
+    "cypher": "MATCH (i:Intermediary {sourceID: 'Panama Papers'})\nRETURN i"
+  },
+  {
+    "id": "instance_id_21995",
+    "question": "Find the top 5 addresses by the number of connections to entities.",
+    "cypher": "MATCH (a:Address)-[:registered_address]-(e:Entity)\nWITH a, count(e) AS connections\nORDER BY connections DESC\nLIMIT 5\nRETURN a.address, connections"
+  },
+  {
+    "id": "instance_id_27545",
+    "question": "\" provide informations about the database structure\"",
+    "cypher": "CALL db.schema.visualization()"
+  },
+  {
+    "id": "instance_id_30496",
+    "question": "Find the officers with `countries` \"Samoa\" and a connection to an entity with `jurisdiction` \"SAM\".",
+    "cypher": "MATCH (o:Officer {countries: \"Samoa\"})\nMATCH (o)-[r]->(e:Entity {jurisdiction: \"SAM\"})\nRETURN DISTINCT o.name"
+  },
+  {
+    "id": "instance_id_30509",
+    "question": "What is the `lastEditTimestamp` of the address with `icij_id` 'F969D23B2EDF91CAEBE119A675B61AAB'?",
+    "cypher": "MATCH (a:Address {icij_id: 'F969D23B2EDF91CAEBE119A675B61AAB'})\nRETURN a.lastEditTimestamp"
+  },
+  {
+    "id": "instance_id_30510",
+    "question": "What are the names of entities that share the same officer as the entity with `ibcRUC` '25249'?",
+    "cypher": "MATCH (e:Entity {ibcRUC: '25249'})-[:officer_of]-(o:Officer)\nMATCH (o)-[:officer_of]-(other:Entity)\nWHERE other.ibcRUC <> '25249'\nRETURN DISTINCT other.name"
+  },
+  {
+    "id": "instance_id_30533",
+    "question": "What is the average number of entities that each address serves as a 'registered_address' for?",
+    "cypher": "MATCH (a:Address)<-[:registered_address]-(e)\nWITH id(a) AS address_id, count(e) AS entity_count\nRETURN avg(entity_count) AS average_entities_per_address"
+  },
+  {
+    "id": "instance_id_30539",
+    "question": "What are the names of the entities that have an officer with the name 'CHIAU SING CHI'?",
+    "cypher": "MATCH (o:Officer {name: 'CHIAU SING CHI'})-[:officer_of]->(e:Entity)\nRETURN e.name"
+  },
+  {
+    "id": "instance_id_30543",
+    "question": "What are the names of the top 3 entities with the most officers associated with them?",
+    "cypher": "MATCH (e:Entity)<-[r:officer_of]-(o:Officer)\nWITH e.name AS entity_name, size(collect(o.node_id)) AS officer_count\nORDER BY officer_count DESC\nLIMIT 3\nRETURN entity_name"
+  },
+  {
+    "id": "instance_id_30546",
+    "question": "What are the first 3 `incorporation_date`s of entities with `country_codes` 'HKG'?",
+    "cypher": "MATCH (e:Entity)\nWHERE e.country_codes = 'HKG'\nWITH e.incorporation_date AS incorporation_date, e\nORDER BY incorporation_date\nRETURN DISTINCT incorporation_date\nLIMIT 3"
+  },
+  {
+    "id": "instance_id_30552",
+    "question": "Find the officers with `sourceID` \"Panama Papers\" and a connection to an entity with `countries` \"Hong Kong\".",
+    "cypher": "MATCH (o:Officer)-[r:officer_of]->(e:Entity)\nWHERE o.sourceID = \"Panama Papers\" AND e.countries = \"Hong Kong\"\nRETURN DISTINCT o.name"
+  },
+  {
+    "id": "instance_id_30561",
+    "question": "What is the most common country for entities that have been struck off?",
+    "cypher": "MATCH (e:Entity)\nWHERE e.struck_off_date IS NOT NULL\nWITH e.countries AS country, count(*) AS count\nRETURN country, count\nORDER BY count DESC\nLIMIT 1"
+  },
+  {
+    "id": "instance_id_30579",
+    "question": "How many officers are connected to entities with the jurisdiction \"SAM\"?",
+    "cypher": "MATCH (e:Entity {jurisdiction: \"SAM\"})<-[:officer_of]-(o:Officer)\nRETURN count(DISTINCT o) AS officer_count"
+  },
+  {
+    "id": "instance_id_30586",
+    "question": "How many entities have the status \"Defaulted\"?",
+    "cypher": "MATCH (e:Entity)\nWHERE e.status = \"Defaulted\"\nRETURN count(e) AS count"
+  },
+  {
+    "id": "instance_id_30589",
+    "question": "List the officers who are officers of entities that have been struck off and have a registered address in the same country as the entity.",
+    "cypher": "MATCH (e:Entity)\nWHERE e.struck_off_date IS NOT NULL\nMATCH (e)-[:officer_of]-(o:Officer)\nMATCH (e)-[:registered_address]-(a:Address)\nWHERE e.countries = a.countries\nRETURN DISTINCT o.name"
+  },
+  {
+    "id": "instance_id_30591",
+    "question": "What is the average number of entities that share the same registered address?",
+    "cypher": "MATCH (e:Entity)-[r:registered_address]->(a:Address)\nWITH a, count(e) AS num_entities\nWITH avg(num_entities) AS average_entities\nRETURN average_entities"
+  },
+  {
+    "id": "instance_id_30592",
+    "question": "Find all entities that have a registered address with a country code that is different from the country code of the entity.",
+    "cypher": "MATCH (e:Entity)-[r:registered_address]->(a:Address)\nWHERE e.country_codes <> a.country_codes\nRETURN DISTINCT e.name"
+  },
+  {
+    "id": "instance_id_30598",
+    "question": "What is the status of the entity with `ibcRUC` '24138'?",
+    "cypher": "MATCH (e:Entity {ibcRUC: '24138'})\nRETURN e.status"
+  },
+  {
+    "id": "instance_id_30602",
+    "question": "How many entities have a company_number?",
+    "cypher": "MATCH (e:Entity)\nWHERE e.company_number IS NOT NULL\nRETURN count(e) AS count"
+  },
+  {
+    "id": "instance_id_30606",
+    "question": "What is the average number of words in the note property of entities?",
+    "cypher": "MATCH (e:Entity) \nWITH size(split(e.note, ' ')) AS words\nRETURN avg(words) AS average_words"
+  },
+  {
+    "id": "instance_id_30608",
+    "question": "What is the most common company_type for entities that have been struck off?",
+    "cypher": "MATCH (e:Entity)\nWHERE e.struck_off_date IS NOT NULL\nWITH e.company_type AS company_type, count(*) AS count\nORDER BY count DESC\nLIMIT 1\nRETURN company_type"
+  },
+  {
+    "id": "instance_id_30611",
+    "question": "How many entities have a service provider that is different from the sourceID of their registered address?",
+    "cypher": "MATCH (e:Entity)-[r:registered_address]->(a:Address)\nWHERE e.service_provider <> r.sourceID\nWITH DISTINCT e\nRETURN count(e)"
+  },
+  {
+    "id": "instance_id_30613",
+    "question": "How many addresses have the same address but different icij_ids?",
+    "cypher": "MATCH (a1:Address)-[:same_as]->(a2:Address)\nWHERE a1.icij_id <> a2.icij_id\nWITH DISTINCT a1\nRETURN count(a1)"
+  },
+  {
+    "id": "instance_id_30615",
+    "question": "How many entities have the same name but different internal_ids?",
+    "cypher": "MATCH (e:Entity)\nWITH e.name AS entity_name, collect(e) AS nodes\nWHERE size(nodes) > 1\nUNWIND nodes AS n\nWITH entity_name, collect(n.internal_id) AS internal_ids\nWHERE size(internal_ids) > 1\nRETURN count(DISTINCT entity_name) AS count"
+  },
+  {
+    "id": "instance_id_30622",
+    "question": "What is the most common country code for officers who are officers of entities with a 'Defaulted' status?",
+    "cypher": "MATCH (o:Officer)-[:officer_of]->(e:Entity)\nWHERE e.status = 'Defaulted'\nWITH o.country_codes AS country_code, count(*) AS count\nORDER BY count DESC\nRETURN country_code, count\nLIMIT 1"
+  },
+  {
+    "id": "instance_id_30628",
+    "question": "How many Intermediaries have a valid_until date before \"01-JAN-2014\"?",
+    "cypher": "MATCH (i:Intermediary)\nWHERE i.valid_until < '01-JAN-2014'\nRETURN count(i)"
+  },
+  {
+    "id": "instance_id_30640",
+    "question": "List the first 5 Officers who are officers of Entities registered in the same country as the entity with the name \"TIANSHENG INDUSTRY AND TRADING CO., LTD.\".",
+    "cypher": "MATCH (e:Entity { name: \"TIANSHENG INDUSTRY AND TRADING CO., LTD.\" })\nWITH e.country_codes AS target_country_code\nMATCH (o:Officer)-[:officer_of]->(e1:Entity { country_codes: target_country_code })\nRETURN o.node_id, o.name\nLIMIT 5"
+  },
+  {
+    "id": "instance_id_30656",
+    "question": "What is the average incorporation year for all Entities registered in Samoa?",
+    "cypher": "MATCH (e:Entity {jurisdiction_description: \"Samoa\"})\nWITH toInteger(substring(e.incorporation_date, 0, 4)) AS incorporation_year\nRETURN avg(incorporation_year)"
+  },
+  {
+    "id": "instance_id_30658",
+    "question": "List the top 5 most common country_codes for registered Intermediaries.",
+    "cypher": "MATCH (i:Intermediary)\nWITH i.country_codes AS country_code, size(collect(i)) AS count\nORDER BY count DESC\nRETURN country_code, count\nLIMIT 5"
+  },
+  {
+    "id": "instance_id_30660",
+    "question": "List the first 3 country codes associated with Intermediaries.",
+    "cypher": "MATCH (i:Intermediary)\nRETURN i.country_codes\nLIMIT 3"
+  },
+  {
+    "id": "instance_id_30661",
+    "question": "What is the name of the Intermediary with node ID 10001?",
+    "cypher": "MATCH (i:Intermediary)\nWHERE i.internal_id = \"10001\"\nRETURN i.name"
+  },
+  {
+    "id": "instance_id_30665",
+    "question": "What is the last edit timestamp of the Address with node ID 14048584?",
+    "cypher": "MATCH (a:Address {node_id: 14048584})\nRETURN a.lastEditTimestamp"
+  },
+  {
+    "id": "instance_id_30668",
+    "question": "What is the address of the Address with node ID 14048584?",
+    "cypher": "MATCH (a:Address {node_id: 14048584})\nRETURN a.address"
+  },
+  {
+    "id": "instance_id_30671",
+    "question": "List the first 5 names of Officers associated with the country \"Samoa\".",
+    "cypher": "MATCH (o:Officer) \nWHERE o.countries = \"Samoa\"\nWITH DISTINCT o.name AS officer_name\nRETURN  officer_name\nLIMIT 5"
+  },
+  {
+    "id": "instance_id_30672",
+    "question": "What is the icij_id of the Officer with node ID 12174285?",
+    "cypher": "MATCH (o:Officer {node_id: 12174285})\nRETURN o.icij_id"
+  },
+  {
+    "id": "instance_id_30685",
+    "question": "List the first 5 countries associated with Entities that have a 'Defaulted' status.",
+    "cypher": "MATCH (e:Entity {status: 'Defaulted'})\nWITH e.countries AS countries\nRETURN collect(DISTINCT countries)[..5] AS country_list"
+  },
+  {
+    "id": "instance_id_30690",
+    "question": "List the first 3 Intermediaries with the country_codes \"ZAF\".",
+    "cypher": "MATCH (i:Intermediary)\nWHERE i.country_codes = \"ZAF\"\nRETURN i\nLIMIT 3"
+  },
+  {
+    "id": "instance_id_30697",
+    "question": "What is the average incorporation date for all entities registered in Samoa?",
+    "cypher": "MATCH (e:Entity)\nWHERE e.jurisdiction_description = 'Samoa'\nRETURN e.incorporation_date AS incorporation_date"
+  },
+  {
+    "id": "instance_id_30704",
+    "question": "Find the officers who have a 'country_codes' value of 'WSM' and are 'officer_of' entities with a 'incorporation_date' before '01-JAN-2000'.",
+    "cypher": "MATCH (o:Officer {country_codes: 'WSM'})-[:officer_of]->(e:Entity)\nWHERE e.incorporation_date < '01-JAN-2000'\nRETURN o.name"
+  },
+  {
+    "id": "instance_id_30706",
+    "question": "List the top 5 intermediaries with the highest number of 'intermediary_of' relationships to entities with a 'jurisdiction' of 'SAM'.",
+    "cypher": "MATCH (i:Intermediary)-[r:intermediary_of]->(e:Entity)\nWHERE e.jurisdiction = 'SAM'\nWITH i, count(r) AS relationshipCount\nORDER BY relationshipCount DESC\nLIMIT 5\nRETURN i.name, relationshipCount"
+  },
+  {
+    "id": "instance_id_30715",
+    "question": "List the top 5 intermediaries with the highest number of 'intermediary_of' relationships to entities with a 'status' of 'Active'.",
+    "cypher": "MATCH (i:Intermediary)-[r:intermediary_of]->(e:Entity)\nWHERE e.status = 'Active'\nWITH i, count(e) AS countActiveEntities\nORDER BY countActiveEntities DESC\nLIMIT 5\nRETURN i.name, countActiveEntities"
+  },
+  {
+    "id": "instance_id_30717",
+    "question": "Find the officers who are 'officer_of' entities that have a 'registered_address' with a 'country_codes' value of 'BHS'.",
+    "cypher": "MATCH (e:Entity)-[:registered_address]->(a:Address)\nWHERE a.country_codes = 'BHS'\nMATCH (o:Officer)-[:officer_of]->(e)\nRETURN DISTINCT o.name AS officer_name"
+  },
+  {
+    "id": "instance_id_30721",
+    "question": "What is the name of the Intermediary with the internal_id \"10001\"?",
+    "cypher": "MATCH (i:Intermediary {internal_id: \"10001\"})\nRETURN i.name"
+  },
+  {
+    "id": "instance_id_30733",
+    "question": "List the first 3 Officers with the country_codes \"WSM\".",
+    "cypher": "MATCH (o:Officer {country_codes: 'WSM'})\nRETURN o.name\nLIMIT 3"
+  },
+  {
+    "id": "instance_id_30738",
+    "question": "List the first 3 Addresses located in the Bahamas.",
+    "cypher": "MATCH (a:Address)\nWHERE a.countries = 'Bahamas'\nRETURN a\nLIMIT 3"
+  },
+  {
+    "id": "instance_id_30898",
+    "question": "List the names of entities where 'MOSSFON SUBSCRIBERS LTD.' is an officer.",
+    "cypher": "MATCH (o:Officer {name: 'MOSSFON SUBSCRIBERS LTD.'})\nMATCH (o)-[:officer_of]->(e:Entity)\nRETURN e.name"
+  },
+  {
+    "id": "instance_id_30902",
+    "question": "What are the country codes of the entity with the name 'TIANSHENG INDUSTRY AND TRADING CO., LTD.'?",
+    "cypher": "MATCH (e:Entity {name: 'TIANSHENG INDUSTRY AND TRADING CO., LTD.'})\nRETURN e.country_codes"
+  },
+  {
+    "id": "instance_id_30908",
+    "question": "What is the status of the entity named 'KENT DEVELOPMENT LIMITED'?",
+    "cypher": "MATCH (e:Entity {name: 'KENT DEVELOPMENT\nLIMITED'})\nRETURN e.status"
+  },
+  {
+    "id": "instance_id_30914",
+    "question": "List the first 5 entities with a 'status' property.",
+    "cypher": "MATCH (n:Entity)\nWHERE n.status IS NOT NULL\nRETURN n\nORDER BY n.node_id\nLIMIT 5"
+  },
+  {
+    "id": "instance_id_30917",
+    "question": "What is the name of the entity with node_id 10000002?",
+    "cypher": "MATCH (e:Entity {node_id: 10000002})\nRETURN e.name"
+  },
+  {
+    "id": "instance_id_30928",
+    "question": "Are there any entities that share the same name but have different jurisdictions?",
+    "cypher": "MATCH (e:Entity)\nWITH e.name AS entityName, collect(e) AS entities\nWHERE size(entities) > 1\nRETURN entities"
+  },
+  {
+    "id": "instance_id_30940",
+    "question": "What is the average number of officers per entity?",
+    "cypher": "MATCH (e:Entity)<-[:officer_of]-(o:Officer)\nWITH count(DISTINCT o) AS totalOfficers, count(DISTINCT e) AS totalEntities\nRETURN round((toFloat(totalOfficers) / toFloat(totalEntities))) AS averageOfficersPerEntity"
+  },
+  {
+    "id": "instance_id_30942",
+    "question": "Which entity has the most recent struck_off_date?",
+    "cypher": "MATCH (e:Entity) \nWHERE e.struck_off_date IS NOT NULL\nRETURN e.node_id, e.struck_off_date\nORDER BY e.struck_off_date DESC\nLIMIT 1"
+  },
+  {
+    "id": "instance_id_30952",
+    "question": "List all entities that have the same registered address as an entity with a status of 'Defaulted'.",
+    "cypher": "MATCH (defaultedEntity:Entity {status: \"Defaulted\"})-[:registered_address]->(commonAddress:Address)\nMATCH (otherEntity:Entity)-[:registered_address]->(commonAddress)\nWHERE otherEntity <> defaultedEntity\nRETURN DISTINCT otherEntity.name"
+  },
+  {
+    "id": "instance_id_30961",
+    "question": "What is the sourceID of the address with node_id 14048584?",
+    "cypher": "MATCH (a:Address {node_id: 14048584})\nRETURN a.sourceID"
+  },
+  {
+    "id": "instance_id_30987",
+    "question": "What is the status of the entity with ibcRUC '25221'?",
+    "cypher": "MATCH (e:Entity {ibcRUC: '25221'})\nRETURN e.status"
+  },
+  {
+    "id": "instance_id_30988",
+    "question": "List the first 3 entities with a sourceID of 'Panama Papers'.",
+    "cypher": "MATCH (e:Entity)\nWHERE e.sourceID = 'Panama Papers'\nWITH e\nLIMIT 3\nRETURN e.name"
+  },
+  {
+    "id": "instance_id_31317",
+    "question": "List the \"jurisdiction\" values of Entities that are linked to an Officer with a \"countries\" value of \"Hong Kong\" and have an \"officer_of\" relationship with an Entity located in Samoa.",
+    "cypher": "MATCH (o:Officer)\nWHERE o.countries = \"Hong Kong\"\nMATCH (o)-[:officer_of]->(e1:Entity)\nWHERE e1.jurisdiction_description = \"Samoa\"\nMATCH (o)-[:officer_of]->(e2:Entity)\nRETURN DISTINCT e2.jurisdiction"
+  },
+  {
+    "id": "instance_id_31355",
+    "question": "List the Officers who share the same name as an Intermediary and have been an \"officer_of\" an Entity incorporated in Samoa.",
+    "cypher": "MATCH (o:Officer)\nMATCH (i:Intermediary)\nWHERE o.name = i.name\nMATCH (o)-[:officer_of]->(e:Entity)\nWHERE e.jurisdiction_description = 'Samoa'\nRETURN DISTINCT o.name"
+  },
+  {
+    "id": "instance_id_31356",
+    "question": "Find all Intermediaries with the status \"SUSPENDED\" that are associated with Entities in Hong Kong.",
+    "cypher": "MATCH (i:Intermediary)-[:intermediary_of]->(e:Entity)\nWHERE i.status = \"SUSPENDED\" AND e.countries = \"Hong Kong\"\nRETURN DISTINCT i.name, i.internal_id"
+  },
+  {
+    "id": "instance_id_31382",
+    "question": "Find all Addresses in Samoa that are linked to Entities with the service provider \"Mossack Fonseca\".",
+    "cypher": "MATCH (e:Entity {service_provider: 'Mossack Fonseca'})-[:registered_address]->(a:Address {countries: 'Samoa'})\nRETURN DISTINCT a"
+  },
+  {
+    "id": "instance_id_31383",
+    "question": "What is the average number of Entities linked to Addresses with a \"countries\" value of \"Samoa\"?",
+    "cypher": "MATCH (a:Address {countries: 'Samoa'})\nWITH a, size([(a)<-[:registered_address]-(:Entity) | 1]) AS entityCount\nRETURN avg(entityCount) AS averageEntityCount"
+  },
+  {
+    "id": "instance_id_31384",
+    "question": "List the Officers who have a \"similar\" relationship to another Officer and are also linked to an Entity with the status \"Defaulted\".",
+    "cypher": "MATCH (o1:Officer)-[r:similar]->(o2:Officer)\nMATCH (o1)-[:officer_of]->(e:Entity)\nWHERE e.status = 'Defaulted'\nRETURN DISTINCT o1.name AS officer_name"
+  },
+  {
+    "id": "instance_id_31389",
+    "question": "Find all Officers who have an \"officer_of\" relationship with an Entity that shares the same \"registered_address\" as an Entity linked to an Intermediary with the \"address\" value containing \"TSIM SHA TSUI\".",
+    "cypher": "MATCH (i:Intermediary)\nWHERE i.address CONTAINS 'TSIM SHA TSUI'\nMATCH (i)-[:intermediary_of]->(e:Entity)\nMATCH (e)-[:registered_address]->(a:Address)\nMATCH (e2:Entity)-[:registered_address]->(a)\nMATCH (o:Officer)-[:officer_of]->(e2)\nRETURN DISTINCT o.name"
+  },
+  {
+    "id": "instance_id_31399",
+    "question": "Which Others have a \"same_name_as\" relationship with an Entity and are both linked to an Address located in the same \"countries\" as their \"jurisdiction_description\"?",
+    "cypher": "MATCH (o:Other)-[:same_name_as]->(e:Entity)\nMATCH (o)-[:registered_address]->(oa:Address)\nMATCH (e)-[:registered_address]->(ea:Address)\nWHERE oa.countries = o.jurisdiction_description AND ea.countries = o.jurisdiction_description\nRETURN DISTINCT o.name AS other_name, e.name AS entity_name, oa.countries AS address_countries"
+  },
+  {
+    "id": "instance_id_31532",
+    "question": "Which Intermediaries are associated with Entities that have a 'Defaulted' status?",
+    "cypher": "MATCH (e:Entity {status: 'Defaulted'}) <-[:intermediary_of]-(i:Intermediary)\nRETURN DISTINCT i.name"
+  },
+  {
+    "id": "instance_id_42529",
+    "question": "Which entities have a country code of HKG?",
+    "cypher": "MATCH (e:Entity)\nWHERE e.country_codes = 'HKG'\nRETURN e.name, e.country_codes"
+  },
+  {
+    "id": "instance_id_42532",
+    "question": "Find the intermediaries that deal with entities in Panama.",
+    "cypher": "MATCH (i:Intermediary)-[:intermediary_of]->(e:Entity)\nWHERE e.countries CONTAINS \"Panama\"\nRETURN i.name AS IntermediaryName, e.name AS EntityName"
+  },
+  {
+    "id": "instance_id_44574",
+    "question": "Which intermediaries serve as officers of entities?",
+    "cypher": "MATCH (i:Intermediary)-[:officer_of]->(e:Entity)\nRETURN i.name AS IntermediaryName, e.name AS EntityName"
+  },
+  {
+    "id": "instance_id_44576",
+    "question": "What are the registered offices for the top 5 intermediaries?",
+    "cypher": "MATCH (i:Intermediary)\nWHERE i.registered_office IS NOT NULL\nRETURN i.name AS intermediary_name, i.registered_office\nORDER BY i.node_id\nLIMIT 5"
+  },
+  {
+    "id": "instance_id_44579",
+    "question": "Find the top 5 entities ordered by their internal ID.",
+    "cypher": "MATCH (e:Entity)\nRETURN e.name, e.internal_id\nORDER BY e.internal_id DESC\nLIMIT 5"
+  },
+  {
+    "id": "instance_id_44582",
+    "question": "Identify the intermediaries with a status of 'ACTIVE'.",
+    "cypher": "MATCH (i:Intermediary)\nWHERE i.status = 'ACTIVE'\nRETURN i.name AS intermediary_name, i.countries AS countries, i.address AS address, i.sourceID AS sourceID"
+  },
+  {
+    "id": "instance_id_44586",
+    "question": "Who are the top 3 officers with the most connections to entities?",
+    "cypher": "MATCH (o:Officer)-[:officer_of]->(e:Entity)\nWITH o, COUNT(e) AS connections\nORDER BY connections DESC\nLIMIT 3\nRETURN o.name AS officer_name, connections"
+  },
+  {
+    "id": "instance_id_44588",
+    "question": "Find the entities that have been incorporated on '23-MAR-2006'.",
+    "cypher": "MATCH (e:Entity)\nWHERE e.incorporation_date = '23-MAR-2006'\nRETURN e.name, e.countries, e.service_provider, e.status, e.jurisdiction_description"
+  },
+  {
+    "id": "instance_id_44590",
+    "question": "What are the most recent entities added to the database based on their last edit timestamp?",
+    "cypher": "MATCH (e:Entity)\nRETURN e.name, e.lastEditTimestamp\nORDER BY e.lastEditTimestamp DESC\nLIMIT 5"
+  },
+  {
+    "id": "instance_id_44592",
+    "question": "What are the top 5 officers linked to the most entities?",
+    "cypher": "MATCH (o:Officer)-[:officer_of]->(e:Entity)\nWITH o, COUNT(e) AS entityCount\nORDER BY entityCount DESC\nLIMIT 5\nRETURN o.name AS OfficerName, entityCount"
+  },
+  {
+    "id": "instance_id_44741",
+    "question": "List the officers that are connected to entities with a node_id greater than '12000000'.",
+    "cypher": "MATCH (o:Officer)-[:connected_to]->(e:Entity)\nWHERE e.node_id > 12000000\nRETURN o.name AS officer_name"
+  },
+  {
+    "id": "instance_id_44742",
+    "question": "List all entities with a dorm date listed.",
+    "cypher": "MATCH (e:Entity)\nWHERE e.dorm_date IS NOT NULL\nRETURN e.name AS entity_name, e.dorm_date AS dorm_date"
+  },
+  {
+    "id": "instance_id_44765",
+    "question": "Identify entities that share the same company number and list their names.",
+    "cypher": "MATCH (e1:Entity)-[:same_company_as]->(e2:Entity)\nRETURN e1.name AS Entity1Name, e2.name AS Entity2Name"
+  },
+  {
+    "id": "instance_id_44777",
+    "question": "Which entities have an inactivation date of '18-FEB-2013'?",
+    "cypher": "MATCH (e:Entity)\nWHERE e.inactivation_date = '18-FEB-2013'\nRETURN e.name AS entity_name, e.inactivation_date"
+  },
+  {
+    "id": "instance_id_44782",
+    "question": "What are the names of entities incorporated in Samoa?",
+    "cypher": "MATCH (e:Entity)\nWHERE e.jurisdiction = 'SAM'\nRETURN e.name AS entity_name"
+  },
+  {
+    "id": "instance_id_44799",
+    "question": "List officers who are nominees in any form according to the 'Offshore Leaks' data.",
+    "cypher": "MATCH (o:Officer)-[r:officer_of]->(e:Entity)\nWHERE r.sourceID = 'Offshore Leaks' AND r.link CONTAINS 'nominee'\nRETURN o.name AS OfficerName"
+  },
+  {
+    "id": "instance_id_44803",
+    "question": "What are the names of entities that have been provided intermediary services by 'MICHAEL PAPAGEORGE, MR.'?",
+    "cypher": "MATCH (i:Intermediary {name: 'MICHAEL PAPAGEORGE, MR.'})-[:intermediary_of]->(e:Entity)\nRETURN e.name AS entity_name"
+  },
+  {
+    "id": "instance_id_44805",
+    "question": "List all entities with a country code of 'HKG' that are in default status.",
+    "cypher": "MATCH (e:Entity)\nWHERE e.country_codes = 'HKG' AND e.status = 'Defaulted'\nRETURN e.name AS entity_name, e.country_codes AS country_code, e.status AS status"
+  },
+  {
+    "id": "instance_id_44811",
+    "question": "Which entities have a company number that starts with '240'?",
+    "cypher": "MATCH (e:Entity)\nWHERE e.company_number STARTS WITH '240'\nRETURN e.name AS entity_name, e.company_number AS company_number"
+  },
+  {
+    "id": "instance_id_44819",
+    "question": "Show the top 5 intermediaries and the entities they are connected to.",
+    "cypher": "MATCH (i:Intermediary)-[:intermediary_of]->(e:Entity)\nRETURN i.name AS Intermediary, e.name AS Entity\nORDER BY i.name\nLIMIT 5"
+  },
+  {
+    "id": "instance_id_44820",
+    "question": "Show entities that were last edited on the same timestamp as 'Top Games Holdings Inc.'",
+    "cypher": "MATCH (e1:Entity {name: 'Top Games Holdings Inc.'})\nWITH e1.lastEditTimestamp AS targetTimestamp\nMATCH (e2:Entity)\nWHERE e2.lastEditTimestamp = targetTimestamp AND e2.name <> 'Top Games Holdings Inc.'\nRETURN e2.name AS EntityName, e2.lastEditTimestamp AS LastEditTimestamp"
+  },
+  {
+    "id": "instance_id_44824",
+    "question": "Identify entities with a type of 'LIMITED LIABILITY COMPANY' in the Paradise Papers.",
+    "cypher": "MATCH (e:Other)\nWHERE e.type = 'LIMITED LIABILITY COMPANY' AND e.sourceID STARTS WITH 'Paradise Papers'\nRETURN e.name, e.node_id, e.incorporation_date, e.jurisdiction, e.jurisdiction_description"
+  },
+  {
+    "id": "instance_id_44832",
+    "question": "Identify the officers with the last name 'SOO' and list their associated entities.",
+    "cypher": "MATCH (o:Officer)-[:officer_of]->(e:Entity)\nWHERE o.name CONTAINS 'SOO'\nRETURN o.name AS OfficerName, e.name AS EntityName"
+  },
+  {
+    "id": "instance_id_44833",
+    "question": "List all 'Other' nodes connected to entities and their connection types.",
+    "cypher": "MATCH (o:Other)-[r:connected_to]->(e:Entity)\nRETURN o.name AS OtherName, e.name AS EntityName, r.link AS ConnectionType"
+  },
+  {
+    "id": "instance_id_44855",
+    "question": "Provide the names of all officers from South Korea.",
+    "cypher": "MATCH (o:Officer)\nWHERE o.countries = \"South Korea\"\nRETURN o.name"
+  },
+  {
+    "id": "instance_id_44864",
+    "question": "Find entities that have a 'registered address' in Samoa.",
+    "cypher": "MATCH (e:Entity)-[:registered_address]->(a:Address)\nWHERE e.jurisdiction_description = 'Samoa'\nRETURN e.name AS entity_name, e.address AS entity_address, a.address AS registered_address"
+  },
+  {
+    "id": "instance_id_44866",
+    "question": "List the names of the top 5 officers from South Korea.",
+    "cypher": "MATCH (o:Officer)\nWHERE o.countries = \"South Korea\"\nRETURN o.name\nORDER BY o.name\nLIMIT 5"
+  },
+  {
+    "id": "instance_id_44869",
+    "question": "What are the names of officers who have a registered address in the Bahamas?",
+    "cypher": "MATCH (o:Officer)-[:registered_address]->(a:Address)\nWHERE a.countries = \"Bahamas\"\nRETURN o.name"
+  },
+  {
+    "id": "instance_id_44873",
+    "question": "List the intermediary names that are similar to any officers.",
+    "cypher": "MATCH (i:Intermediary)-[:similar]->(o:Officer)\nRETURN i.name AS intermediary_name"
+  },
+  {
+    "id": "instance_id_44883",
+    "question": "List the top 3 entities based on their original name.",
+    "cypher": "MATCH (e:Entity)\nRETURN e.original_name AS original_name, e.name AS entity_name\nORDER BY e.original_name\nLIMIT 3"
+  },
+  {
+    "id": "instance_id_44887",
+    "question": "What are the most common jurisdictions for entities?",
+    "cypher": "MATCH (e:Entity)\nWITH e.jurisdiction AS jurisdiction, COUNT(e) AS count\nRETURN jurisdiction, count\nORDER BY count DESC\nLIMIT 10"
+  },
+  {
+    "id": "instance_id_44891",
+    "question": "Which entities have been closed on '28-NOV-2012'?",
+    "cypher": "MATCH (e:Entity)\nWHERE e.closed_date = '28-NOV-2012'\nRETURN e.name AS entity_name, e.closed_date AS closed_date"
+  },
+  {
+    "id": "instance_id_44893",
+    "question": "List the entities that have a note regarding their status.",
+    "cypher": "MATCH (e:Entity)\nWHERE e.note IS NOT NULL\nRETURN e.name AS entity_name, e.note AS status_note"
+  },
+  {
+    "id": "instance_id_44897",
+    "question": "List all officers from South Korea.",
+    "cypher": "MATCH (o:Officer)\nWHERE o.countries = \"South Korea\"\nRETURN o.name"
+  },
+  {
+    "id": "instance_id_44901",
+    "question": "Which officers have been linked to the entity 'NINGBO SUNRISE ENTERPRISES UNITED CO., LTD.'?",
+    "cypher": "MATCH (e:Entity {name: 'NINGBO SUNRISE ENTERPRISES UNITED CO., LTD.'})<-[:officer_of]-(o:Officer)\nRETURN o.name"
+  },
+  {
+    "id": "instance_id_44907",
+    "question": "What are the last known addresses of entities with a status 'Defaulted' in 2013?",
+    "cypher": "MATCH (e:Entity)-[:registered_address]->(a:Address)\nWHERE e.status = 'Defaulted' AND (e.inactivation_date CONTAINS '2013' OR e.struck_off_date CONTAINS '2013')\nRETURN e.name AS entity_name, a.address AS last_known_address"
+  },
+  {
+    "id": "instance_id_44910",
+    "question": "Can you list all entities incorporated on '23-MAR-2006'?",
+    "cypher": "MATCH (e:Entity)\nWHERE e.incorporation_date = '23-MAR-2006'\nRETURN e.name AS entity_name, e.incorporation_date AS incorporation_date"
+  },
+  {
+    "id": "instance_id_44912",
+    "question": "List the entities with a closed date and their closed dates.",
+    "cypher": "MATCH (e:Entity)\nWHERE e.closed_date IS NOT NULL\nRETURN e.name AS entity_name, e.closed_date"
+  },
+  {
+    "id": "instance_id_44936",
+    "question": "What are the names of intermediaries located in 'South Africa'?",
+    "cypher": "MATCH (i:Intermediary)\nWHERE i.countries = 'South Africa'\nRETURN i.name"
+  },
+  {
+    "id": "instance_id_44940",
+    "question": "What are the names of intermediaries that are linked to entities with a status of 'Defaulted'?",
+    "cypher": "MATCH (e:Entity)-[:intermediary_of]-(i:Intermediary)\nWHERE e.status = 'Defaulted'\nRETURN DISTINCT i.name AS IntermediaryName"
+  },
+  {
+    "id": "instance_id_44945",
+    "question": "List entities registered in Samoa with a status of 'Active'.",
+    "cypher": "MATCH (e:Entity)\nWHERE e.jurisdiction = 'SAM' AND e.status = 'Active'\nRETURN e.name AS entity_name, e.incorporation_date AS incorporation_date, e.service_provider AS service_provider"
+  },
+  {
+    "id": "instance_id_44947",
+    "question": "Which entities are registered in Samoa and have a status of 'Defaulted'?",
+    "cypher": "MATCH (e:Entity)\nWHERE e.jurisdiction = 'SAM' AND e.status = 'Defaulted'\nRETURN e.name AS entity_name, e.incorporation_date AS incorporation_date, e.address AS address"
+  },
+  {
+    "id": "instance_id_44950",
+    "question": "Identify the first 3 addresses that are shared by multiple entities or officers.",
+    "cypher": "MATCH (a:Address)<-[:registered_address]-(e:Entity)\nWITH a, COUNT(e) AS entityCount\nWHERE entityCount > 1\nRETURN a.address AS sharedAddress\nUNION\nMATCH (a:Address)<-[:registered_address]-(o:Officer)\nWITH a, COUNT(o) AS officerCount\nWHERE officerCount > 1\nRETURN a.address AS sharedAddress\nLIMIT 3"
+  },
+  {
+    "id": "instance_id_44958",
+    "question": "Can you find any officers linked to the entity 'TIANSHENG INDUSTRY AND TRADING CO., LTD.'?",
+    "cypher": "MATCH (e:Entity {name: \"TIANSHENG INDUSTRY AND TRADING CO., LTD.\"})<-[:officer_of]-(o:Officer)\nRETURN o.name AS officer_name, o.node_id AS officer_node_id"
+  },
+  {
+    "id": "instance_id_44961",
+    "question": "Show the first 5 officers with the sourceID 'Panama Papers'.",
+    "cypher": "MATCH (o:Officer)\nWHERE o.sourceID = 'Panama Papers'\nRETURN o\nLIMIT 5"
+  },
+  {
+    "id": "instance_id_44962",
+    "question": "What entities are connected to the intermediary 'MICHAEL PAPAGEORGE, MR.'?",
+    "cypher": "MATCH (i:Intermediary {name: 'MICHAEL PAPAGEORGE, MR.'})-[:intermediary_of]->(e:Entity)\nRETURN e.name AS entity_name"
+  }
+]
