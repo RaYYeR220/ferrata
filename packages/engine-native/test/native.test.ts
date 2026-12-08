@@ -114,6 +114,12 @@ describe('native engine', () => {
     expect((await e.query('MATCH (n:TxProbe) RETURN count(n) AS c')).rows[0]?.c).toBe(2);
   });
 
+  it('a nested transaction fails fast instead of waiting for itself (8c fix round 1)', async () => {
+    const e = await openFixture();
+    await expect(e.transaction!(async () => e.transaction!(async () => 1))).rejects.toThrow(/nested transaction/);
+    expect(await e.transaction!(async (t) => (await t.query('RETURN 1 AS x')).rows[0]?.x)).toBe(1);
+  });
+
   it('profile returns dbHits', async () => {
     const e = await openFixture();
     expect(e.profile).toBeDefined();

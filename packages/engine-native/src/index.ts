@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Database, type PlanNode, type ParamValue } from '@relate/relate';
@@ -33,6 +34,8 @@ function wrap(conn: Conn, readOnly: boolean, close: () => void): Engine {
   const drained: (() => void)[] = [];
   /** The transaction queue: each one starts after the previous has finished. */
   let txQueue: Promise<unknown> = Promise.resolve();
+  /** Set while a transaction's callback runs (a nested transaction() fails fast). */
+  const inTx = new AsyncLocalStorage<boolean>();
 
   async function run<R>(fn: () => Promise<R>): Promise<R> {
     inFlight++;
@@ -42,10 +45,8 @@ function wrap(conn: Conn, readOnly: boolean, close: () => void): Engine {
       if (--inFlight === 0) for (const f of drained.splice(0)) f();
     }
   }
-  /** Resolves with no query in flight; the caller acts synchronously right after it. */
-  async function idle(): Promise<void> {
-    while (inFlight > 0) await new Promise<void>((resolve) => drained.push(resolve));
-  }
+  /** Settles when the queries in flight have finished. Callers re-check inFlight and act in the same tick. */
+  const drain = () => new Promise<void>((resolve) => drained.push(resolve));
 
   const engine: Engine = {
     kind: 'native',
@@ -63,16 +64,20 @@ function wrap(conn: Conn, readOnly: boolean, close: () => void): Engine {
         return { rows: r.rows as Row[], dbHits: r.plan ? sumDbHits(r.plan.root) : 0, ms };
       }),
     transaction<T>(fn: (tx: Engine) => Promise<T>): Promise<T> {
+      // Inside a transaction's own callback a second one would wait for the first forever (the queue).
+      if (inTx.getStore()) return Promise.reject(new Error('nested transaction: the native engine runs one transaction at a time'));
       const mine = txQueue.then(async () => {
-        await idle();
+        // Each check of inFlight and the synchronous begin/commit/rollback after it run in one tick, so no
+        // query can start in between.
+        while (inFlight > 0) await drain();
         conn.begin();
         try {
-          const out = await fn(engine);
-          await idle();
+          const out = await inTx.run(true, () => fn(engine));
+          while (inFlight > 0) await drain();
           conn.commit();
           return out;
         } catch (e) {
-          await idle();
+          while (inFlight > 0) await drain();
           try {
             conn.rollback();
           } catch {
