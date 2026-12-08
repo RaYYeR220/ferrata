@@ -9,6 +9,7 @@ import { openBudget, runEval, type Candidate, type Method } from '../src/run';
 import { writeSummary } from '../src/report';
 import { veniceFetch } from '../src/llm';
 import { schemaFromCatalog } from '../src/methods/t2';
+import { extractCypher } from '../src/methods/common';
 import { loadHeadline } from '../src/run';
 import type { GoldEntry, Question } from '../src/types';
 
@@ -192,6 +193,17 @@ describe('runEval', () => {
   it('record needs a writable engine', async () => {
     const { llm } = fake(() => null);
     await expect(runEval({ ...base({ method: 'F', llm, out: join(dir, 'ro.jsonl') }), record: true })).rejects.toThrow(/writable/);
+  });
+});
+
+describe('extractCypher', () => {
+  it('takes the last fenced block, a four-backtick fence, or a bare query', () => {
+    expect(extractCypher('a\n```cypher\nMATCH (a) RETURN a\n```\nb\n```\nMATCH (b) RETURN b\n```')).toBe('MATCH (b) RETURN b');
+    expect(extractCypher('````cypher\nRETURN 1\n````')).toBe('RETURN 1');
+    expect(extractCypher('MATCH (n) RETURN count(n)')).toBe('MATCH (n) RETURN count(n)');
+    expect(extractCypher('```python\nprint(1)\n```')).toBeNull();
+    expect(extractCypher('The answer is 5.')).toBeNull();
+    expect(extractCypher(null)).toBeNull();
   });
 });
 
