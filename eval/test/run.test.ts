@@ -291,4 +291,22 @@ describe('writeSummary', () => {
     expect(s.results['small-T1'].goldOk.n).toBe(3);
     expect(s.variance['small-T1'].agreement).toBeCloseTo(0.5);
   });
+
+  it('is byte-identical when regenerated from the same results, dated by the newest result line', async () => {
+    const res = join(dir, 'results-deterministic');
+    const { mkdirSync } = await import('node:fs');
+    mkdirSync(res, { recursive: true });
+    const [a, b] = [...loadHeadline('test')];
+    const line = (qid: string, at: string) => JSON.stringify({
+      qid, method: 'F', tier: 'small', model: 'm', cypher: null, columns: [], rows: [], calls: 1, tokensIn: 1, tokensOut: 1,
+      usd: 0, ms: 1, violations: [], correct: false, reason: 'no_candidate', at,
+    });
+    writeFileSync(join(res, 'small-F.jsonl'), `${line(a!, '2026-12-08T14:02:54.018Z')}\n${line(b!, '2026-12-08T15:01:38.111Z')}\n`);
+    await writeSummary(res);
+    const first = readFileSync(join(res, 'summary.json'), 'utf8');
+    await new Promise((r) => setTimeout(r, 15));
+    await writeSummary(res);
+    expect(readFileSync(join(res, 'summary.json'), 'utf8')).toBe(first);
+    expect(JSON.parse(first).generatedAt).toBe('2026-12-08T15:01:38.111Z');
+  });
 });

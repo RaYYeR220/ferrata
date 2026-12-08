@@ -107,6 +107,7 @@ export const DEFINITIONS = {
   emptyRate: 'produced queries that ran and returned 0 rows / produced queries.',
   means: 'per question with a result line: LLM calls, tokens in/out, USD, wall ms (method plus final query run).',
   variance: 'agreement = share of questions in both the run and its repeat with the same correctness.',
+  generatedAt: 'the newest result line (`at`) among the files summarised, so the same results always give a byte-identical summary.',
 };
 
 /** eval/results/summary.json: per tier × method, on the headline set and on every gold-ok question. */
@@ -128,12 +129,18 @@ export async function writeSummary(resultsDir: string): Promise<void> {
 
   const results: Record<string, unknown> = {};
   const runs = new Map<string, Candidate[]>();
+  // Dated by its inputs, not the clock: regenerating from the same results gives the same bytes.
+  let newest: string | null = null;
+  const seen = (cs: Candidate[]) => {
+    for (const c of cs) if (c.at && (newest === null || c.at > newest)) newest = c.at;
+    return cs;
+  };
   for (const f of files) {
     const m = RUN_FILE.exec(f);
     if (!m) continue;
     const name = f.replace(/\.jsonl$/, '');
     const split: Split = m[3] ? 'train-sample' : 'test';
-    const cands = latest(readCandidates(join(resultsDir, f)));
+    const cands = latest(seen(readCandidates(join(resultsDir, f))));
     runs.set(name, cands);
     const s = setsFor(split);
     results[name] = {
@@ -153,14 +160,14 @@ export async function writeSummary(resultsDir: string): Promise<void> {
     if (!m) continue;
     const name = `${m[1]}-${m[2]}`;
     const main = new Map((runs.get(name) ?? []).map((c) => [c.qid, c]));
-    const rep = latest(readCandidates(join(resultsDir, f))).filter((c) => c.error !== 'budget' && main.has(c.qid));
+    const rep = latest(seen(readCandidates(join(resultsDir, f)))).filter((c) => c.error !== 'budget' && main.has(c.qid));
     const same = rep.filter((c) => !!c.correct === !!main.get(c.qid)!.correct).length;
     const sameCypher = rep.filter((c) => (c.cypher ?? '').trim() === (main.get(c.qid)!.cypher ?? '').trim()).length;
     variance[name] = { common: rep.length, agreement: ratio(same, rep.length), sameCypher: ratio(sameCypher, rep.length) };
   }
 
   const summary = {
-    generatedAt: new Date().toISOString(),
+    generatedAt: newest,
     definitions: DEFINITIONS,
     sets: Object.fromEntries(
       Object.entries(sets).map(([k, s]) => [k, { headline: s.headline.size, goldOk: s.goldOk.size, excludedByGold: s.excluded }]),
