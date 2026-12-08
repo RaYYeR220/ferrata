@@ -1,0 +1,199 @@
+#!/usr/bin/env node
+// Full-store smoke check: opens the store ONCE, read-only, and times the cursor on the real graph.
+// Budgets: look() <= 1.5 s with a menu <= 6,000 chars; anything over 3 s is flagged.
+// Needs the packages built (`npm run build`) and a built store (scripts/build-store.mjs).
+//
+//   node scripts/smoke-full.mjs [stores/offshoreleaks]
+process.env.RELATE_TELEMETRY = '0';
+
+const store = process.argv[2] ?? 'stores/offshoreleaks';
+const LOOK_MS = 1500;
+const MENU_CHARS = 6000;
+const SLOW_MS = 3000;
+const GOAL = 'How many shelf companies in the British Virgin Islands did Mossack Fonseca in Panama set up?';
+
+let core, native;
+try {
+  core = await import('@ferrata/core');
+  native = await import('@ferrata/engine-native');
+} catch (e) {
+  console.error(`smoke-full: cannot load the Ferrata packages (${e instanceof Error ? e.message : e}); run \`npm run build\` first`);
+  process.exit(1);
+}
+const { Cursor, loadCatalog } = core;
+
+const rows = [];
+const failures = [];
+const chars = (m) => JSON.stringify(m).length;
+const fmt = (ms) => `${ms.toFixed(0)} ms`;
+
+/** Runs one op, prints its timing and summary, enforces the budgets. */
+async function step(name, fn, { look = false } = {}) {
+  const t0 = performance.now();
+  const out = await fn();
+  const ms = performance.now() - t0;
+  const menu = out?.ok && out.menu ? out.menu : null;
+  const c = menu ? chars(menu) : out ? chars(out) : 0;
+  const flags = [];
+  if (look && ms > LOOK_MS) flags.push(`OVER ${LOOK_MS} ms`);
+  if (menu && c > MENU_CHARS) flags.push(`MENU OVER ${MENU_CHARS} chars`);
+  if (ms > SLOW_MS) flags.push(`SLOW > ${SLOW_MS} ms`);
+  let summary = '';
+  if (menu) {
+    const at = menu.at;
+    summary = `${at.label} ${at.v} size=${at.size}${at.sizeCapped ? '+' : ''}${menu.sampled ? ` sampled ${menu.sampled.used}/${menu.sampled.of}` : ''} hops=${menu.hops.length} props=${menu.props.length} samples=${menu.samples.length}`;
+  } else if (out && out.ok === false) {
+    summary = `refused ${out.refusal.code}`;
+  }
+  rows.push({ name, ms, chars: c, flags });
+  console.log(`${name.padEnd(58)} ${fmt(ms).padStart(9)} ${String(c).padStart(6)} ch  ${summary}${flags.length ? `  !! ${flags.join(', ')}` : ''}`);
+  for (const f of flags) failures.push(`${name}: ${f} (${fmt(ms)}, ${c} chars)`);
+  return out;
+}
+
+function must(cond, msg) {
+  if (!cond) {
+    failures.push(msg);
+    console.log(`  !! ${msg}`);
+  }
+}
+const ok = (r, what) => {
+  if (!r?.ok) throw new Error(`${what} refused: ${r?.refusal?.code} ${r?.refusal?.message}`);
+  return r;
+};
+
+// ------------------------------------------------------------------ open (once)
+const t0 = performance.now();
+const engine = native.openNative(store, { readOnly: true, timeoutMs: 120000 });
+await engine.query('RETURN 1');
+const openMs = performance.now() - t0;
+console.log(`open ${store} read-only: ${fmt(openMs)}, ${(process.memoryUsage().rss / 1e9).toFixed(2)} GB RSS`);
+const tc = performance.now();
+const catalog = await loadCatalog(engine);
+if (!catalog) {
+  console.error('smoke-full: no catalog in the store; run scripts/build-store.mjs first');
+  process.exit(1);
+}
+console.log(`loadCatalog: ${fmt(performance.now() - tc)}; ${catalog.labels.map((l) => `${l.name} ${l.count}`).join(', ')}`);
+console.log('');
+console.log(`${'op'.padEnd(58)} ${'time'.padStart(9)} ${'menu'.padStart(9)}`);
+
+// ------------------------------------------------------------------ find: namesakes
+const finder = new Cursor(engine, catalog);
+const found = ok(await step("find('MOSSACK FONSECA & CO.')", () => finder.find('MOSSACK FONSECA & CO.')), 'find');
+const namesakes = found.hits.filter((h) => h.name === 'MOSSACK FONSECA & CO.');
+for (const h of found.hits.slice(0, 6)) {
+  console.log(`  ${String(h.nodeId).padStart(9)} ${h.label.padEnd(12)} degree ${String(h.degree).padStart(5)}  ${h.name}  ${JSON.stringify(h.props.countries ?? null)}`);
+}
+const ioCount = async (id) =>
+  Number((await engine.query('MATCH (i:Intermediary)-[r:intermediary_of]->() WHERE i.node_id = $id RETURN count(r) AS n', { id })).rows[0]?.n ?? 0);
+for (const h of namesakes) console.log(`  ${h.nodeId}: intermediary_of out = ${await ioCount(h.nodeId)}`);
+must(namesakes.length >= 2, `expected both MOSSACK FONSECA & CO. namesakes, got ${namesakes.length}`);
+const panama = namesakes.find((h) => h.props.countries === 'Panama');
+must(!!panama, 'no Panama namesake among the hits');
+if (panama) must((await ioCount(panama.nodeId)) === 4364, 'Panama namesake does not have 4,364 intermediary_of edges');
+
+// ------------------------------------------------------------------ start('Entity') + look(), no goal / with goal
+{
+  const c = new Cursor(engine, catalog);
+  await step("start('Entity')  [no goal]", () => c.start('Entity'));
+  await step('look()           [no goal]', () => c.look(), { look: true });
+}
+{
+  const c = new Cursor(engine, catalog, { goal: GOAL });
+  await step("start('Entity')  [goal]", () => c.start('Entity'));
+  await step('look()           [goal]', () => c.look(), { look: true });
+}
+
+// ------------------------------------------------------------------ large frontier filter, refusal, large hop
+let bvi = null;
+{
+  const c = new Cursor(engine, catalog);
+  await step("start('Entity')", () => c.start('Entity'));
+  const r = await step("filter('jurisdiction','=','BVI')", () => c.filter('jurisdiction', '=', 'BVI'));
+  must(r.ok, `BVI filter refused: ${r.refusal?.message}`);
+  bvi = r.ok ? r.menu.at.size : null;
+  await step('look()           [Entity BVI]', () => c.look(), { look: true });
+  const hop = await step("hop('officer_of','in')  [from Entity BVI]", () => c.hop('officer_of', 'in'));
+  must(hop.ok, `officer_of in from BVI refused: ${hop.refusal?.message}`);
+  await step('look()           [Officer <- Entity BVI]', () => c.look(), { look: true });
+}
+{
+  const c = new Cursor(engine, catalog);
+  await step("start('Entity')", () => c.start('Entity'));
+  const r = await step("filter('jurisdiction','=','British Virgin Islands')", () => c.filter('jurisdiction', '=', 'British Virgin Islands'));
+  if (r.ok) must(false, 'British Virgin Islands was accepted instead of refused');
+  else {
+    console.log(`  ${r.refusal.code}: ${r.refusal.message}`);
+    console.log(`  suggestions: ${JSON.stringify(r.refusal.suggestions.slice(0, 3))}`);
+    const s = r.refusal.suggestions.find((x) => x && x.value === 'BVI');
+    must(!!s, 'refusal does not suggest BVI');
+    const real = Number((await engine.query('MATCH (e:Entity) WHERE e.jurisdiction = $j RETURN count(e) AS n', { j: 'BVI' })).rows[0]?.n);
+    console.log(`  BVI: suggested count ${s?.count}, real count ${real}, BVI frontier size ${bvi}`);
+    if (s) must(s.count === real, `suggested BVI count ${s.count} != real count ${real}`);
+  }
+}
+
+// ------------------------------------------------------------------ canonical walk: 612
+const answer = { return: [{ v: 'e1', agg: 'count' }] };
+{
+  const c = new Cursor(engine, catalog, { goal: GOAL });
+  ok(await step("start('Intermediary')", () => c.start('Intermediary')), 'start');
+  ok(await step("filter('name','=','MOSSACK FONSECA & CO.')", () => c.filter('name', '=', 'MOSSACK FONSECA & CO.')), 'filter name');
+  ok(await step("filter('countries','=','Panama')", () => c.filter('countries', '=', 'Panama')), 'filter countries');
+  ok(await step("hop('intermediary_of','out')", () => c.hop('intermediary_of', 'out')), 'hop');
+  await step('look()           [Entity <- Mossack Panama]', () => c.look(), { look: true });
+  ok(await step("filter('jurisdiction','=','BVI')", () => c.filter('jurisdiction', '=', 'BVI')), 'filter BVI');
+  ok(await step("filter('status','=','Shelf company')", () => c.filter('status', '=', 'Shelf company')), 'filter status');
+  const a = ok(await step('answer(count e1)', () => c.answer(answer)), 'answer');
+  const n = Number(Object.values(a.result.rows[0] ?? {})[0]);
+  console.log(`  answer = ${n}  (profile ${a.result.profile ? `${a.result.profile.dbHits} db hits, ${fmt(a.result.profile.ms)}` : 'n/a'})`);
+  console.log(`  ${a.result.cypher.replace(/\n/g, '\n  ')}`);
+  must(n === 612, `canonical walk answered ${n}, expected 612`);
+}
+if (panama) {
+  const c = new Cursor(engine, catalog, { goal: GOAL });
+  ok(await step(`focus(${panama.nodeId})  [Mossack Panama, via find]`, () => c.focus(panama.nodeId)), 'focus');
+  ok(await step("hop('intermediary_of','out')", () => c.hop('intermediary_of', 'out')), 'hop');
+  ok(await step("filter('jurisdiction','=','BVI')", () => c.filter('jurisdiction', '=', 'BVI')), 'filter BVI');
+  ok(await step("filter('status','=','Shelf company')", () => c.filter('status', '=', 'Shelf company')), 'filter status');
+  const a = ok(await step('answer(count e1)', () => c.answer(answer)), 'answer');
+  const n = Number(Object.values(a.result.rows[0] ?? {})[0]);
+  console.log(`  answer = ${n}`);
+  must(n === 612, `focus walk answered ${n}, expected 612`);
+}
+
+// ------------------------------------------------------------------ connect
+{
+  const c = new Cursor(engine, catalog);
+  const pick = async (text) => {
+    const r = ok(await step(`find('${text}')`, () => c.find(text)), 'find');
+    const exact = r.hits.find((h) => h.name === text);
+    const hit = exact ?? r.hits[0];
+    console.log(`  -> ${hit ? `${hit.nodeId} ${hit.label} ${hit.name} (degree ${hit.degree})${exact ? '' : ' [closest, no exact name]'}` : 'no hit'}`);
+    return hit;
+  };
+  const a = await pick('WINTRIS INC.');
+  const b = await pick('MOSSACK FONSECA & CO. (B.V.I.) LTD.');
+  if (a && b) {
+    const r = await step(`connect(${a.nodeId}, ${b.nodeId})`, () => c.connect(a.nodeId, b.nodeId));
+    if (r.ok) {
+      must(r.paths.length > 0, 'connect found no path');
+      for (const p of r.paths) {
+        const hops = p.nodes.map((n, i) => `${n.name} [${n.label}]${i < p.rels.length ? ` -${p.rels[i]}-` : ''}`).join(' ');
+        console.log(`  ${hops}`);
+      }
+    } else must(false, `connect refused: ${r.refusal.message}`);
+  } else must(false, 'could not find both connect endpoints');
+}
+
+// ------------------------------------------------------------------ summary
+const looks = rows.filter((r) => r.name.startsWith('look()'));
+console.log('');
+console.log(`open ${fmt(openMs)}; slowest look() ${fmt(Math.max(...looks.map((r) => r.ms)))}; largest menu ${Math.max(...rows.map((r) => r.chars))} chars`);
+console.log(`final RSS ${(process.memoryUsage().rss / 1e9).toFixed(2)} GB`);
+if (failures.length) {
+  console.log(`smoke-full: ${failures.length} problem(s):`);
+  for (const f of failures) console.log(`  - ${f}`);
+  process.exitCode = 1;
+} else console.log('smoke-full: ok');

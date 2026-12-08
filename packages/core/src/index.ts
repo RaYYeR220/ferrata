@@ -9,3 +9,4 @@ export * from './cursor';
 export * from './grounding';
 export * from './ledger';
 export * from './embed';
+export * from './build';

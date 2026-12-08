@@ -5,3 +5,7 @@ dist/
 eval/.cache/
 apps/web/test-results/
 **/.relate.writer
+.tools/
+stores/**/.relate/
+# A store's WAL segment is part of the store: a read-only open needs it.
+!stores/**/wal/*.log

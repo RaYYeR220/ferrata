@@ -26,11 +26,15 @@ const WRITE_CLAUSE = /(CREATE|MERGE|DELETE|DETACH|SET|REMOVE|DROP|LOAD)/i;
 
 /**
  * Opens `:memory:` and loads the fixture. A memory store cannot be reopened read-only after loading,
- * so `readOnly` returns a guard that rejects write statements.
+ * so `readOnly` returns a guard that rejects write statements. `fulltext: false` skips the fixture's
+ * fulltext index, as on a freshly pulled store.
  */
-export async function openFixture(opts: { readOnly?: boolean } = {}): Promise<Engine> {
+export async function openFixture(opts: { readOnly?: boolean; fulltext?: boolean } = {}): Promise<Engine> {
   const engine = openNative(':memory:');
-  for (const stmt of splitStatements(readFileSync(FIXTURE, 'utf8'))) await engine.query(stmt);
+  for (const stmt of splitStatements(readFileSync(FIXTURE, 'utf8'))) {
+    if (opts.fulltext === false && /^CREATE FULLTEXT INDEX/i.test(stmt)) continue;
+    await engine.query(stmt);
+  }
   if (!opts.readOnly) return engine;
   return {
     ...engine,
