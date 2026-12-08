@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -67,6 +67,16 @@ describe('native engine', () => {
     }
     expect(err).toBeInstanceOf(StoreLockedError);
     expect((err as StoreLockedError).hint).toContain('--read-only');
+  });
+
+  it('a checkpointed store has manifest.json at its root', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ferrata-man-'));
+    dirs.push(dir);
+    const w = openNative(dir);
+    await w.query('CREATE (:T {x: 1})');
+    await w.close(); // checkpoints
+    expect(JSON.parse(readFileSync(join(dir, 'manifest.json'), 'utf8'))).toHaveProperty('format_version');
+    expect(() => openNative(dir)).toThrow(StoreLockedError);
   });
 
   it('junk directory is not reported as locked', () => {

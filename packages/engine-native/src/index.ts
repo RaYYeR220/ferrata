@@ -1,3 +1,5 @@
+import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { Database, type PlanNode, type ParamValue } from '@relate/relate';
 import { StoreLockedError } from '@ferrata/core';
 import type { Engine, QueryResult, Row } from '@ferrata/core';
@@ -60,7 +62,7 @@ function wrap(conn: Conn, readOnly: boolean, close: () => void): Engine {
  *
  * Relate 1.5.0 reports a second writable open of a held store only as a generic
  * `internal error` (code Neo.DatabaseError.General.UnknownError, GQLSTATUS 42000),
- * so a failed writable open is mapped to StoreLockedError only when a read-only open of the same path succeeds.
+ * so a failed writable open is mapped to StoreLockedError only when the directory looks like a store (manifest.json or .relate.lock).
  */
 export function openNative(path: string, opts: OpenNativeOptions = {}): Engine {
   const readOnly = opts.readOnly ?? false;
@@ -68,7 +70,7 @@ export function openNative(path: string, opts: OpenNativeOptions = {}): Engine {
   try {
     db = Database.open(path, { readOnly });
   } catch (e) {
-    if (!readOnly && path !== ':memory:' && isGenericInternal(e) && isHeldByWriter(path)) {
+    if (!readOnly && path !== ':memory:' && isGenericInternal(e) && looksLikeStore(path)) {
       throw new StoreLockedError(path, { cause: e });
     }
     throw e;
@@ -91,14 +93,19 @@ function isGenericInternal(e: unknown): boolean {
 }
 
 /**
- * The generic open failure is identical for a held store and a junk directory. A read-only open
- * succeeds while a writer holds a healthy store and fails on a junk one, so use it to tell them apart.
+ * The generic open failure is identical for a held store and a junk directory. Tell them apart on the
+ * filesystem only (no engine open, which costs ~30 s and ~6.5 GB on the full store): a store has a valid
+ * manifest.json, or, when it was just created and never checkpointed, Relate's `.relate.lock` file.
  */
-function isHeldByWriter(path: string): boolean {
+function looksLikeStore(path: string): boolean {
   try {
-    Database.open(path, { readOnly: true });
-    return true; // the 1.5.0 client has no close; the probe handle is released when collected
+    const manifest = join(path, 'manifest.json');
+    if (existsSync(manifest)) {
+      JSON.parse(readFileSync(manifest, 'utf8'));
+      return true;
+    }
   } catch {
     return false;
   }
+  return existsSync(join(path, '.relate.lock'));
 }
