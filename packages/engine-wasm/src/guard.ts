@@ -2,7 +2,9 @@
 export const WRITE_CLASS = /^\s*(CREATE|MERGE|DELETE|SET|REMOVE|DROP|LOAD)/i;
 
 /** String literals, quoted names and comments, matched together so that one never starts inside another. */
-const TOKENS = /'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|`(?:[^`]|``)*`|\/\/[^\n]*|\/\*[\s\S]*?\*\//g;
+// A // comment ends at any line terminator Cypher's lexer knows (\n, \r, U+2028, U+2029), not only \n: the
+// terminator is left in place, so what follows it is still read.
+const TOKENS = /'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|`(?:[^`]|``)*`|\/\/[^\n\r\u2028\u2029]*|\/\*[\s\S]*?\*\//g;
 const LOAD_CSV = /(^|[^.\w$])LOAD[^\w$]*CSV(?![\w$])/i;
 const WRITE_CLAUSE = /(^|[^.\w$])(CREATE|MERGE|DELETE|DETACH|SET|REMOVE|DROP|LOAD|FOREACH)(?![\w$])/i;
 /** The name after CALL (a procedure, with or without parentheses), and dotted function calls a.b.c(…). */
@@ -15,8 +17,13 @@ function writeWord(segment: string): boolean {
   const m = WRITE_WORD.exec(seg);
   return !!m && !/[a-z]/.test(seg.charAt(m[0].length));
 }
+/** Procedure families that write, run Cypher or administer, whatever their last name segment says. */
+const WRITE_FAMILIES = /^(apoc\.(refactor|periodic|cypher|do|export|trigger|atomic|lock|schema|create|merge)|dbms)(\.|$)/;
 const writesByName = (bare: string) =>
-  [...bare.matchAll(CALL_NAME), ...bare.matchAll(DOTTED_CALL)].some((m) => m[1]!.split('.').some(writeWord));
+  [...bare.matchAll(CALL_NAME), ...bare.matchAll(DOTTED_CALL)].some((m) => {
+    const name = m[1]!.replace(/\s+/g, '');
+    return WRITE_FAMILIES.test(name.toLowerCase()) || name.split('.').some(writeWord);
+  });
 
 const WORD_CHAR = /[\w$]/;
 

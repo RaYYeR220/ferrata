@@ -77,6 +77,7 @@ describe('ui server', () => {
       'MATCH (`n`) SET`n`.x = 1',
       'MATCH (`n`) REMOVE`n`.x',
       'MATCH (`n`) DETACH DELETE`n`',
+      'MATCH (n) // x\rDELETE n',
       "CALL/*x*/db.create.setNodeVectorProperty(n, 'k', [1.0])",
       'call\n// c\n db.create.x',
     ]) {
@@ -84,6 +85,9 @@ describe('ui server', () => {
       expect(r.status, cypher).toBe(403);
       expect(JSON.parse(r.text).error, cypher).toMatch(/read-only/);
     }
+    // The guard itself refuses it (not only the read-only handle behind it): a // comment ends at \r.
+    const cr = await raw(ui.port, 'POST', '/query', { cypher: 'MATCH (n) // x\rDELETE n' });
+    expect(JSON.parse(cr.text).error).toBe('write statements are refused: this engine is read-only');
     // On the read-only handle too: LOAD CSV reads local files.
     for (const cypher of ["LOAD CSV FROM 'file:///etc/passwd' AS r RETURN r", "MATCH (n) WITH n LIMIT 1 LOAD CSV FROM 'file:///c:/x' AS r RETURN r"]) {
       const r = await raw(ui.port, 'POST', '/query', { cypher });

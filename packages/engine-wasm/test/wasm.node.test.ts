@@ -82,6 +82,16 @@ describe('write guard', () => {
       'MATCH (`n`) REMOVE`n`.x',
       'MATCH (`n`) DETACH DELETE`n`',
       'MATCH (n)SET n.x = 1',
+      // A // comment ends at \r, \r\n, U+2028 and U+2029 too: what follows is a clause.
+      'MATCH (n) // x\rDELETE n',
+      'MATCH (n) // x\r\nDELETE n',
+      'MATCH (n) // x\u2028DELETE n',
+      'MATCH (n) // x\u2029DELETE n',
+      "CALL apoc.periodic.iterate('MATCH (n) RETURN n', 'DETACH DELETE n', {})",
+      'CALL apoc.refactor.mergeNodes([a, b])',
+      "CALL apoc.cypher.runWrite('CREATE (n)', {})",
+      'CALL apoc.do.when(true, $q, $q, {})',
+      'CALL dbms.components()',
     ]) {
       expect(writeRefusal(cypher), cypher).not.toBeNull();
     }
@@ -97,6 +107,8 @@ describe('write guard', () => {
       'MATCH (a:Address) RETURN a.address AS address, count(*) AS settings',
       'MATCH (n) RETURN n.`settings` AS s, n.`set` AS t, n.`delete` AS d',
       'MATCH (n:`Set`) RETURN n AS `delete`',
+      'MATCH (n) // x DELETE n\nRETURN n',
+      'MATCH (n) // x DELETE n',
       'MATCH (n)-[r:`CREATE`]->(m) RETURN m.`merge` AS x',
       "MATCH (n) WHERE n.name STARTS WITH \"LOAD CSV\" RETURN n",
     ]) {
