@@ -23,12 +23,12 @@ describe('score', () => {
   it('order matters only with ORDER BY', () => {
     const g = gold([[1], [2], [3]]);
     expect(score(g, cand([[3], [2], [1]]), 'MATCH (n) RETURN n.x').correct).toBe(true);
-    expect(score(g, cand([[3], [2], [1]]), 'MATCH (n) RETURN n.x ORDER BY n.x').correct).toBe(false);
+    expect(score(g, cand([[3], [2], [1]]), 'MATCH (n) RETURN n.x ORDER BY n.x').reason).toBe('match_tie_order');
     expect(score(g, cand([[1], [2], [3]]), 'MATCH (n) RETURN n.x ORDER BY n.x').correct).toBe(true);
     // ORDER BY + LIMIT: ordered prefix compared
     const g2 = gold([[3], [2]]);
     expect(score(g2, cand([[3], [2]]), 'MATCH (n) RETURN n.x ORDER BY n.x DESC LIMIT 2').correct).toBe(true);
-    expect(score(g2, cand([[2], [3]]), 'MATCH (n) RETURN n.x ORDER BY n.x DESC LIMIT 2').correct).toBe(false);
+    expect(score(g2, cand([[2], [3]]), 'MATCH (n) RETURN n.x ORDER BY n.x DESC LIMIT 2').reason).toBe('match_tie_order');
   });
 
   it('limit without order uses superset', () => {
@@ -80,7 +80,7 @@ describe('large gold digests', () => {
     expect(score(small, cand([...rows.slice(1), [0, 'zzz']]), cy).correct).toBe(false);
     const ordered = 'MATCH (n) RETURN n.id, n.name ORDER BY n.id';
     expect(score(small, cand(rows), ordered).correct).toBe(true);
-    expect(score(small, cand([...rows].reverse()), ordered).correct).toBe(false);
+    expect(score(small, cand([...rows].reverse()), ordered).reason).toBe('match_tie_order');
   });
 
   it('leaves small answers alone', () => {
@@ -109,5 +109,17 @@ describe('review fixes', () => {
     expect(hasLimit('MATCH (n) RETURN n LIMIT 3')).toBe(true);
     expect(stripLimit("MATCH (n {name: 'LIMIT 5'}) RETURN n LIMIT 3")).toBe("MATCH (n {name: 'LIMIT 5'}) RETURN n LIMIT 5000");
     expect(stripLimit('MATCH (n) WITH n LIMIT 3 RETURN n')).toBeNull();
+  });
+});
+
+describe('ORDER BY tie order', () => {
+  const cy = 'MATCH (n) RETURN n.x ORDER BY n.y LIMIT 2';
+  it('same rows in another order is correct (match_tie_order); exact order is plain match', () => {
+    const g = gold([[1], [2]]);
+    expect(score(g, cand([[1], [2]]), cy).reason).toBe('match');
+    expect(score(g, cand([[2], [1]]), cy)).toEqual({ correct: true, reason: 'match_tie_order' });
+  });
+  it('different rows at the cut-off stay incorrect', () => {
+    expect(score(gold([[1], [2]]), cand([[1], [3]]), cy)).toEqual({ correct: false, reason: 'mismatch' });
   });
 });

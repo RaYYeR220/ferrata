@@ -29,3 +29,10 @@ Re-fetch with `npx tsx eval/src/cli.ts fetch-gold`.
 Relate store reproduces the gold (parity `identical`) AND the question is not unverifiable. Unverifiable means
 LIMIT without ORDER BY whose unlimited pool reached the 5,000-row cap (`rowsNoLimitTruncated`) or could not be
 fetched; `score()` returns reason `unverifiable` for those. Rebuilt by `npx tsx eval/scripts/parity.ts`.
+
+# ORDER BY tie rule
+
+For gold queries with ORDER BY, exact row order is `match`. If the order differs but the candidate's row multiset
+equals the gold's (same rows, e.g. ties at equal sort keys ordered differently by the two engines), the answer is
+correct with reason `match_tie_order`. Ties that swap different rows in or out at a LIMIT cut-off stay `mismatch`
+(documented limitation). The rule lives in `score()` and applies to every method alike.

@@ -1,8 +1,8 @@
 {
  "rule": "headline = gold status ok AND Relate parity identical AND NOT unverifiable (LIMIT without ORDER BY with a truncated no-limit pool)",
- "generatedAt": "2026-12-08T11:46:30.695Z",
+ "generatedAt": "2026-12-08T11:59:39.742Z",
  "test": {
-  "size": 94,
+  "size": 95,
   "total": 115,
   "items": [
    {
@@ -417,8 +417,8 @@
    },
    {
     "id": "instance_id_44570",
-    "headline": false,
-    "reason": "different"
+    "headline": true,
+    "reason": "ok"
    },
    {
     "id": "instance_id_44572",
@@ -583,7 +583,7 @@
   ]
  },
  "train-sample": {
-  "size": 128,
+  "size": 131,
   "total": 150,
   "items": [
    {
@@ -748,8 +748,8 @@
    },
    {
     "id": "instance_id_21968",
-    "headline": false,
-    "reason": "different"
+    "headline": true,
+    "reason": "ok"
    },
    {
     "id": "instance_id_21971",
@@ -1128,8 +1128,8 @@
    },
    {
     "id": "instance_id_44579",
-    "headline": false,
-    "reason": "different"
+    "headline": true,
+    "reason": "ok"
    },
    {
     "id": "instance_id_44582",
@@ -1148,8 +1148,8 @@
    },
    {
     "id": "instance_id_44590",
-    "headline": false,
-    "reason": "different"
+    "headline": true,
+    "reason": "ok"
    },
    {
     "id": "instance_id_44592",

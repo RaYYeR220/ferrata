@@ -141,7 +141,7 @@ export function hasLimit(cypher: string): boolean {
 
 export type ScoreResult = {
   correct: boolean;
-  reason: 'match' | 'mismatch' | 'no_candidate' | 'excluded' | 'unverifiable';
+  reason: 'match' | 'mismatch' | 'no_candidate' | 'excluded' | 'unverifiable' | 'match_tie_order';
 };
 
 const sha = (keys: string[]): string => createHash('sha256').update(keys.join('\n')).digest('hex');
@@ -157,6 +157,8 @@ export function compactEntry(g: GoldEntry): GoldEntry {
  * Execution-match scoring. `cand.rows` must already be normalized the same way as the gold
  * (nodes -> node_id, relationship endpoints resolved to node_ids, see scripts/parity.ts `candidate()`),
  * otherwise store-specific elementIds leak into the comparison.
+ * ORDER BY: exact row order is 'match'; same row multiset in another order (ties at equal sort keys) is correct with
+ * reason 'match_tie_order'. Different rows at a LIMIT cut-off stay 'mismatch'.
  * LIMIT-without-ORDER-BY questions whose unlimited pool was truncated are 'unverifiable' (neither correct nor wrong).
  */
 export function score(
@@ -172,14 +174,18 @@ export function score(
   const d = gold.rowsDigest;
   const count = gold.rowCount ?? gold.rows.length;
   let ok: boolean;
+  let tie = false;
   if (limit && !order && gold.rowsNoLimitTruncated) return { correct: false, reason: 'unverifiable' };
   if (limit && !order && gold.rowsNoLimit) {
     ok = c.length === count && subMultiset(c, rowKeys(gold.rowsNoLimit));
   } else if (d) {
-    ok = c.length === count && (order ? sha(c) === d.ordered : sha([...c].sort()) === d.sorted);
+    const sortedOk = c.length === count && sha([...c].sort()) === d.sorted;
+    ok = order ? c.length === count && sha(c) === d.ordered : sortedOk;
+    if (order && !ok && sortedOk) (ok = true), (tie = true);
   } else {
     const g = rowKeys(gold.rows);
     ok = order ? sameSequence(c, g) : sameMultiset(c, g);
+    if (order && !ok && sameMultiset(c, g)) (ok = true), (tie = true);
   }
-  return { correct: ok, reason: ok ? 'match' : 'mismatch' };
+  return { correct: ok, reason: ok ? (tie ? 'match_tie_order' : 'match') : 'mismatch' };
 }
