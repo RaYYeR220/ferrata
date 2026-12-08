@@ -1,0 +1,116 @@
+import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+
+const here = (p: string) => fileURLToPath(new URL(p, import.meta.url));
+const BIN = here('../dist/bin.js');
+const HELPER = here('./helpers/store-proc.mjs');
+const FIXTURE = here('../../../packages/core/test/fixture/offshore-mini.cypher');
+
+let dir: string;
+let store: string;
+let held: ChildProcess | null = null;
+
+/** Runs the built bin; stdin is piped when given. */
+function ferrata(args: string[], input = ''): Promise<{ code: number | null; out: string; err: string }> {
+  return new Promise((resolve) => {
+    const p = spawn(process.execPath, [BIN, ...args], { env: { ...process.env, RELATE_TELEMETRY: '0' } });
+    let out = '';
+    let err = '';
+    p.stdout.on('data', (d) => (out += d));
+    p.stderr.on('data', (d) => (err += d));
+    p.on('close', (code) => resolve({ code, out, err }));
+    p.stdin.end(input);
+  });
+}
+
+beforeAll(async () => {
+  // The CLI under test is the built one (npm run build); build it when it is missing.
+  if (!existsSync(BIN)) {
+    const r = spawnSync('npm', ['run', 'build'], { cwd: here('../../..'), shell: true, encoding: 'utf8' });
+    if (r.status !== 0) throw new Error(`cannot build the CLI: ${r.stdout}${r.stderr}`);
+  }
+  dir = mkdtempSync(join(tmpdir(), 'ferrata-cli-'));
+  store = join(dir, 'mini');
+  const r = spawnSync(process.execPath, [HELPER, 'make', store, FIXTURE], { cwd: here('../../..'), encoding: 'utf8' });
+  if (r.status !== 0) throw new Error(`cannot make the test store: ${r.stdout}${r.stderr}`);
+}, 300_000);
+
+afterAll(async () => {
+  held?.kill();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+describe('ferrata cli', () => {
+  it('--help lists 8 commands', async () => {
+    const r = await ferrata(['--help']);
+    expect(r.code).toBe(0);
+    const lines = r.out.split('\n').slice(r.out.split('\n').findIndex((l) => l.startsWith('Commands:')) + 1);
+    const names = lines.map((l) => /^ {2}(\w+)/.exec(l)?.[1]).filter((n): n is string => !!n && n !== 'help');
+    expect(names).toEqual(['build', 'ask', 'walk', 'mcp', 'ui', 'eval', 'routes', 'seed']);
+  });
+
+  it('usage errors exit 2 with a one-liner', async () => {
+    const r = await ferrata(['ask']);
+    expect(r.code).toBe(2);
+    const m = await ferrata(['routes', '--store', join(dir, 'nope')]);
+    expect(m.code).toBe(2);
+    expect(m.err).toMatch(/no store at .*--store/);
+  });
+
+  it('walk scripted via stdin answers', async () => {
+    const r = await ferrata(['walk', '--store', store], '1\nanswer count\n');
+    expect(r.err).toContain('indexing');
+    expect(r.code).toBe(0);
+    expect(r.out).toContain('RETURN count(');
+    expect(r.out).toMatch(/rows \(1\)/);
+  });
+
+  it('walk takes a filter command and refuses a bad value without crashing', async () => {
+    const r = await ferrata(['walk', '--store', store], '1\nf name = ZZZ-NOT-A-NAME\nback\nquit\n');
+    expect(r.code).toBe(0);
+    expect(r.out).toMatch(/refused|rows|at /);
+  });
+
+  it('routes on a store with no routes', async () => {
+    const r = await ferrata(['routes', '--store', store]);
+    expect(r.code).toBe(0);
+    expect(r.out).toContain('no routes yet');
+  });
+
+  it('ask without a key exits 2', async () => {
+    const r = await new Promise<{ code: number | null; err: string }>((resolve) => {
+      const env = { ...process.env, VENICE_API_KEY: '', FERRATA_API_KEY: '' };
+      const p = spawn(process.execPath, [BIN, 'ask', 'hello', '--store', store], { env });
+      let err = '';
+      p.stderr.on('data', (d) => (err += d));
+      p.on('close', (code) => resolve({ code, err }));
+    });
+    expect(r.code).toBe(2);
+    expect(r.err).toContain('FERRATA_API_KEY');
+  });
+
+  it('eval with an unknown subcommand exits 2', async () => {
+    const r = await ferrata(['eval', 'nonsense']);
+    expect(r.code).toBe(2);
+    expect(r.err).toContain('usage: ferrata eval');
+  });
+
+  it('locked store exits 3 with hint', async () => {
+    const h = spawn(process.execPath, [HELPER, 'hold', store], { cwd: here('../../..') });
+    held = h;
+    await new Promise<void>((resolve, reject) => {
+      h.stdout.on('data', (d) => String(d).includes('READY') && resolve());
+      h.on('close', () => reject(new Error('holder exited before READY')));
+    });
+    const r = await ferrata(['build', '--store', store]);
+    expect(r.code).toBe(3);
+    expect(r.err).toContain('--read-only');
+    expect(r.err).not.toContain('    at ');
+    h.stdin.end();
+    held = null;
+  });
+});

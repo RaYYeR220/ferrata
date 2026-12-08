@@ -1,0 +1,125 @@
+import { Command, CommanderError } from 'commander';
+import { describeError, err, UsageError } from './commands/common';
+
+const FULL_NOTE = 'Default store: <repo>/stores/offshoreleaks (open takes ~30 s and ~7 GB RAM). stores/offshoreleaks-slice is the low-RAM fallback.';
+const storeOpt = '--store <dir>';
+const storeDesc = 'store directory (default: <repo>/stores/offshoreleaks; stores/offshoreleaks-slice for low RAM)';
+
+/** The `ferrata` command tree. Commands load their code on use, so --help stays instant. */
+export function buildProgram(run: (code: number) => void): Command {
+  const program = new Command('ferrata')
+    .description(`A graph-walking cursor for AI agents over Relate.\n${FULL_NOTE}`)
+    .version('0.1.0')
+    .exitOverride()
+    .showHelpAfterError('(ferrata <command> --help for usage)');
+
+  const act = <A extends unknown[]>(fn: (...a: A) => Promise<number>) => async (...a: A) => run(await fn(...a));
+
+  program
+    .command('build')
+    .description('prepare a pulled store: indexes, catalog, ledger schema (opens it writable)')
+    .option(storeOpt, storeDesc)
+    .action(act(async (o: { store?: string }) => (await import('./commands/build')).build(o)));
+
+  program
+    .command('ask')
+    .description('an LLM walks the graph to answer a question; prints steps, Cypher, rows, cost')
+    .argument('<question>', 'the question, in quotes')
+    .option(storeOpt, storeDesc)
+    .option('--model <id>', 'model id (env FERRATA_MODEL; default qwen-4-35b-a3b)')
+    .option('--record', 'record the walk in the store ledger (never counts as a win)')
+    .option('--max-steps <n>', 'step cap', (v) => Number(v))
+    .option('--budget <usd>', 'hard spend cap for this question, USD (default 0.25)', (v) => Number(v))
+    .addHelpText('after', '\nEnv: FERRATA_BASE_URL (default https://api.venice.ai/api/v1), FERRATA_API_KEY (default VENICE_API_KEY), FERRATA_MODEL.')
+    .action(act(async (q: string, o) => (await import('./commands/ask')).ask(q, { store: o.store, model: o.model, record: o.record, maxSteps: o.maxSteps, budget: o.budget })));
+
+  program
+    .command('walk')
+    .description('interactive walk: numbered menu, f <key> <op> <value>, find, focus, back, answer')
+    .option(storeOpt, storeDesc)
+    .option('--goal <text>', 'what you are looking for (ranks sample names)')
+    .option('--record', 'record the answered walk in the store ledger')
+    .action(act(async (o) => (await import('./commands/walk')).walk(o)));
+
+  program
+    .command('mcp')
+    .description('MCP server for Claude Code (stdio, or --http <port>)')
+    .option(storeOpt, storeDesc)
+    .option('--http <port>', 'serve streamable HTTP on 127.0.0.1:<port> instead of stdio')
+    .option('--record', 'open the store writable and record walks')
+    .action(act(async (o) => (await import('./commands/mcp')).mcp(o)));
+
+  program
+    .command('ui')
+    .description('the web app and a local engine on 127.0.0.1')
+    .option(storeOpt, storeDesc)
+    .option('--port <port>', 'port', '7400')
+    .option('--record', 'open the store writable and accept ledger writes')
+    .action(act(async (o) => (await import('./commands/ui')).ui(o)));
+
+  program
+    .command('eval')
+    .description('run the eval: fetch-gold | pilot | run | report (spawns eval/src/cli.ts under tsx)')
+    .argument('<subcommand>', 'fetch-gold | pilot | run | report')
+    .argument('[args...]', 'passed through: --tier small --method T1|T2|F|FR --model --store --record --fresh --resume --limit')
+    .allowUnknownOption()
+    .helpOption('-h, --help')
+    .action(act(async (sub: string, rest: string[]) => (await import('./commands/eval')).evalCommand([sub, ...rest])));
+
+  program
+    .command('routes')
+    .description('list recorded routes, most confirmed wins first')
+    .option(storeOpt, storeDesc)
+    .option('--top <n>', 'how many', (v) => Number(v), 20)
+    .option('--json', 'machine-readable output')
+    .action(act(async (o) => (await import('./commands/routes')).routes(o)));
+
+  program
+    .command('seed')
+    .description('cut the browser seed slice and the slice store out of the full store')
+    .option(storeOpt, storeDesc)
+    .option('--out <dir>', 'seed directory (default apps/web/public/seed)')
+    .option('--slice <dir>', 'slice store directory (default stores/offshoreleaks-slice)')
+    .option('--top <n>', 'top intermediaries to consider (default 300)', (v) => Number(v))
+    .action(
+      act(async (o) => {
+        process.env.RELATE_TELEMETRY = '0';
+        let mod: typeof import('./commands/seed');
+        try {
+          mod = await import('./commands/seed');
+        } catch {
+          err('ferrata seed is not available in this build');
+          return 2;
+        }
+        try {
+          const r = await mod.exportSeed({ store: o.store, out: o.out, sliceStore: o.slice, top: o.top });
+          console.log(JSON.stringify(r, null, 2));
+          return 0;
+        } catch (e) {
+          if (e instanceof mod.SeedCapError) throw new Error(`cap exceeded: ${e.message}`);
+          if (e instanceof mod.SeedStoryError) throw new Error(`story check failed: ${e.message}`);
+          throw e;
+        }
+      }),
+    );
+
+  return program;
+}
+
+/** Runs the CLI; returns the process exit code. */
+export async function main(argv: string[]): Promise<number> {
+  let code = 0;
+  const program = buildProgram((c) => (code = c));
+  try {
+    await program.parseAsync(argv, { from: 'user' });
+    return code;
+  } catch (e) {
+    if (e instanceof CommanderError) return e.exitCode === 0 ? 0 : 2;
+    const d = describeError(e);
+    err(`ferrata: ${d.message}`);
+    if (process.env.FERRATA_DEBUG && e instanceof Error && e.stack) err(e.stack);
+    return d.code;
+  }
+}
+
+export { UsageError };

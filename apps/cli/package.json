@@ -10,7 +10,7 @@
     "dist"
   ],
   "scripts": {
-    "build": "tsup src/index.ts --format esm --dts --clean",
+    "build": "tsup src/index.ts src/bin.ts --format esm --dts --clean",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
@@ -18,9 +18,13 @@
     "@ferrata/core": "*",
     "@ferrata/engine-native": "*",
     "@ferrata/engine-wasm": "*",
-    "@modelcontextprotocol/sdk": "^1.32.2"
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "commander": "^12.1.0"
   },
   "devDependencies": {
     "@ferrata/engine-http": "*"
+  },
+  "bin": {
+    "ferrata": "./dist/bin.js"
   }
 }
