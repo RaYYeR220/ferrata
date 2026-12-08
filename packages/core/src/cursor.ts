@@ -52,6 +52,8 @@ export interface StepRecord {
   ok: boolean;
   refusal?: Refusal['code'];
   frontier: number | null;
+  /** `frontier` is a lower bound: counting stopped there (the menu showed "N+"). */
+  frontierCapped?: true;
   menuSize: number;
   sawNodeIds: number[];
   ms: number;
@@ -63,6 +65,8 @@ export interface WalkState {
   pattern: Pattern | null;
   cypher: string | null;
   frontier: number | null;
+  /** `frontier` is a lower bound: counting stopped there (the menu shows "N+"). */
+  frontierCapped?: true;
 }
 
 export interface CursorOptions {
@@ -73,7 +77,11 @@ export interface CursorOptions {
   maxMenuChars?: number;
   /** Frontiers of this many nodes or more are described from their first this-many nodes, with catalog hops. Default 5000. */
   sampleAbove?: number;
-  /** Frontier sizes are counted up to this (then `sizeCapped`, shown as "20000+"). Default 20000, never below sampleAbove. */
+  /**
+   * Frontier sizes are counted up to this (then `sizeCapped`, shown as "20000+"). Default 20000, never below
+   * sampleAbove. A walk with any non-`=` filter is not counted past its sample: its large frontiers show
+   * "5000+" (sampleAbove), since that count would be a second full pass with no early exit.
+   */
   sizeCap?: number;
   /** A name index already built for this store (shared across cursors); otherwise one is built per engine on first find(). */
   names?: NameIndex;
@@ -265,6 +273,7 @@ export class Cursor {
       pattern: p ? structuredClone(p) : null,
       cypher: p ? compile(p).cypher : null,
       frontier: this.cur?.size ?? null,
+      ...(this.cur?.menu.at.sizeCapped ? { frontierCapped: true as const } : {}),
     };
   }
 
@@ -293,6 +302,7 @@ export class Cursor {
       ms: Math.round(performance.now() - t0),
     };
     if (!o.ok && o.refusal) rec.refusal = o.refusal.code;
+    if (this.cur?.menu.at.sizeCapped) rec.frontierCapped = true;
     this.steps.push(rec);
     return out;
   }
@@ -915,7 +925,7 @@ export class Cursor {
     const approx =
       matched >= TEXT_MATCHES
         ? this.firstNote(owner, TEXT_MATCHES, 'matching')
-        : rowsRead && (this.cur?.size ?? 0) > rowsRead
+        : rowsRead && (this.cur?.menu.at.sizeCapped || (this.cur?.size ?? 0) > rowsRead)
           ? this.firstNote(owner, rowsRead, 'frontier')
           : undefined;
     return { list, approx };

@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { buildCatalog, Cursor, type Catalog, type Engine } from '@ferrata/core';
+import { buildCatalog, Cursor, ensureLedgerSchema, recordWalk, type Catalog, type Engine } from '@ferrata/core';
 // Test-only: small synthetic stores, through the workspace alias (as fixture/open.ts does).
 import { openNative } from '@ferrata/engine-native';
 import { openFixture } from './fixture/open';
@@ -245,5 +245,40 @@ describe('a frontier only a scan can find is scanned once per menu', () => {
     expect(e.log.filter((q) => q.startsWith('UNWIND $ids AS id\nMATCH (n:Entity) WHERE n.node_id = id'))).toHaveLength(2);
     expect(r.menu.samples.map((s) => s.name)).toEqual(['BLUE LAGOON INVESTMENTS LIMITED']);
     expect(r.menu.hops.find((h) => h.type === 'officer_of')).toMatchObject({ dir: 'in', label: 'Officer', nodes: 1, edges: 3 });
+  });
+});
+
+describe('capped frontiers (8b round 2)', () => {
+  /** 10 Officers on one hop from a single Entity: sizeCap 4 caps the hop frontier at "4+". */
+  async function hubStore(): Promise<{ e: Engine; c: Catalog }> {
+    const e = openNative(':memory:');
+    await e.query("CREATE (:Entity {node_id: 1, name: 'HUB LTD'})");
+    await e.query("UNWIND range(11, 20) AS i CREATE (:Officer {node_id: i, name: 'HARBOUR OFFICER ' + toString(i)})");
+    await e.query('MATCH (o:Officer), (x:Entity {node_id: 1}) CREATE (o)-[:officer_of]->(x)');
+    return { e, c: await buildCatalog(e, { enumMaxDistinct: 2 }) };
+  }
+
+  it('text counts read from a capped frontier are marked, and the walk records its size as a lower bound', async () => {
+    const { e, c: hc } = await hubStore();
+    const c = new Cursor(e, hc, { sampleAbove: 1, sizeCap: 4 });
+    expect((await c.start('Entity')).ok).toBe(true);
+    const hop = await c.hop('officer_of', 'in');
+    if (!hop.ok) throw new Error(hop.refusal.message);
+    expect(hop.menu.at).toMatchObject({ size: 4, sizeCapped: true });
+    // The text scan reads 4 x sampleAbove = 4 rows: equal to the capped size, but the frontier holds 10.
+    const r = await c.filter('name', '=', 'harbour');
+    if (r.ok) throw new Error('expected a refusal');
+    expect(r.refusal.message).toContain('(counts from the first 4 frontier nodes)');
+    const s = c.state();
+    expect(s.frontier).toBe(4);
+    expect(s.frontierCapped).toBe(true);
+    expect(s.steps.find((x) => x.op === 'hop')?.frontierCapped).toBe(true);
+    expect(s.steps.find((x) => x.op === 'start')?.frontierCapped).toBeUndefined();
+    // The ledger keeps the flag, so a capped size is never read back as an exact one.
+    await ensureLedgerSchema(e);
+    await recordWalk(e, { goal: 'harbour officers', method: 'ferrata', steps: s.steps, pattern: s.pattern, outcome: 'gave_up', ms: 1 });
+    const rows = (await e.query('MATCH (st:Step) RETURN st.op AS op, st.frontier AS f, st.frontierCapped AS capped')).rows;
+    expect(rows).toContainEqual({ op: 'hop', f: 4, capped: true });
+    expect(rows).toContainEqual({ op: 'start', f: 1, capped: null });
   });
 });

@@ -127,10 +127,10 @@ export async function recordWalk(
       await tx.query(
         `MATCH (w:Walk {id: $wid})
          CREATE (w)-[:STEP {i: $i}]->(:Step {op: $op, args: $args, ok: $ok, refused: $refused,
-                                             menuSize: $menuSize, frontier: $frontier, ms: $ms})`,
+                                             menuSize: $menuSize, frontier: $frontier, frontierCapped: $capped, ms: $ms})`,
         {
           wid: walkId, i: s.i, op: s.op, args: json(s.args), ok: s.ok, refused: s.refusal ?? null,
-          menuSize: s.menuSize, frontier: s.frontier ?? null, ms: Math.round(s.ms),
+          menuSize: s.menuSize, frontier: s.frontier ?? null, capped: s.frontierCapped ?? null, ms: Math.round(s.ms),
         },
       );
       for (const id of uniqueInts(s.sawNodeIds ?? [], MAX_SAW)) pairs.push({ i: s.i, id });
