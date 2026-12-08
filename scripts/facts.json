@@ -1,0 +1,58 @@
+{
+ "_about": "Inputs for scripts/render-docs.mjs. `measured` holds timings from a full-store smoke run (scripts/smoke-full.mjs) and the browser e2e that no committed file records; `links` the public URLs. `eval.columns` names the summary and run behind each results column; `eval.pins` holds the sha256 of each run's per-question JSONL, so a column can never silently show a different run. Every other number in the docs is read from the data files themselves.",
+ "render": {
+  "docs": ["README.md", "JUDGES.md", "CLAIMS.md", "CHALLENGE_CHECKLIST.md"]
+ },
+ "relate": {
+  "version": "1.5.0"
+ },
+ "links": {
+  "repo": "https://github.com/RaYYeR220/ferrata",
+  "pages": "https://rayyer220.github.io/ferrata/",
+  "pagesApp": "https://rayyer220.github.io/ferrata/app/"
+ },
+ "measured": {
+  "where": "2026-12-08, Windows 11 laptop, Node 24, Relate 1.5.0 native binding; browser numbers in desktop Chrome",
+  "openFull": "≈30–40 s",
+  "ramFull": "≈7 GB",
+  "nameIndexFull": "≈13–17 s",
+  "lookFull": "under 0.9 s",
+  "stepFull": "under 2 s",
+  "fulltextFull": "17–28 s",
+  "uiSlice": "≈2 s",
+  "wasmBoot": "≈12–18 s",
+  "pullMinutes": "≈30 min"
+ },
+ "eval": {
+  "set": "headline",
+  "pins": {
+   "eval/results/small-T1.jsonl": "12313668ef57ea43c14e5df83a521a2f52ec601a7475204fd9aa0cced1082330",
+   "eval/results/small-T2.jsonl": "4eaadb1349fddcac88485d06a70ca3cf384a005b8614159db88858e3919c5a00",
+   "eval/results/small-F.jsonl": "17357640fd9ba8bd695ed1435364241ec3124ed73da44e62640b3aff4a8bf37c"
+  },
+  "columns": {
+   "v1": {
+    "label": "Small · v1",
+    "note": "Prompt and tool descriptions frozen after train-only tuning (ruling R3), cursor core as of the freeze.",
+    "summary": "eval/results/summary.json",
+    "runs": { "T1": "small-T1", "T2": "small-T2", "F": "small-F" }
+   },
+   "v2": {
+    "label": "Small · v2",
+    "note": "Same frozen prompt, tools, model and scorer as v1; only cursor-engine fixes for the engine errors v1 exposed. The baselines do not use the cursor, so v2 compares against the same T1 and T2 runs.",
+    "summary": "eval/results/v2/summary.json",
+    "runs": {
+     "T1": { "summary": "eval/results/summary.json", "key": "small-T1" },
+     "T2": { "summary": "eval/results/summary.json", "key": "small-T2" },
+     "F": "small-F",
+     "FR": "small-FR"
+    }
+   },
+   "strong": {
+    "label": "Strong",
+    "summary": "eval/results/summary.json",
+    "runs": { "T1": "strong-T1", "T2": "strong-T2", "F": "strong-F" }
+   }
+  }
+ }
+}
