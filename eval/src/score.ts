@@ -86,33 +86,20 @@ function rowKeys(rows: unknown[][], ids?: IdMap): string[] {
 
 const sameSequence = (a: string[], b: string[]): boolean => a.length === b.length && a.every((x, i) => x === b[i]);
 
-function counts(keys: string[]): Map<string, number> {
-  const m = new Map<string, number>();
-  for (const k of keys) m.set(k, (m.get(k) ?? 0) + 1);
-  return m;
+/** Keys with duplicates removed, first occurrence kept (so an ordered result stays ordered). */
+export function distinctKeys(keys: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const k of keys) if (!seen.has(k)) seen.add(k), out.push(k);
+  return out;
 }
 
-const sameMultiset = (a: string[], b: string[]): boolean => {
+/** Two duplicate-free key lists hold the same keys. */
+const sameSet = (a: string[], b: string[]): boolean => {
   if (a.length !== b.length) return false;
-  const c = counts(a);
-  for (const k of b) {
-    const n = c.get(k);
-    if (!n) return false;
-    c.set(k, n - 1);
-  }
-  return true;
+  const s = new Set(b);
+  return a.every((k) => s.has(k));
 };
-
-/** `sub` is a sub-multiset of `sup`. */
-function subMultiset(sub: string[], sup: string[]): boolean {
-  const c = counts(sup);
-  for (const k of sub) {
-    const n = c.get(k);
-    if (!n) return false;
-    c.set(k, n - 1);
-  }
-  return true;
-}
 
 /** Blank out string literals and comments (same length, so indexes stay valid) so keywords inside them are ignored. */
 export function maskLiterals(cypher: string): string {
@@ -150,17 +137,26 @@ const sha = (keys: string[]): string => createHash('sha256').update(keys.join('\
 export function compactEntry(g: GoldEntry): GoldEntry {
   if (g.rows.length <= DIGEST_THRESHOLD) return g;
   const keys = rowKeys(g.rows);
-  return { ...g, rows: [], rowCount: keys.length, rowsDigest: { sorted: sha([...keys].sort()), ordered: sha(keys) } };
+  const uniq = distinctKeys(keys);
+  return {
+    ...g,
+    rows: [],
+    rowCount: keys.length,
+    distinctCount: uniq.length,
+    rowsDigest: { sorted: sha([...keys].sort()), ordered: sha(keys), set: sha([...uniq].sort()), orderedSet: sha(uniq) },
+  };
 }
 
 /**
- * Execution-match scoring. `cand.rows` must already be normalized the same way as the gold
+ * Execution-match scoring, with set semantics (ruling R1, eval/questions/SOURCE.md): duplicate rows are ignored on
+ * both sides. `cand.rows` must already be normalized the same way as the gold
  * (nodes -> node_id, relationship endpoints resolved to node_ids, see src/exec.ts `normalizeResult()`),
  * otherwise store-specific elementIds leak into the comparison.
- * ORDER BY: exact row order is 'match'. Any reordering of the same rows (the same row multiset in another order,
- * whether from ties at equal sort keys or not) is correct with reason 'match_tie_order'; summaries count it
- * separately. Different rows at a LIMIT cut-off stay 'mismatch'.
- * LIMIT-without-ORDER-BY questions whose unlimited pool was truncated are 'unverifiable' (neither correct nor wrong).
+ * ORDER BY: both sides are de-duplicated keeping first occurrences; the exact sequence is 'match'. Any reordering of
+ * the same distinct rows (from ties at equal sort keys or not) is correct with reason 'match_tie_order'; summaries
+ * count it separately. Different rows at a LIMIT cut-off stay 'mismatch'.
+ * LIMIT without ORDER BY: the candidate's distinct rows lie in the unlimited gold pool and are as many as the gold's
+ * distinct rows. Questions whose unlimited pool was truncated are 'unverifiable' (neither correct nor wrong).
  */
 export function score(
   gold: GoldEntry,
@@ -169,24 +165,29 @@ export function score(
 ): ScoreResult {
   if (gold.status !== 'ok') return { correct: false, reason: 'excluded' };
   if (!cand) return { correct: false, reason: 'no_candidate' };
-  const c = rowKeys(cand.rows);
+  const c = distinctKeys(rowKeys(cand.rows));
   const order = hasOrderBy(goldCypher);
   const limit = hasLimit(goldCypher);
   const d = gold.rowsDigest;
-  const count = gold.rowCount ?? gold.rows.length;
   let ok: boolean;
   let tie = false;
   if (limit && !order && gold.rowsNoLimitTruncated) return { correct: false, reason: 'unverifiable' };
   if (limit && !order && gold.rowsNoLimit) {
-    ok = c.length === count && subMultiset(c, rowKeys(gold.rowsNoLimit));
+    const pool = new Set(rowKeys(gold.rowsNoLimit));
+    const want = d ? gold.distinctCount : distinctKeys(rowKeys(gold.rows)).length;
+    if (want === undefined) throw new Error(`gold ${gold.id}: digest without a set digest (distinctCount); refresh the gold`);
+    ok = c.length === want && c.every((k) => pool.has(k));
   } else if (d) {
-    const sortedOk = c.length === count && sha([...c].sort()) === d.sorted;
-    ok = order ? c.length === count && sha(c) === d.ordered : sortedOk;
-    if (order && !ok && sortedOk) (ok = true), (tie = true);
+    if (!d.set || !d.orderedSet || gold.distinctCount === undefined) {
+      throw new Error(`gold ${gold.id}: digest without a set digest; refresh the gold (eval/scripts/set-digests.ts)`);
+    }
+    const setOk = c.length === gold.distinctCount && sha([...c].sort()) === d.set;
+    ok = order ? c.length === gold.distinctCount && sha(c) === d.orderedSet : setOk;
+    if (order && !ok && setOk) (ok = true), (tie = true);
   } else {
-    const g = rowKeys(gold.rows);
-    ok = order ? sameSequence(c, g) : sameMultiset(c, g);
-    if (order && !ok && sameMultiset(c, g)) (ok = true), (tie = true);
+    const g = distinctKeys(rowKeys(gold.rows));
+    ok = order ? sameSequence(c, g) : sameSet(c, g);
+    if (order && !ok && sameSet(c, g)) (ok = true), (tie = true);
   }
   return { correct: ok, reason: ok ? (tie ? 'match_tie_order' : 'match') : 'mismatch' };
 }

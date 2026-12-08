@@ -14,10 +14,31 @@ const gold = (rows: unknown[][], extra: Partial<GoldEntry> = {}): GoldEntry => (
 const cand = (rows: unknown[][], columns?: string[]) => ({ columns: columns ?? (rows[0] ?? []).map((_, i) => `x${i}`), rows });
 
 describe('score', () => {
-  it('multiset equal ignoring column names and order', () => {
+  it('set equal ignoring column names, order and duplicate rows (R1)', () => {
     const g = gold([[1, 'a'], [2, 'b'], [2, 'b']]);
     expect(score(g, cand([['b', 2], [1, 'a'], ['b', 2]], ['n', 'm']), 'MATCH (n) RETURN n.a, n.b').correct).toBe(true);
-    expect(score(g, cand([[1, 'a'], [2, 'b']]), 'MATCH (n) RETURN n').reason).toBe('mismatch');
+    expect(score(g, cand([[1, 'a'], [2, 'b']]), 'MATCH (n) RETURN n').reason).toBe('match');
+    expect(score(g, cand([[1, 'a'], [2, 'b'], [2, 'b'], [2, 'b'], [1, 'a']]), 'MATCH (n) RETURN n').reason).toBe('match');
+    expect(score(g, cand([[1, 'a']]), 'MATCH (n) RETURN n').reason).toBe('mismatch');
+    expect(score(g, cand([[1, 'a'], [2, 'b'], [3, 'c']]), 'MATCH (n) RETURN n').reason).toBe('mismatch');
+  });
+
+  it('ORDER BY compares de-duplicated sequences (R1)', () => {
+    const cy = 'MATCH (n) RETURN n.x ORDER BY n.x';
+    const g = gold([[1], [1], [2], [3], [3]]);
+    expect(score(g, cand([[1], [2], [3]]), cy).reason).toBe('match');
+    expect(score(g, cand([[1], [2], [2], [3]]), cy).reason).toBe('match');
+    expect(score(g, cand([[3], [2], [1]]), cy).reason).toBe('match_tie_order');
+    expect(score(g, cand([[1], [2]]), cy).reason).toBe('mismatch');
+  });
+
+  it('LIMIT without ORDER BY: distinct rows inside the pool, as many as the gold distinct rows (R1)', () => {
+    const cy = 'MATCH (n) RETURN n.x LIMIT 3';
+    const g = gold([[1], [1], [2]], { rowsNoLimit: [[1], [1], [2], [3], [4]] });
+    expect(score(g, cand([[3], [4]]), cy).correct).toBe(true);
+    expect(score(g, cand([[3], [3], [4]]), cy).correct).toBe(true);
+    expect(score(g, cand([[3]]), cy).correct).toBe(false);
+    expect(score(g, cand([[3], [9]]), cy).correct).toBe(false);
   });
 
   it('order matters only with ORDER BY', () => {
@@ -37,7 +58,7 @@ describe('score', () => {
     expect(score(g, cand([[4], [3]]), cy).correct).toBe(true);
     expect(score(g, cand([[4]]), cy).correct).toBe(false);
     expect(score(g, cand([[4], [9]]), cy).correct).toBe(false);
-    expect(score(g, cand([[4], [4]]), cy).correct).toBe(false); // multiset: only one 4 available
+    expect(score(g, cand([[4], [4]]), cy).correct).toBe(false); // one distinct row, gold has two
   });
 
   it('node normalized to node_id', () => {
@@ -60,7 +81,7 @@ describe('score', () => {
     const g = gold([[5]]);
     expect(score(g, cand([[5]]), 'MATCH (n) RETURN count(n)').correct).toBe(true);
     expect(score(g, cand([[6]]), 'MATCH (n) RETURN count(n)').correct).toBe(false);
-    expect(score(g, cand([[5], [5]]), 'MATCH (n) RETURN count(n)').correct).toBe(false);
+    expect(score(g, cand([[5], [5]]), 'MATCH (n) RETURN count(n)').correct).toBe(true); // R1: duplicates ignored
     expect(score(g, null, 'MATCH (n) RETURN count(n)')).toEqual({ correct: false, reason: 'no_candidate' });
   });
 });
@@ -81,6 +102,28 @@ describe('large gold digests', () => {
     const ordered = 'MATCH (n) RETURN n.id, n.name ORDER BY n.id';
     expect(score(small, cand(rows), ordered).correct).toBe(true);
     expect(score(small, cand([...rows].reverse()), ordered).reason).toBe('match_tie_order');
+  });
+
+  it('digests carry set digests: duplicates ignored, ordered sets compared (R1)', () => {
+    const dup = gold([...rows, ...rows.slice(0, 50)]);
+    const small = compactEntry(dup);
+    expect(small.rowCount).toBe(750);
+    expect(small.distinctCount).toBe(700);
+    expect(small.rowsDigest!.set).toMatch(/^[0-9a-f]{64}$/);
+    const cy = 'MATCH (n) RETURN n.id, n.name';
+    expect(score(small, cand(rows), cy).correct).toBe(true);
+    expect(score(small, cand([...rows, ...rows]), cy).correct).toBe(true);
+    expect(score(small, cand(rows.slice(1)), cy).correct).toBe(false);
+    const ordered = 'MATCH (n) RETURN n.id, n.name ORDER BY n.id';
+    const seq = compactEntry(gold(rows.flatMap((r) => [r, r])));
+    expect(score(seq, cand(rows), ordered).reason).toBe('match');
+    expect(score(seq, cand([...rows].reverse()), ordered).reason).toBe('match_tie_order');
+  });
+
+  it('a digest without set digests is refused, not guessed', () => {
+    const legacy = compactEntry(gold(rows));
+    delete legacy.rowsDigest!.set;
+    expect(() => score(legacy, cand(rows), 'MATCH (n) RETURN n')).toThrow(/set digest/);
   });
 
   it('leaves small answers alone', () => {
