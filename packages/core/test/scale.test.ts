@@ -79,7 +79,7 @@ describe('refusals stay bounded on large frontiers (OOM safety)', () => {
     const r = await c.filter('jurisdiction', '=', 'Atlantis');
     if (r.ok) throw new Error('expected a refusal');
     expect(r.refusal.code).toBe('unknown_value');
-    expect(r.refusal.message).toContain('counts from a sample of the frontier');
+    expect(r.refusal.message).toContain('(counts from the first 3 frontier nodes)');
     // Every grounding statement reads a bounded number of rows.
     for (const q of e.log.filter((x) => / AS x\b/.test(x))) expect(q).toMatch(/LIMIT \d+/);
   });
@@ -127,5 +127,123 @@ describe('menus pick an index-friendly plan', () => {
     d.log.length = 0;
     expect((await f.filter('name', '=', 'GOLDEN HARBOUR LTD.')).ok).toBe(true); // one node: selective
     expect(d.log.some((q) => q.includes('USING SCAN'))).toBe(false);
+  });
+});
+
+describe('review fixes (8b round 1)', () => {
+  it('a bounded type check that misses a value does not refuse it when the frontier has it', async () => {
+    // link as a text key (as on the full store): no catalog shortcut, so the bounded edge scan runs.
+    const textCat = await buildCatalog(engine, { enumMaxDistinct: 2 });
+    const c = new Cursor(engine, textCat, { typeScan: 2 });
+    expect((await c.start('Entity')).ok).toBe(true);
+    expect((await c.hop('officer_of', 'in')).ok).toBe(true);
+    // 'secretary of' is the 21st officer_of edge: past the 2-edge bound, but in the frontier.
+    const inList = await c.filterRel('link', 'IN', ['secretary of']);
+    if (!inList.ok) throw new Error(inList.refusal.message);
+    expect(inList.menu.at.size).toBe(1);
+    expect((await c.back()).ok).toBe(true);
+    expect((await c.filterRel('link', '<>', 'secretary of')).ok).toBe(true);
+    expect((await c.back()).ok).toBe(true);
+    const none = await c.filterRel('link', 'IN', ['vice president of']);
+    if (none.ok) throw new Error('expected a refusal');
+    expect(none.refusal.code).toBe('unknown_value');
+    expect(none.refusal.message).toContain('not among the first 2 officer_of edges');
+    expect(none.refusal.message).not.toContain('relationship has no link');
+  });
+
+  it('text near-match counts from a bounded scan say so', async () => {
+    const textCat = await buildCatalog(engine, { enumMaxDistinct: 4 });
+    // sampleAbove 1: the 5-entity BVI frontier is large, and its text scan reads 4 x 1 = 4 rows.
+    const c = new Cursor(engine, textCat, { sampleAbove: 1 });
+    expect((await c.start('Entity')).ok).toBe(true);
+    expect((await c.filter('jurisdiction', '=', 'BVI')).ok).toBe(true);
+    const r = await c.filter('name', '=', 'harbour');
+    if (r.ok) throw new Error('expected a refusal');
+    expect(r.refusal.suggestions).toContainEqual({ key: 'name', value: 'GOLDEN HARBOUR LTD.', count: 1 });
+    expect(r.refusal.message).toContain('(counts from the first 4 frontier nodes)');
+    // Read in full (frontier smaller than the bound): the counts are real, no note.
+    const d = new Cursor(engine, textCat, { sampleAbove: 3 });
+    expect((await d.start('Entity')).ok).toBe(true);
+    expect((await d.filter('jurisdiction', '=', 'BVI')).ok).toBe(true);
+    const full = await d.filter('name', '=', 'harbour');
+    if (full.ok) throw new Error('expected a refusal');
+    expect(full.refusal.message).not.toContain('counts from');
+  });
+
+  it('a whole-label text scan groups at most 2,000 matches (index cold)', async () => {
+    const e = counting(engine);
+    const c = new Cursor(e, cat);
+    expect((await c.start('Entity')).ok).toBe(true);
+    e.log.length = 0;
+    const r = await c.filter('name', 'CONTAINS', 'lagoon'); // names are upper-case: empty
+    if (r.ok) throw new Error('expected a refusal');
+    expect(r.refusal.suggestions).toContainEqual({ key: 'name', value: 'BLUE LAGOON INVESTMENTS LIMITED', count: 1 });
+    const scan = e.log.filter((q) => q.includes('CONTAINS $lv'));
+    expect(scan).toHaveLength(1);
+    expect(scan[0]).toMatch(/AS v LIMIT 2000\n/);
+  });
+
+  it('connect fetches more trails when duplicates crowd out the second path', async () => {
+    // a -2x- b -2x- c -2x- d -2x- z: 16 trails share one node sequence; a 5-hop path is the second one.
+    const e = openNative(':memory:');
+    await e.query("UNWIND range(1, 5) AS i CREATE (:Entity {node_id: i, name: 'N' + toString(i)})");
+    await e.query("UNWIND range(11, 14) AS i CREATE (:Officer {node_id: i, name: 'M' + toString(i)})");
+    await e.query('MATCH (x:Entity), (y:Entity) WHERE y.node_id = x.node_id + 1 CREATE (x)-[:similar]->(y), (x)-[:similar]->(y)');
+    await e.query('MATCH (a:Entity {node_id: 1}), (m:Officer {node_id: 11}) CREATE (m)-[:officer_of]->(a)');
+    await e.query('MATCH (x:Officer), (y:Officer) WHERE y.node_id = x.node_id + 1 CREATE (x)-[:connected_to]->(y)');
+    await e.query('MATCH (m:Officer {node_id: 14}), (z:Entity {node_id: 5}) CREATE (m)-[:officer_of]->(z)');
+    const r = await new Cursor(e, await buildCatalog(e)).connect(1, 5);
+    if (!r.ok) throw new Error(r.refusal.message);
+    expect(r.paths.map((p) => p.nodes.map((n) => n.nodeId))).toEqual([
+      [1, 2, 3, 4, 5],
+      [1, 11, 12, 13, 14, 5],
+    ]);
+    expect(r.truncated).toBeUndefined();
+  });
+
+  it('many exact namesakes: the 50 best-connected, the total and a note', async () => {
+    const e = counting(openNative(':memory:'));
+    await e.query("UNWIND range(1, 60) AS i CREATE (:Officer {node_id: i, name: 'THE BEARER'})");
+    await e.query("UNWIND range(100, 107) AS i CREATE (:Entity {node_id: i, name: 'E' + toString(i)})");
+    // Officer i holds (i % 8) officer_of edges.
+    await e.query('MATCH (o:Officer), (x:Entity) WHERE x.node_id - 100 < o.node_id % 8 CREATE (o)-[:officer_of]->(x)');
+    const c = new Cursor(e, await buildCatalog(e));
+    e.log.length = 0;
+    const r = await c.find('THE BEARER');
+    if (!r.ok) throw new Error(r.refusal.message);
+    expect(r.hits).toHaveLength(50);
+    expect(r.namesakeTotal).toBe(60);
+    expect(r.note).toBe('60 nodes share this exact name; showing the 50 best-connected. Add a filter or a label to narrow it.');
+    const want = Array.from({ length: 60 }, (_, i) => i + 1).sort((a, b) => (b % 8) - (a % 8) || a - b).slice(0, 50);
+    expect(r.hits.map((h) => h.nodeId)).toEqual(want);
+    // Ranked in the engine (ids and degrees only); details only for the 50.
+    expect(e.log.some((q) => /ORDER BY degree DESC, nodeId ASC\nLIMIT 50$/.test(q))).toBe(true);
+    const few = await c.find('THE BEARER', 'Officer', 3);
+    expect(few.ok && few.hits.length).toBe(50);
+  });
+
+  it('refusal text shows a capped size as N+', async () => {
+    const c = new Cursor(engine, cat, { sampleAbove: 2, sizeCap: 3 });
+    expect((await c.start('Entity')).ok).toBe(true);
+    expect((await c.hop('registered_address', 'out')).ok).toBe(true); // 6 addresses, counted to 3+
+    const r = await c.filter('address', 'CONTAINS', 'zzz');
+    if (r.ok) throw new Error('expected a refusal');
+    expect(r.refusal.message).toContain('(3+)');
+  });
+});
+
+describe('a frontier only a scan can find is scanned once per menu', () => {
+  it('the facet pass collects node ids; hops and samples seek them by node_id', async () => {
+    const e = counting(engine);
+    const c = new Cursor(e, cat);
+    expect((await c.start('Entity')).ok).toBe(true);
+    e.log.length = 0;
+    const r = await c.filter('name', 'CONTAINS', 'LAGOON');
+    if (!r.ok) throw new Error(r.refusal.message);
+    expect(r.menu.at.size).toBe(1);
+    expect(e.log.filter((q) => q.includes('CONTAINS $p0'))).toHaveLength(1);
+    expect(e.log.filter((q) => q.startsWith('UNWIND $ids AS id\nMATCH (n:Entity) WHERE n.node_id = id'))).toHaveLength(2);
+    expect(r.menu.samples.map((s) => s.name)).toEqual(['BLUE LAGOON INVESTMENTS LIMITED']);
+    expect(r.menu.hops.find((h) => h.type === 'officer_of')).toMatchObject({ dir: 'in', label: 'Officer', nodes: 1, edges: 3 });
   });
 });

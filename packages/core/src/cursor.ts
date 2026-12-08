@@ -6,6 +6,7 @@ import {
   byCount,
   degreeExpr,
   facetKeys,
+  frontierBase,
   frontierScope,
   grouped,
   ident,
@@ -70,18 +71,28 @@ export interface CursorOptions {
   samples?: number;
   /** Bound on JSON.stringify(menu).length. Default 6000. */
   maxMenuChars?: number;
-  /** Frontiers larger than this are described from a sample of this many nodes, with catalog hops. Default 20000. */
+  /** Frontiers of this many nodes or more are described from their first this-many nodes, with catalog hops. Default 5000. */
   sampleAbove?: number;
-  /** Frontier sizes are counted up to this (then `sizeCapped`). Default 100000, never below sampleAbove. */
+  /** Frontier sizes are counted up to this (then `sizeCapped`, shown as "20000+"). Default 20000, never below sampleAbove. */
   sizeCap?: number;
   /** A name index already built for this store (shared across cursors); otherwise one is built per engine on first find(). */
   names?: NameIndex;
-  /** Start building the name index now, so goal-ranked samples and name hints are available from the first step. */
+  /** Start building the name index now (see `prepareNames`), so the first find(), goal-ranked samples and name hints are fast. */
   eagerNames?: boolean;
+  /**
+   * How many edges of a relationship type the store-wide value check reads (a type has no property index).
+   * A value not seen there is still looked for in the frontier before any refusal. Default 50000.
+   */
+  typeScan?: number;
 }
 
-export type FindResult = { ok: true; hits: FindHit[] } | Refused;
-export type ConnectResult = { ok: true; paths: { nodes: FindHit[]; rels: string[] }[] } | Refused;
+/**
+ * `namesakeTotal` and `note`: more than NAMESAKE_CAP nodes share the exact name; `hits` holds the
+ * NAMESAKE_CAP best-connected of them.
+ */
+export type FindResult = { ok: true; hits: FindHit[]; namesakeTotal?: number; note?: string } | Refused;
+/** `truncated`: even the largest SHORTEST k returned only repeats of fewer than k distinct simple paths. */
+export type ConnectResult = { ok: true; paths: { nodes: FindHit[]; rels: string[] }[]; truncated?: true } | Refused;
 export type AnswerOutcome = { ok: true; result: AnswerResult } | Refused;
 
 const OPS: readonly string[] = ['=', '<>', 'IN', 'CONTAINS', 'STARTS WITH', '>', '>=', '<', '<=', 'IS NULL', 'IS NOT NULL'];
@@ -90,13 +101,19 @@ const AGGS = ['count', 'collect', 'min', 'max', 'sum', 'avg'];
 const IDENT = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const MAX_PATH_HOPS = 6;
 const MAX_PATHS = 3;
-/** SHORTEST k over-fetch before keeping simple, distinct paths. */
+/** SHORTEST k over-fetch before keeping simple, distinct paths; grown x4 up to PATH_FETCH_MAX while repeats crowd them out. */
 const PATH_FETCH = 12;
-/** Grounding reads on large frontiers: sibling matches, text scan rows, relationship-type edges. */
+const PATH_FETCH_MAX = 96;
+/** Exact namesakes returned in full up to this many; above it, the best-connected this many and a total. */
+export const NAMESAKE_CAP = 50;
+/** Grounding reads: sibling matches, text matches, frontier rows scanned for text on a large frontier, type edges. */
 const SIBLING_ROWS = 2_000;
-const TEXT_SCAN = 20_000;
-const OWNER_SCAN = 50_000;
-const APPROX_NOTE = ' (counts from a sample of the frontier)';
+const TEXT_MATCHES = 2_000;
+/** Text near-match scans read sampleAbove x these many rows: 20,000 (filtered) / 100,000 (whole label) by default. */
+const TEXT_SCAN_X = 4;
+const TEXT_SCAN_LABEL_X = 20;
+const TYPE_SCAN = 50_000;
+const n0 = (n: number) => n.toLocaleString('en-US');
 const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
 /** Question words that would only add noise to a goal-name match. */
 const STOP = new Set(
@@ -177,6 +194,7 @@ export class Cursor {
   private readonly sampleAbove: number;
   private readonly sizeCap: number;
   private readonly injectedNames: NameIndex | undefined;
+  private readonly typeScan: number;
   private cur: Frame | null = null;
   private history: Frame[] = [];
   private readonly steps: StepRecord[] = [];
@@ -194,6 +212,7 @@ export class Cursor {
     this.sampleAbove = intOpt(opts.sampleAbove, SAMPLE_ABOVE, 1, 10_000_000);
     this.sizeCap = Math.max(this.sampleAbove, intOpt(opts.sizeCap, SIZE_CAP, 1, 100_000_000));
     this.injectedNames = opts.names;
+    this.typeScan = intOpt(opts.typeScan, TYPE_SCAN, 1, 100_000_000);
     // A failed eager build surfaces on the first find(); nothing else waits for it.
     if (opts.eagerNames) this.names().catch(() => undefined);
   }
@@ -355,26 +374,6 @@ export class Cursor {
     return this.injectedNames ?? readyNameIndex(this.engine);
   }
 
-  /** Degree, labels and properties for node ids, one node_id-index lookup per label. */
-  private async nodeDetails(matches: { nodeId: number; label: string }[]): Promise<Map<number, FindHit>> {
-    const out = new Map<number, FindHit>();
-    const byLabel = new Map<string, number[]>();
-    for (const m of matches) byLabel.set(m.label, [...(byLabel.get(m.label) ?? []), m.nodeId]);
-    for (const [label, ids] of byLabel) {
-      if (!this.hasLabel(label)) continue;
-      const r = await this.engine.query(
-        `UNWIND $ids AS id\nMATCH (n:${ident(label)}) WHERE n.node_id = id\n` +
-          `RETURN n.node_id AS nodeId, labels(n) AS labels, coalesce(n.name, n.address) AS name, ${degreeExpr(this.cat, 'n')} AS degree, properties(n) AS props`,
-        { ids },
-      );
-      for (const row of r.rows) {
-        const h = this.hit(row);
-        if (!out.has(h.nodeId)) out.set(h.nodeId, { ...h, label });
-      }
-    }
-    return out;
-  }
-
   private hit(r: Row): FindHit {
     const labels = Array.isArray(r.labels) ? r.labels.map(String) : [];
     const label = labels.find((l) => this.hasLabel(l)) ?? labels[0] ?? '';
@@ -397,6 +396,56 @@ export class Cursor {
     return out;
   }
 
+  /** Node ids grouped by label, in order (linear: 70,871 namesakes went quadratic through array spreads). */
+  private byLabel(matches: { nodeId: number; label: string }[]): Map<string, number[]> {
+    const out = new Map<string, number[]>();
+    for (const m of matches) {
+      const ids = out.get(m.label);
+      if (ids) ids.push(m.nodeId);
+      else out.set(m.label, [m.nodeId]);
+    }
+    return out;
+  }
+
+  /** Degree, labels and properties for node ids, one node_id-index lookup per label. */
+  private async nodeDetails(matches: { nodeId: number; label: string }[]): Promise<Map<number, FindHit>> {
+    const out = new Map<number, FindHit>();
+    for (const [label, ids] of this.byLabel(matches)) {
+      if (!this.hasLabel(label)) continue;
+      const r = await this.engine.query(
+        `UNWIND $ids AS id\nMATCH (n:${ident(label)}) WHERE n.node_id = id\n` +
+          `RETURN n.node_id AS nodeId, labels(n) AS labels, coalesce(n.name, n.address) AS name, ${degreeExpr(this.cat, 'n')} AS degree, properties(n) AS props`,
+        { ids },
+      );
+      for (const row of r.rows) {
+        const h = this.hit(row);
+        if (!out.has(h.nodeId)) out.set(h.nodeId, { ...h, label });
+      }
+    }
+    return out;
+  }
+
+  /**
+   * The `n` best-connected of many namesakes, ranked in the engine: only ids and degrees cross over. A label
+   * with a name property is read through its name index with the stored spellings (70,871 'THE BEARER'
+   * Officers: 0.7 s, vs 1.1 s seeking every node_id); otherwise by node_id.
+   */
+  private async topByDegree(matches: { nodeId: number; label: string; name: string }[], n: number): Promise<{ nodeId: number; label: string }[]> {
+    const ranked: { nodeId: number; label: string; degree: number }[] = [];
+    for (const [label, ids] of this.byLabel(matches)) {
+      if (!this.hasLabel(label)) continue;
+      const named = !!propOf(this.cat, 'node', label, 'name');
+      const names = named ? [...new Set(matches.filter((m) => m.label === label).map((m) => m.name))] : [];
+      const r = await this.engine.query(
+        (named ? `MATCH (n:${ident(label)}) WHERE n.name IN $names\n` : `UNWIND $ids AS id\nMATCH (n:${ident(label)}) WHERE n.node_id = id\n`) +
+          `WITH n.node_id AS nodeId, ${degreeExpr(this.cat, 'n')} AS degree\nRETURN nodeId, degree\nORDER BY degree DESC, nodeId ASC\nLIMIT ${n}`,
+        named ? { names } : { ids },
+      );
+      for (const row of r.rows) ranked.push({ nodeId: num(row.nodeId), label, degree: num(row.degree) });
+    }
+    return ranked.sort((a, b) => b.degree - a.degree || a.nodeId - b.nodeId).slice(0, n);
+  }
+
   // ---------------------------------------------------------------- find / connect
 
   private async doFind(text: unknown, label: unknown, limit: unknown): Promise<FindResult> {
@@ -408,10 +457,13 @@ export class Cursor {
       return refuse('bad_args', 'limit is a whole number from 1 to 100');
     }
     const index = await this.names();
-    // Exact namesakes all come back; other candidates are over-fetched so degree can order ties at the cut.
+    // Other candidates are over-fetched so degree can order ties at the cut.
     const found = index.search(text, { label: typeof label === 'string' ? label : undefined, candidates: Math.min(200, limit * 2) });
-    const details = await this.nodeDetails([...found.exact, ...found.ranked]);
-    const exact = found.exact
+    // Exact namesakes come back in full up to NAMESAKE_CAP; beyond it the best-connected, ranked in the engine.
+    const many = found.exact.length > NAMESAKE_CAP;
+    const namesakes = many ? await this.topByDegree(found.exact, NAMESAKE_CAP) : found.exact;
+    const details = await this.nodeDetails([...namesakes, ...found.ranked]);
+    const exact = namesakes
       .map((m) => details.get(m.nodeId))
       .filter((h): h is FindHit => !!h)
       .sort((a, b) => b.degree - a.degree || a.nodeId - b.nodeId);
@@ -420,7 +472,15 @@ export class Cursor {
       .map((m) => details.get(m.nodeId))
       .filter((h): h is FindHit => !!h)
       .sort((a, b) => score.get(b.nodeId)! - score.get(a.nodeId)! || b.degree - a.degree || a.nodeId - b.nodeId);
-    return { ok: true, hits: [...exact, ...ranked.slice(0, Math.max(0, limit - exact.length))] };
+    const hits = [...exact, ...ranked.slice(0, Math.max(0, limit - exact.length))];
+    if (!many) return { ok: true, hits };
+    const total = found.exact.length;
+    return {
+      ok: true,
+      hits,
+      namesakeTotal: total,
+      note: `${n0(total)} nodes share this exact name; showing the ${NAMESAKE_CAP} best-connected. Add a filter or a label to narrow it.`,
+    };
   }
 
   private async doConnect(from: unknown, to: unknown, opts: unknown): Promise<ConnectResult> {
@@ -441,28 +501,34 @@ export class Cursor {
     if (!alt) return { ok: true, paths: [] };
     // Undirected, bounded, no per-hop predicate (Relate #1340). The hop bound rejects a $param, so the
     // validated integer is inlined; labels and types come from the catalog. SHORTEST k returns trails, and
-    // parallel edges make trails that revisit a node or repeat a node sequence: over-fetch, then keep simple,
-    // distinct paths only.
-    const r = await this.engine.query(
+    // parallel edges make trails that revisit a node or repeat a node sequence (m doubled edges on one path:
+    // 2^m copies, all as short as the original): keep simple, distinct paths only, and fetch more while the
+    // repeats crowd them out.
+    const cypher =
       `MATCH p = SHORTEST $k (a:${ident(labels.get(from)!)})-[${alt}*1..${hops}]-(b:${ident(labels.get(to)!)})\n` +
-        `WHERE a.node_id = $from AND b.node_id = $to\n` +
-        `RETURN [n IN nodes(p) | {nodeId: n.node_id, labels: labels(n), name: coalesce(n.name, n.address), ` +
-        `degree: ${degreeExpr(this.cat, 'n')}, props: properties(n)}] AS ns, [r IN relationships(p) | type(r)] AS rels`,
-      { k: Math.min(PATH_FETCH, want * 4), from, to },
-    );
-    const paths: { nodes: FindHit[]; rels: string[] }[] = [];
-    const sequences = new Set<string>();
-    for (const row of r.rows) {
-      const nodes = (Array.isArray(row.ns) ? row.ns : []).map((n) => this.hit(n as Row));
-      const ids = nodes.map((n) => n.nodeId);
-      if (new Set(ids).size !== ids.length) continue;
-      const seq = ids.join(',');
-      if (sequences.has(seq)) continue;
-      sequences.add(seq);
-      paths.push({ nodes, rels: (Array.isArray(row.rels) ? row.rels : []).map(String) });
-      if (paths.length >= want) break;
+      `WHERE a.node_id = $from AND b.node_id = $to\n` +
+      `RETURN [n IN nodes(p) | {nodeId: n.node_id, labels: labels(n), name: coalesce(n.name, n.address), ` +
+      `degree: ${degreeExpr(this.cat, 'n')}, props: properties(n)}] AS ns, [r IN relationships(p) | type(r)] AS rels`;
+    let fetch = Math.min(PATH_FETCH, want * 4);
+    for (;;) {
+      const r = await this.engine.query(cypher, { k: fetch, from, to });
+      const paths: { nodes: FindHit[]; rels: string[] }[] = [];
+      const sequences = new Set<string>();
+      for (const row of r.rows) {
+        const nodes = (Array.isArray(row.ns) ? row.ns : []).map((n) => this.hit(n as Row));
+        const ids = nodes.map((n) => n.nodeId);
+        if (new Set(ids).size !== ids.length) continue;
+        const seq = ids.join(',');
+        if (sequences.has(seq)) continue;
+        sequences.add(seq);
+        paths.push({ nodes, rels: (Array.isArray(row.rels) ? row.rels : []).map(String) });
+        if (paths.length >= want) break;
+      }
+      // Fewer trails than asked for: every path within the bound was seen.
+      if (paths.length >= want || r.rows.length < fetch) return { ok: true, paths };
+      if (fetch >= PATH_FETCH_MAX) return { ok: true, paths, truncated: true };
+      fetch = Math.min(PATH_FETCH_MAX, fetch * 4);
     }
-    return { ok: true, paths };
   }
 
   // ---------------------------------------------------------------- walk steps
@@ -500,7 +566,7 @@ export class Cursor {
     const fix = label ? ` To walk from it, start(${show(label)}) then focus(${nodeId}).` : ` ${this.nodeIdsHint()}.`;
     return refuse(
       'not_in_frontier',
-      `${what} one of the ${this.cur.size} ${at.label} nodes at ${at.v}. Focus a node from the samples, or back() first.${fix}`,
+      `${what} one of the ${this.sizeText()} ${at.label} nodes at ${at.v}. Focus a node from the samples, or back() first.${fix}`,
       this.cur.menu.samples,
     );
   }
@@ -574,7 +640,7 @@ export class Cursor {
     if (!options.length) {
       return refuse(
         'empty_frontier',
-        `no node in the current frontier (${this.cur.size} ${at.label}) has ${type} ${dir}${target ? ` ${dir === 'out' ? 'to' : 'from'} ${target}` : ''}, ` +
+        `no node in the current frontier (${this.sizeText()} ${at.label}) has ${type} ${dir}${target ? ` ${dir === 'out' ? 'to' : 'from'} ${target}` : ''}, ` +
           `so the walk would be empty. Hops here: ${describeHops(here)}.`,
         all,
       );
@@ -648,9 +714,16 @@ export class Cursor {
     const filter: Filter = nullOp ? { key, op: op as Op } : { key, op: op as Op, value: op === 'IN' ? vals : vals[0]! };
     // One value on a filtered frontier: a non-empty candidate proves it real there, so grounding runs only
     // when the candidate is empty (on a large frontier a presence scan alone costs over a second).
-    const late = op === '=' && !(owner.kind === 'node' && isWholeLabel(p));
+    let late = op === '=' && !(owner.kind === 'node' && isWholeLabel(p));
+    // A relationship value has no index: when the type's first edges do not show it, an empty candidate
+    // would cost a fruitless full pass (2+ s on the full store), so it is checked exactly first instead.
+    let known: { has: Set<Scalar>; sure: boolean } | undefined;
+    if (late && owner.kind === 'rel') {
+      known = await this.ownerHas(owner, prop, vals);
+      if (!vals.every((v) => known!.has.has(v))) late = false;
+    }
     if ((op === '=' || op === 'IN' || op === '<>') && !late) {
-      const refused = await this.ground(p, owner, prop, vals, op);
+      const refused = await this.ground(p, owner, prop, vals, op, false, known);
       if (refused) return refused;
     }
     const candidate = structuredClone(p);
@@ -658,14 +731,22 @@ export class Cursor {
     else candidate.hops.at(-1)!.relFilters.push(filter);
     const built = await this.menuFor(candidate);
     if (!built.size) {
-      const refused = late ? await this.ground(p, owner, prop, vals, op, true) : null;
+      const refused = late ? await this.ground(p, owner, prop, vals, op, true, known) : null;
       return refused ?? this.emptyAfter(p, owner, prop, filter);
     }
     return this.accept(candidate, built);
   }
 
-  /** Values used with = / IN / <> must be real values in the current frontier. */
-  private async ground(p: Pattern, owner: Owner, prop: PropInfo, vals: Scalar[], op: string, absent = false): Promise<Refused | null> {
+  /** Values used with = / IN / <> must be real values in the current frontier. `known`: a type check already run. */
+  private async ground(
+    p: Pattern,
+    owner: Owner,
+    prop: PropInfo,
+    vals: Scalar[],
+    op: string,
+    absent = false,
+    known?: { has: Set<Scalar>; sure: boolean },
+  ): Promise<Refused | null> {
     const whole = owner.kind === 'node' && isWholeLabel(p);
     const present = new Set<Scalar>();
     if (whole) {
@@ -680,18 +761,26 @@ export class Cursor {
       if (invented !== undefined) return this.unknownValue(p, owner, prop, invented);
       return null;
     }
-    // Label (type) first: a value that exists nowhere is refused without reading the frontier.
-    const elsewhere = await this.ownerHas(owner, prop, vals);
-    const invented = vals.find((v) => !elsewhere.has(v));
-    if (invented !== undefined) return this.unknownValue(p, owner, prop, invented);
+    // Label (type) first: a value that exists nowhere is refused without reading the frontier. A bounded
+    // relationship-type check proves nothing by a miss, so those values go on to the frontier check.
+    const label = known ?? (await this.ownerHas(owner, prop, vals));
+    const invented = vals.find((v) => !label.has.has(v));
+    if (invented !== undefined && label.sure) return this.unknownValue(p, owner, prop, invented);
+    // A large frontier and every value proven real on the label/type: skip the per-value frontier pass (a
+    // full read of the frontier; no early exit for IN). The candidate built next must still be non-empty.
+    if (this.isLarge() && !absent && vals.every((v) => label.has.has(v))) return null;
     // `absent`: the caller already found the frontier empty with these values.
     if (!absent) for (const v of await this.presentIn(p, owner, prop.key, vals)) present.add(v);
     const missing = vals.filter((v) => !present.has(v));
     if (!missing.length) return null;
+    const unseen = missing.find((v) => !label.has.has(v));
+    if (unseen !== undefined) {
+      return this.unknownValue(p, owner, prop, unseen, `not among the first ${n0(this.typeScan)} ${owner.name} edges either`);
+    }
     // Real values of the label/type, just not in this frontier.
     const here = await this.topHere(p, owner, prop, 6);
     const noun = owner.kind === 'node' ? `${owner.name} node` : `${owner.name} edge`;
-    const values = here.list.length ? ` Values here: ${listValues(here.list)}${here.approx ? APPROX_NOTE : ''}.` : '';
+    const values = here.list.length ? ` Values here: ${listValues(here.list)}${here.approx ?? ''}.` : '';
     if (op === '=' || (op === 'IN' && !present.size)) {
       return refuse(
         'empty_frontier',
@@ -703,9 +792,20 @@ export class Cursor {
     return refuse('unknown_value', `${show(missing[0])} is a real ${prop.key} of ${owner.name}, but no ${noun} in the current frontier has it; ${why}.${values}`, here.list);
   }
 
-  /** The current frontier is too large to scan on every refusal: suggestions come from a sample of it. */
+  /** The current frontier is too large to scan on every refusal: suggestions come from its first nodes. */
   private isLarge(): boolean {
     return (this.cur?.size ?? 0) >= this.sampleAbove;
+  }
+
+  /** The frontier size as the menu shows it: "20000+" when counting stopped at the cap. */
+  private sizeText(): string {
+    const at = this.cur?.menu.at;
+    return at ? `${at.size}${at.sizeCapped ? '+' : ''}` : '0';
+  }
+
+  /** The note on counts read from the first `n` frontier nodes (edges) or matches. */
+  private firstNote(owner: Owner, n: number, what: 'frontier' | 'matching'): string {
+    return ` (counts from the first ${n0(n)} ${what} ${owner.kind === 'node' ? 'nodes' : 'edges'})`;
   }
 
   /**
@@ -720,11 +820,16 @@ export class Cursor {
     return (await this.engine.query(`${text}\n${tail}`, { ...params, ...extra })).rows;
   }
 
-  /** Which of `vals` the frontier holds; the statement stops as soon as every one has been seen. */
+  /**
+   * Which of `vals` the frontier holds, read straight off the pattern's rows (no DISTINCT binding, no scan
+   * hint: on the full store either one made this check slower, 0.9 s -> 1.0-1.7 s, with no early exit gained).
+   */
   private async presentIn(p: Pattern, owner: Owner, key: string, vals: Scalar[]): Promise<Set<Scalar>> {
     const k = ident(key);
-    const { text, params } = frontierScope(p, owner.v, `${owner.v}.${k} IN $fvals`, undefined, scanHint(this.cat, p, this.sampleAbove));
-    const r = await this.engine.query(`${text}\nRETURN DISTINCT x.${k} AS v\nLIMIT ${vals.length}`, { ...params, fvals: vals });
+    const { base, params } = frontierBase(p);
+    const cond = `${owner.v}.${k} IN $fvals`;
+    const where = base.includes('\nWHERE ') ? `${base} AND (${cond})` : `${base}\nWHERE ${cond}`;
+    const r = await this.engine.query(`${where}\nRETURN DISTINCT ${owner.v}.${k} AS v\nLIMIT ${vals.length}`, { ...params, fvals: vals });
     return new Set(r.rows.map((x) => scalar(x.v)));
   }
 
@@ -738,62 +843,82 @@ export class Cursor {
 
   /**
    * Which of `vals` exist anywhere on the label (type): the catalog first; then for a label one statement
-   * that stops once every value is seen (an index seek when the key is indexed); a relationship type has no
-   * property index, so only its first OWNER_SCAN edges are read.
+   * that stops once every value is seen (an index seek when the key is indexed). A relationship type has no
+   * property index, so only its first `typeScan` edges are read: `sure` is false when that bound may have
+   * hidden a value.
    */
-  private async ownerHas(owner: Owner, prop: PropInfo, vals: Scalar[]): Promise<Set<Scalar>> {
-    const known = new Set<Scalar>();
+  private async ownerHas(owner: Owner, prop: PropInfo, vals: Scalar[]): Promise<{ has: Set<Scalar>; sure: boolean }> {
+    const has = new Set<Scalar>();
     if (grouped(prop.kind)) {
-      for (const v of vals) if (prop.top.some((t) => t.value === v)) known.add(v);
-      if (prop.top.length >= prop.distinct) return known;
+      for (const v of vals) if (prop.top.some((t) => t.value === v)) has.add(v);
+      if (prop.top.length >= prop.distinct) return { has, sure: true };
     }
-    const open = vals.filter((v) => !known.has(v));
-    if (!open.length) return known;
+    const open = vals.filter((v) => !has.has(v));
+    if (!open.length) return { has, sure: true };
     const k = ident(prop.key);
-    const bound = owner.kind === 'rel' ? `\nWITH x LIMIT ${OWNER_SCAN}\nWITH x` : '';
-    const r = await this.engine.query(`${owner.all}${bound}\nWHERE x.${k} IN $fvals\nRETURN DISTINCT x.${k} AS v\nLIMIT ${open.length}`, { fvals: open });
-    for (const x of r.rows) known.add(scalar(x.v));
-    return known;
+    const edges = this.cat.relTypes.filter((t) => t.type === owner.name).reduce((a, t) => a + t.count, 0);
+    const bounded = owner.kind === 'rel' && edges > this.typeScan;
+    const scan = bounded ? `\nWITH x LIMIT ${this.typeScan}\nWITH x` : '';
+    const r = await this.engine.query(`${owner.all}${scan}\nWHERE x.${k} IN $fvals\nRETURN DISTINCT x.${k} AS v\nLIMIT ${open.length}`, { fvals: open });
+    for (const x of r.rows) has.add(scalar(x.v));
+    return { has, sure: !bounded || open.every((v) => has.has(v)) };
   }
 
   /**
    * The frontier's most common values of the key, with counts: the catalog's real counts for a whole label;
-   * a sample's counts for a large frontier (`approx`); exact counts otherwise.
+   * the first sampleAbove frontier nodes' counts for a large frontier (`approx` holds the note); exact otherwise.
    */
-  private async topHere(p: Pattern, owner: Owner, prop: PropInfo, n: number): Promise<{ list: ValueSuggestion[]; approx: boolean }> {
+  private async topHere(p: Pattern, owner: Owner, prop: PropInfo, n: number): Promise<{ list: ValueSuggestion[]; approx?: string }> {
     const whole = owner.kind === 'node' && isWholeLabel(p);
     let xs: ValueCount[];
-    let approx = false;
+    let approx: string | undefined;
     if (whole && grouped(prop.kind)) xs = prop.top.map((t) => ({ value: t.value, count: t.count }));
     else {
-      approx = this.isLarge();
       const k = ident(prop.key);
       const group = `RETURN x.${k} AS v, count(*) AS c\nORDER BY c DESC, v ASC\nLIMIT ${n}`;
       // A large frontier: the first sampleAbove nodes, THEN the non-null filter (a sparse key would
       // otherwise read the whole frontier to find enough non-null rows).
-      const rows = approx
-        ? await this.scoped(p, owner, undefined, `WITH x WHERE x.${k} IS NOT NULL\n${group}`, {}, this.sampleAbove)
-        : await this.scoped(p, owner, `${owner.v}.${k} IS NOT NULL`, group, {});
-      xs = rows.map((r) => ({ value: scalar(r.v), count: num(r.c) }));
+      if (this.isLarge()) {
+        approx = this.firstNote(owner, this.sampleAbove, 'frontier');
+        xs = (await this.scoped(p, owner, undefined, `WITH x WHERE x.${k} IS NOT NULL\n${group}`, {}, this.sampleAbove)).map((r) => ({
+          value: scalar(r.v),
+          count: num(r.c),
+        }));
+      } else xs = (await this.scoped(p, owner, `${owner.v}.${k} IS NOT NULL`, group, {})).map((r) => ({ value: scalar(r.v), count: num(r.c) }));
     }
     return { list: xs.sort(byCount).slice(0, n).map((x) => ({ key: prop.key, value: x.value, count: x.count })), approx };
   }
 
   /**
-   * Frontier values containing the input, ignoring case; the case-insensitive equal one first. A whole label
-   * is scanned in full (~0.9 s on 800k names); a large filtered frontier only for its first TEXT_SCAN rows.
+   * Frontier values containing the input, ignoring case; the case-insensitive equal one first. At most
+   * TEXT_MATCHES matching rows are grouped (an unbounded group of a whole label's names is the shape that
+   * hit the 256 MB value limit); a large frontier is read only for its first rows. When
+   * either bound applies, `approx` holds the note for the counts.
    */
-  private async textNear(p: Pattern, owner: Owner, key: string, input: string): Promise<ValueCount[]> {
+  private async textNear(p: Pattern, owner: Owner, key: string, input: string): Promise<{ list: ValueCount[]; approx?: string }> {
     const lv = input.trim().toLowerCase();
-    if (!lv) return [];
+    if (!lv) return { list: [] };
     const k = ident(key);
-    const bounded = this.isLarge() && !(owner.kind === 'node' && isWholeLabel(p));
+    // A large frontier is read only for its first rows (a whole label: 100,000, ~0.2 s on 800k names; a
+    // filtered one: 20,000, at the default sampleAbove). The case-insensitive test is a filter the engine
+    // cannot stop early on, so the bound must come before it.
+    const whole = owner.kind === 'node' && isWholeLabel(p);
+    const rowsRead = this.isLarge() ? this.sampleAbove * (whole ? TEXT_SCAN_LABEL_X : TEXT_SCAN_X) : undefined;
     const tail =
-      `RETURN x.${k} AS v, count(*) AS c, toLower(trim(toString(x.${k}))) = $lv AS exact\n` + `ORDER BY exact DESC, c DESC, v ASC\nLIMIT 5`;
-    const rows = bounded
-      ? await this.scoped(p, owner, undefined, `WITH x WHERE toLower(toString(x.${k})) CONTAINS $lv\n${tail}`, { lv }, TEXT_SCAN)
+      `WITH x.${k} AS v LIMIT ${TEXT_MATCHES}\nWITH collect(v) AS vs\nWITH vs, size(vs) AS n\nUNWIND vs AS v\n` +
+      `RETURN v, count(*) AS c, n, toLower(trim(toString(v))) = $lv AS exact\nORDER BY exact DESC, c DESC, v ASC\nLIMIT 5`;
+    const rows = rowsRead
+      ? await this.scoped(p, owner, undefined, `WITH x WHERE toLower(toString(x.${k})) CONTAINS $lv\n${tail}`, { lv }, rowsRead)
       : await this.scoped(p, owner, `toLower(toString(${owner.v}.${k})) CONTAINS $lv`, tail, { lv });
-    return rows.map((r) => ({ value: scalar(r.v), count: num(r.c) }));
+    const list = rows.map((r) => ({ value: scalar(r.v), count: num(r.c) }));
+    const matched = num(rows[0]?.n ?? 0);
+    const approx =
+      matched >= TEXT_MATCHES
+        ? this.firstNote(owner, TEXT_MATCHES, 'matching')
+        : rowsRead && (this.cur?.size ?? 0) > rowsRead
+          ? this.firstNote(owner, rowsRead, 'frontier')
+          : undefined;
+    return { list, approx };
   }
 
   /**
@@ -837,7 +962,10 @@ export class Cursor {
     const per = new Map<number, ValueCount[]>();
     for (const r of rows) {
       const i = num(r.si);
-      per.set(i, [...(per.get(i) ?? []), { value: scalar(r.v), count: num(r.c) }]);
+      const xs = per.get(i);
+      const x = { value: scalar(r.v), count: num(r.c) };
+      if (xs) xs.push(x);
+      else per.set(i, [x]);
     }
     const ranked = [...per.entries()]
       .map(([i, values]) => {
@@ -859,25 +987,38 @@ export class Cursor {
     const index = this.namesReady();
     if (!index) return [];
     const found = index.search(input, { label: owner.name, candidates: 50 });
-    const names = [...new Set([...found.exact, ...found.ranked].map((m) => m.name))];
+    const names = [...new Set([...found.exact.slice(0, 50), ...found.ranked].map((m) => m.name))];
     if (!names.length) return [];
     const here = await this.countIn(p, owner, key, names);
     return names.filter((v) => here.has(v)).slice(0, 5).map((v) => ({ value: v, count: here.get(v)! }));
   }
 
-  /** The value exists nowhere on the label (type): refuse with the closest real values, each with its frontier count. */
-  private async unknownValue(p: Pattern, owner: Owner, prop: PropInfo, input: Scalar): Promise<Refused> {
+  /**
+   * The value exists nowhere on the label (type), or (`scope`) not in the frontier and not within a bounded
+   * look at the type: refuse with the closest real values, each with its frontier count.
+   */
+  private async unknownValue(p: Pattern, owner: Owner, prop: PropInfo, input: Scalar, scope?: string): Promise<Refused> {
     const key = prop.key;
     const sug: ValueSuggestion[] = [];
     const add = (xs: ValueCount[]) => {
       for (const x of xs) if (!sug.some((s) => s.value === x.value)) sug.push({ key, value: x.value, count: x.count });
     };
     let note = '';
-    let approx = false;
-    if (grouped(prop.kind)) {
-      const dist = await this.topHere(p, owner, prop, 400);
+    let approx: string | undefined;
+    const take = (r: { list: ValueCount[]; approx?: string }) => {
+      if (r.list.length && !sug.length) approx = r.approx;
+      add(r.list);
+    };
+    if (scope) {
+      // The exact frontier pass already ran: near-misses and top values from one sample statement.
+      const dist = await this.topHere(p, owner, prop, 50);
       approx = dist.approx;
+      add(nearValues(input, dist.list));
+      if (!sug.length) add(dist.list.slice(0, 5));
+    } else if (grouped(prop.kind)) {
+      const dist = await this.topHere(p, owner, prop, 400);
       const near = nearValues(input, dist.list);
+      if (near.length) approx = dist.approx;
       add(near);
       const caseOnly = near.some((x) => String(x.value).trim().toLowerCase() === String(input).trim().toLowerCase());
       if (typeof input === 'string' && !caseOnly) {
@@ -889,43 +1030,34 @@ export class Cursor {
             .slice(0, 3)
             .map((x) => show(x.value))
             .join(', ')}.`;
+          if (!sug.length) approx = dist.approx;
           add(counted);
         }
       }
-      if (!sug.length) add(dist.list.slice(0, 5));
+      if (!sug.length) take({ list: dist.list.slice(0, 5), approx: dist.approx });
     } else if (prop.kind === 'date-string' && typeof input === 'string') {
       const iso = icijDate(input);
       if (iso) add([...(await this.countIn(p, owner, key, [iso]))].map(([value, count]) => ({ value, count })));
-      if (!sug.length) add(await this.textNear(p, owner, key, input));
-      if (!sug.length) {
-        const top = await this.topHere(p, owner, prop, 3);
-        approx = top.approx;
-        add(top.list);
-      }
+      if (!sug.length) take(await this.textNear(p, owner, key, input));
+      if (!sug.length) take(await this.topHere(p, owner, prop, 3));
       note = ` ${key} is written DD-MON-YYYY, like ${show(sug[0]?.value ?? prop.top[0]?.value ?? '10-JAN-2006')}.`;
     } else if (typeof input === 'string') {
       // Names: the name index finds word-order and partial matches without scanning; other text by a ci scan.
       const named = owner.kind === 'node' && (key === 'name' || key === 'address') && !!this.namesReady();
       if (named) add(await this.nameNear(p, owner, key, input));
-      if (!sug.length) add(await this.textNear(p, owner, key, input));
-      if (!sug.length) {
-        const top = await this.topHere(p, owner, prop, 3);
-        approx = top.approx;
-        add(top.list);
-      }
+      if (!sug.length) take(await this.textNear(p, owner, key, input));
+      if (!sug.length) take(await this.topHere(p, owner, prop, 3));
     } else {
-      const top = await this.topHere(p, owner, prop, 5);
-      approx = top.approx;
-      add(top.list);
+      take(await this.topHere(p, owner, prop, 5));
     }
     const top = sug.slice(0, 6);
     const where = owner.kind === 'node' ? owner.name : `the ${owner.name} relationship`;
+    const noun = owner.kind === 'node' ? `${owner.name} node` : `${owner.name} edge`;
+    const lead = scope
+      ? `No ${noun} in the current frontier has ${key} ${show(input)}, and it is ${scope}.`
+      : `${where} has no ${key} ${show(input)}.`;
     const tryIt = top[0] ? ` Try ${owner.fn}(${show(key)}, '=', ${show(top[0].value)}).` : '';
-    return refuse(
-      'unknown_value',
-      `${where} has no ${key} ${show(input)}.${note}${top.length ? ` Real values: ${listValues(top)}${approx ? APPROX_NOTE : ''}.` : ''}${tryIt}`,
-      top,
-    );
+    return refuse('unknown_value', `${lead}${note}${top.length ? ` Real values: ${listValues(top)}${approx ?? ''}.` : ''}${tryIt}`, top);
   }
 
   private async emptyAfter(p: Pattern, owner: Owner, prop: PropInfo, f: Filter): Promise<Refused> {
@@ -933,14 +1065,14 @@ export class Cursor {
     let hint = '';
     if ((f.op === 'CONTAINS' || f.op === 'STARTS WITH') && typeof f.value === 'string') {
       const named = owner.kind === 'node' && (prop.key === 'name' || prop.key === 'address') && !!this.namesReady();
-      let near = named ? await this.nameNear(p, owner, prop.key, f.value) : [];
-      if (!near.length) near = await this.textNear(p, owner, prop.key, f.value);
-      sug = near.map((x) => ({ key: prop.key, ...x }));
-      if (sug.length) hint = ` Matching is case-sensitive; real values: ${listValues(sug)}.`;
+      let near: { list: ValueCount[]; approx?: string } = { list: named ? await this.nameNear(p, owner, prop.key, f.value) : [] };
+      if (!near.list.length) near = await this.textNear(p, owner, prop.key, f.value);
+      sug = near.list.map((x) => ({ key: prop.key, ...x }));
+      if (sug.length) hint = ` Matching is case-sensitive; real values: ${listValues(sug)}${near.approx ?? ''}.`;
     }
     const noun = owner.kind === 'node' ? `${owner.name} node` : `${owner.name} edge`;
     const cond = `${prop.key} ${f.op}${f.value === undefined ? '' : ` ${show(f.value)}`}`;
-    return refuse('empty_frontier', `no ${noun} in the current frontier (${this.cur?.size ?? 0}) has ${cond}, so the walk would be empty.${hint}`, sug);
+    return refuse('empty_frontier', `no ${noun} in the current frontier (${this.sizeText()}) has ${cond}, so the walk would be empty.${hint}`, sug);
   }
 
   // ---------------------------------------------------------------- answer

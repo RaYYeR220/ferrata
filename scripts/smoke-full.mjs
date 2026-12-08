@@ -108,15 +108,67 @@ if (!catalog) {
   process.exit(1);
 }
 console.log(`loadCatalog: ${fmt(performance.now() - tc)}; ${catalog.labels.map((l) => `${l.name} ${l.count}`).join(', ')}`);
+console.log('');
+console.log(`${'op'.padEnd(58)} ${'time'.padStart(9)} ${'menu'.padStart(9)}`);
+
+/**
+ * Refusals and filters on large frontiers, <= 2 s each. Run twice: before the name index exists (cold: text
+ * refusals fall back to bounded scans) and after it is built (warm: name hints from the index).
+ */
+async function refusals(tag) {
+  const refused = async (name, fn) => {
+    const r = await step(`${name}  [${tag}]`, fn, { budget: STEP_MS });
+    if (!r) must(false, `${name} [${tag}]: engine error`);
+    else if (r.ok) must(false, `${name} [${tag}]: accepted, expected a refusal`);
+    else console.log(`  ${r.refusal.code}: ${JSON.stringify(r.refusal.suggestions.slice(0, 2))}${/counts from/.test(r.refusal.message) ? ' ' + r.refusal.message.match(/\(counts from[^)]*\)/)[0] : ''}`);
+    return r;
+  };
+  const accepted = async (name, fn) => ok(await step(`${name}  [${tag}]`, fn, { budget: STEP_MS }), name);
+  {
+    const c = new Cursor(engine, catalog);
+    await step(`start('Entity')  [${tag}]`, () => c.start('Entity'));
+    const r = await refused("filter('jurisdiction','=','British Virgin Islands')", () => c.filter('jurisdiction', '=', 'British Virgin Islands'));
+    if (r && !r.ok) {
+      console.log(`  ${r.refusal.message}`);
+      const s = r.refusal.suggestions.find((x) => x && x.value === 'BVI');
+      must(!!s, `[${tag}] refusal does not suggest BVI`);
+      const real = Number((await engine.query('MATCH (e:Entity) WHERE e.jurisdiction = $j RETURN count(e) AS n', { j: 'BVI' })).rows[0]?.n);
+      console.log(`  BVI: suggested count ${s?.count}, real count ${real}`);
+      if (s) must(s.count === real, `[${tag}] suggested BVI count ${s.count} != real count ${real}`);
+    }
+  }
+  const c = new Cursor(engine, catalog);
+  await step(`start('Entity')  [${tag}]`, () => c.start('Entity'));
+  await refused("filter('jurisdiction','=','bvi')", () => c.filter('jurisdiction', '=', 'bvi'));
+  await refused("filter('name','=','x wintris')", () => c.filter('name', '=', 'x wintris'));
+  await refused("filter('incorporation_date','=','2006-01-10')", () => c.filter('incorporation_date', '=', '2006-01-10'));
+  await refused("filter('name','CONTAINS','wintris')", () => c.filter('name', 'CONTAINS', 'wintris'));
+  // Case-sensitive: no Entity name holds 'liMITED' (checked: 0), ~300k hold it ignoring case, so the near-match scan is the large case.
+  await refused("filter('name','CONTAINS','liMITED')", () => c.filter('name', 'CONTAINS', 'liMITED'));
+  await accepted("filter('jurisdiction','=','BVI')", () => c.filter('jurisdiction', '=', 'BVI'));
+  await refused("filter('status','=','Bogus')  [Entity BVI]", () => c.filter('status', '=', 'Bogus'));
+  await refused("filter('status','=','active')  [Entity BVI]", () => c.filter('status', '=', 'active'));
+  await accepted("filter('status','=','Active')  [Entity BVI]", () => c.filter('status', '=', 'Active'));
+  await accepted("hop('officer_of','in','Officer')", () => c.hop('officer_of', 'in', 'Officer'));
+  await refused("filter('countries','=','Narnia')  [Officer, 20000+]", () => c.filter('countries', '=', 'Narnia'));
+  await refused("filterRel('link','=','Shareholder')  [Officer, 20000+]", () => c.filterRel('link', '=', 'Shareholder'));
+  // link is a text key on this store: the type-wide check reads a bounded slice of officer_of edges.
+  await accepted("filterRel('link','IN',['shareholder of','director of'])", () => c.filterRel('link', 'IN', ['shareholder of', 'director of']));
+  await step(`back()  [${tag}]`, () => c.back());
+  await refused("filterRel('link','IN',['shareholder of','vice regent of'])", () => c.filterRel('link', 'IN', ['shareholder of', 'vice regent of']));
+  await accepted("filterRel('link','=','shareholder of')", () => c.filterRel('link', '=', 'shareholder of'));
+  await step(`look()           [Officer shareholders <- Entity BVI Active]  [${tag}]`, () => c.look(), { look: true });
+}
+
+await refusals('cold');
+
 // find() resolves names from an in-process index, built once per process (every Cursor on this engine shares it).
 const tn = performance.now();
-const names = await core.nameIndexFor(engine, catalog.labels.map((l) => l.name)).promise;
+const names = await core.prepareNames(engine, catalog);
 console.log(
   `name index (one-time): ${fmt(performance.now() - tn)} (fetch ${fmt(names.fetchMs)}); ${names.size} names, ` +
     `${names.tokens} tokens, ~${(names.approxBytes() / 1e6).toFixed(0)} MB; ${(process.memoryUsage().rss / 1e9).toFixed(2)} GB RSS`,
 );
-console.log('');
-console.log(`${'op'.padEnd(58)} ${'time'.padStart(9)} ${'menu'.padStart(9)}`);
 
 // ------------------------------------------------------------------ find: namesakes
 const finder = new Cursor(engine, catalog);
@@ -134,6 +186,12 @@ must(intermediaries.length === 2, `expected both Intermediary namesakes, got ${i
 const panama = intermediaries.find((h) => h.props.countries === 'Panama');
 must(!!panama, 'no Panama namesake among the hits');
 if (panama) must((await ioCount(panama.nodeId)) === 4364, 'Panama namesake does not have 4,364 intermediary_of edges');
+{
+  // 70,871 nodes share this exact name: the best-connected 50, the total and a note.
+  const r = ok(await step("find('THE BEARER')", () => finder.find('THE BEARER'), { budget: STEP_MS }), 'find THE BEARER');
+  console.log(`  ${r.hits.length} hits, namesakeTotal ${r.namesakeTotal}; ${r.note}`);
+  must(r.hits.length === 50 && (r.namesakeTotal ?? 0) > 50, 'THE BEARER namesakes are not capped at 50 with a total');
+}
 
 // ------------------------------------------------------------------ start('Entity') + look(), no goal / with goal
 {
@@ -160,49 +218,8 @@ let bvi = null;
   must(hop?.ok, `officer_of in from BVI refused: ${hop?.refusal?.message}`);
   await step('look()           [Officer <- Entity BVI]', () => c.look(), { look: true });
 }
-{
-  const c = new Cursor(engine, catalog);
-  await step("start('Entity')", () => c.start('Entity'));
-  const r = await step("filter('jurisdiction','=','British Virgin Islands')", () => c.filter('jurisdiction', '=', 'British Virgin Islands'), {
-    budget: STEP_MS,
-  });
-  if (!r) must(false, 'British Virgin Islands refusal failed with an engine error');
-  else if (r.ok) must(false, 'British Virgin Islands was accepted instead of refused');
-  else {
-    console.log(`  ${r.refusal.code}: ${r.refusal.message}`);
-    console.log(`  suggestions: ${JSON.stringify(r.refusal.suggestions.slice(0, 3))}`);
-    const s = r.refusal.suggestions.find((x) => x && x.value === 'BVI');
-    must(!!s, 'refusal does not suggest BVI');
-    const real = Number((await engine.query('MATCH (e:Entity) WHERE e.jurisdiction = $j RETURN count(e) AS n', { j: 'BVI' })).rows[0]?.n);
-    console.log(`  BVI: suggested count ${s?.count}, real count ${real}, BVI frontier size ${bvi}`);
-    if (s) must(s.count === real, `suggested BVI count ${s.count} != real count ${real}`);
-  }
-}
-
-// ------------------------------------------------------------------ refusals and filters on large frontiers (<= 2 s each)
-{
-  const refused = async (name, fn) => {
-    const r = await step(name, fn, { budget: STEP_MS });
-    if (!r) must(false, `${name}: engine error`);
-    else if (r.ok) must(false, `${name}: accepted, expected a refusal`);
-    else console.log(`  ${r.refusal.code}: ${JSON.stringify(r.refusal.suggestions.slice(0, 2))}`);
-  };
-  const c = new Cursor(engine, catalog);
-  await step("start('Entity')", () => c.start('Entity'));
-  await refused("filter('jurisdiction','=','bvi')", () => c.filter('jurisdiction', '=', 'bvi'));
-  await refused("filter('name','=','x wintris')", () => c.filter('name', '=', 'x wintris'));
-  await refused("filter('incorporation_date','=','2006-01-10')", () => c.filter('incorporation_date', '=', '2006-01-10'));
-  await refused("filter('name','CONTAINS','wintris')", () => c.filter('name', 'CONTAINS', 'wintris'));
-  ok(await step("filter('jurisdiction','=','BVI')", () => c.filter('jurisdiction', '=', 'BVI'), { budget: STEP_MS }), 'filter BVI');
-  await refused("filter('status','=','Bogus')  [Entity BVI]", () => c.filter('status', '=', 'Bogus'));
-  await refused("filter('status','=','active')  [Entity BVI]", () => c.filter('status', '=', 'active'));
-  ok(await step("filter('status','=','Active')  [Entity BVI]", () => c.filter('status', '=', 'Active'), { budget: STEP_MS }), 'filter Active');
-  ok(await step("hop('officer_of','in','Officer')", () => c.hop('officer_of', 'in', 'Officer'), { budget: STEP_MS }), 'hop');
-  await refused("filter('countries','=','Narnia')  [Officer, 20000+]", () => c.filter('countries', '=', 'Narnia'));
-  await refused("filterRel('link','=','Shareholder')  [Officer, 20000+]", () => c.filterRel('link', '=', 'Shareholder'));
-  ok(await step("filterRel('link','=','shareholder of')", () => c.filterRel('link', '=', 'shareholder of'), { budget: STEP_MS }), 'filterRel');
-  await step('look()           [Officer shareholders <- Entity BVI Active]', () => c.look(), { look: true });
-}
+// ------------------------------------------------------------------ refusals again, name index warm
+await refusals('warm');
 
 // ------------------------------------------------------------------ canonical walk: 612
 const answer = { return: [{ v: 'e1', agg: 'count' }] };

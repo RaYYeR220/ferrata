@@ -1,7 +1,7 @@
 import { propOf, type Catalog, type PropInfo, type PropKind } from './catalog';
 import { compile, frontierCypher } from './compile';
 import type { Engine, Row } from './engine';
-import type { NameIndex } from './name-index';
+import { nameTokens, type NameIndex } from './name-index';
 import { lastVar, type NodeVar, type Pattern, type Scalar } from './pattern';
 
 export interface ValueCount {
@@ -74,7 +74,6 @@ export interface BuiltMenu {
   size: number;
 }
 
-export const FULLTEXT_INDEX = 'ferrata_names';
 export const MAX_PROPS = 12;
 export const MAX_TOP = 8;
 const MAX_REL_KEYS = 3;
@@ -187,33 +186,12 @@ function catalogHops(cat: Catalog, label: string): HopOption[] {
   return sortHops(out);
 }
 
-/** Lucene query syntax characters (and `&`, `|` singly). */
-const LUCENE_SPECIAL = /[+\-!(){}[\]^"~*?:\\/&|]/g;
-
-export function escapeLucene(term: string): string {
-  return term.replace(LUCENE_SPECIAL, (c) => '\\' + c);
-}
-
-const NO_SPACE_SCRIPTS = '\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}';
-const TERM = new RegExp(`[${NO_SPACE_SCRIPTS}]|(?:(?![${NO_SPACE_SCRIPTS}])[\\p{L}\\p{N}\\p{M}])+`, 'gu');
-
-/**
- * Lower-case search terms of `text`: runs of letters and digits (CJK one character each).
- * Relate 1.5.0 rejects any term its analyzer reads as several tokens ("a phrase"), escaped or not,
- * so terms are cut where the analyzer cuts, at every non-alphanumeric. Lower case also keeps the
- * words AND / OR / NOT from being read as operators.
- */
+/** Distinct lower-case words of `text`, cut as the name index cuts them (letter/digit runs, CJK per character). */
 export function searchTerms(text: string, max = 16): string[] {
-  return [...new Set((text.match(TERM) ?? []).map((t) => t.toLowerCase()))].slice(0, max);
+  return [...new Set(nameTokens(text))].slice(0, max);
 }
-
-export const luceneAll = (terms: string[]) => terms.map(escapeLucene).join(' AND ');
-export const luceneAny = (terms: string[]) => terms.map(escapeLucene).join(' OR ');
 
 const sampleRow = (r: Row) => ({ nodeId: num(r.id), name: r.name == null ? null : String(r.name), degree: num(r.d) });
-
-/** Relate 1.5.0's errors for a missing fulltext index or a query its parser rejects; nothing else. */
-export const isFulltextError = (e: unknown) => /IndexDoesNotExist|Invalid fulltext query/.test(String((e as Error)?.message ?? e));
 
 /**
  * Unfiltered label: hops, facets and samples from the catalog (zero queries). With a goal and a built name
@@ -230,7 +208,7 @@ async function wholeLabelMenu(engine: Engine, cat: Catalog, p: Pattern, o: MenuO
   if (o.samples > 0) {
     if (o.goalTerms.length && o.names) {
       const found = o.names.search(o.goalTerms.join(' '), { label: at.label, candidates: 30 });
-      const cands = [...found.exact, ...found.ranked];
+      const cands = [...found.exact.slice(0, 30), ...found.ranked];
       if (cands.length) {
         const score = new Map(cands.map((c) => [c.nodeId, c.score]));
         const r = await engine.query(
@@ -295,8 +273,19 @@ export function estimateNodes(cat: Catalog, n: NodeVar): number {
  * full store, per statement), while a label scan stops at the sample's LIMIT (~0.2 s). With any selective
  * filter (or a focus) the planner's own choice stays.
  */
+/**
+ * Every filter of the walk is an `=`, which the engine pushes into the scan/expand so a LIMIT stops it
+ * early. Any other predicate runs as a separate filter that reads every row before LIMIT applies.
+ */
+export function pushedDown(p: Pattern): boolean {
+  const filters = [p.anchor, ...p.hops.map((h) => h.target)].flatMap((v) => v.filters).concat(p.hops.flatMap((h) => h.relFilters));
+  return filters.every((f) => f.op === '=');
+}
+
 export function scanHint(cat: Catalog, p: Pattern, sample: number): string {
   const vars = [p.anchor, ...p.hops.map((h) => h.target)];
+  // Without early exit a scan would just add a whole-label pass (1.7 s vs 0.8 s for an IN on the full store).
+  if (!pushedDown(p)) return '';
   if (vars.some((v) => (v.filters.length || v.nodeId !== undefined) && estimateNodes(cat, v) <= sample)) return '';
   if (estimateNodes(cat, p.anchor) < sample) return '';
   return `USING SCAN ${p.anchor.v}:${ident(p.anchor.label)}`;
@@ -344,18 +333,25 @@ async function filteredMenu(engine: Engine, cat: Catalog, p: Pattern, o: MenuOpt
     ...keys.map((k, i) => `count(${col(k)}) AS f${i}`),
     ...keys.flatMap((k, i) => (ranged(k) ? [`min(${col(k)}) AS lo${i}`, `max(${col(k)}) AS hi${i}`] : [])),
     ...keys.flatMap((k, i) => (grouped(k.kind) ? [`collect(${col(k)}) AS g${i}`] : [])),
+    'collect(n.node_id) AS ids',
   ];
   const lists = keys.flatMap((k, i) => (grouped(k.kind) ? [i] : []));
-  // gs[0] is a sentinel so the row survives when there are no enum values at all.
+  // gs[0] is a sentinel so the row survives when there are no enum values at all; it alone carries the
+  // sample's node ids, so the later passes seek them by node_id instead of re-running the pattern (a
+  // frontier only a scan can find, e.g. name CONTAINS, would otherwise be scanned three times).
   const q1 = await engine.query(
     `${sample}\nWITH ${aggs.join(', ')}\n` +
-      `WITH ${scalars.join(', ')}, [[true]${lists.map((i) => `, g${i}`).join('')}] AS gs\n` +
+      `WITH ${scalars.join(', ')}, ids, [[true]${lists.map((i) => `, g${i}`).join('')}] AS gs\n` +
       `UNWIND range(0, size(gs) - 1) AS gi\nUNWIND gs[gi] AS v\n` +
-      `RETURN ${scalars.join(', ')}, gi, v, count(*) AS c`,
+      `RETURN ${scalars.join(', ')}, gi, v, count(*) AS c, CASE WHEN gi = 0 THEN ids END AS ids`,
     params,
   );
   const head = q1.rows[0] ?? {};
   const seen = num(head.size ?? 0);
+  const idCol = q1.rows.find((r) => num(r.gi) === 0)?.ids;
+  // Every sampled node has a node_id (the data model's identity): seek them by the node_id index.
+  const ids = Array.isArray(idCol) && idCol.length === seen ? idCol.map(num) : undefined;
+  const byIds = `UNWIND $ids AS id\nMATCH (n:${ident(at.label)}) WHERE n.node_id = id`;
   const cypher = compile(p).cypher;
   if (seen === 0) {
     return { menu: { at: { v: at.v, label: at.label, size: 0 }, hops: [], props: [], samples: [], cypher }, hops: [], size: 0 };
@@ -365,7 +361,11 @@ async function filteredMenu(engine: Engine, cat: Catalog, p: Pattern, o: MenuOpt
   let capped = false;
   const known = seen >= o.sampleAbove ? catalogSize(cat, p) : undefined;
   if (known !== undefined) size = known;
-  else if (seen >= o.sampleAbove) {
+  else if (seen >= o.sampleAbove && !pushedDown(p)) {
+    // No early exit for this walk's filters: a capped count would be a second full pass. The sample's
+    // size is the honest lower bound.
+    capped = true;
+  } else if (seen >= o.sampleAbove) {
     const r = await engine.query(`${base}\nWITH ${distinct}${at.v} AS n LIMIT ${o.sizeCap + 1}\nRETURN count(*) AS c`, params);
     const n = num(r.rows[0]?.c ?? 0);
     capped = n > o.sizeCap;
@@ -392,18 +392,19 @@ async function filteredMenu(engine: Engine, cat: Catalog, p: Pattern, o: MenuOpt
   }
 
   // Once the sample is full the size query took the second slot, so hops come from the catalog (approx).
-  const hops = seen >= o.sampleAbove ? catalogHops(cat, at.label) : await exactHops(engine, cat, p, base, params);
+  const hops = seen >= o.sampleAbove ? catalogHops(cat, at.label) : await exactHops(engine, cat, p, base, params, ids);
 
   let samples: Menu['samples'] = [];
   if (o.samples > 0) {
     // Degrees over a smaller slice once the sample is full: only the top few are shown.
-    const slice = seen >= o.sampleAbove ? `${base}\nWITH ${distinct}${at.v} AS n LIMIT ${Math.min(o.sampleAbove, DEGREE_SAMPLE)}` : sample;
+    const cut = seen >= o.sampleAbove ? Math.min(o.sampleAbove, DEGREE_SAMPLE) : o.sampleAbove;
+    const slice = ids ? byIds : `${base}\nWITH ${distinct}${at.v} AS n LIMIT ${cut}`;
     const q3 = await engine.query(
       `${slice}\nWITH n, ${degreeExpr(cat, 'n')} AS d, ` +
         `size([t IN $gterms WHERE toUpper(toString(coalesce(n.name, n.address, ''))) CONTAINS t]) AS m\n` +
         `RETURN n.node_id AS id, coalesce(n.name, n.address) AS name, d, m\n` +
         `ORDER BY m DESC, d DESC, id ASC\nLIMIT ${o.samples}`,
-      { ...params, gterms: o.goalTerms.map((t) => t.toUpperCase()) },
+      { ...params, gterms: o.goalTerms.map((t) => t.toUpperCase()), ...(ids ? { ids: ids.slice(0, cut) } : {}) },
     );
     samples = q3.rows.map(sampleRow);
   }
@@ -414,7 +415,14 @@ async function filteredMenu(engine: Engine, cat: Catalog, p: Pattern, o: MenuOpt
 }
 
 /** Type x direction x target label with frontier-node and edge counts, plus enum rel facets. Small frontiers only. */
-async function exactHops(engine: Engine, cat: Catalog, p: Pattern, base: string, params: Record<string, unknown>): Promise<HopOption[]> {
+async function exactHops(
+  engine: Engine,
+  cat: Catalog,
+  p: Pattern,
+  base: string,
+  params: Record<string, unknown>,
+  ids?: number[],
+): Promise<HopOption[]> {
   const alt = relAlt(cat);
   if (!alt) return [];
   const at = lastVar(p);
@@ -427,17 +435,20 @@ async function exactHops(engine: Engine, cat: Catalog, p: Pattern, base: string,
   // unless another row reached it by a different edge. Excluding it per node (not per row) stays
   // linear on hub nodes.
   const lastHop = p.hops.at(-1);
+  // Without hops the frontier is exactly the anchor nodes: seek them by node_id when the ids are known.
   const expand = lastHop
     ? `${base}\nWITH ${at.v} AS n, ${lastHop.r} AS came\nWITH n, collect(DISTINCT came) AS via\n` +
       `MATCH (n)-[r${alt}]-(t)\nWHERE NOT (size(via) = 1 AND r = via[0])\n`
-    : `${base}\nWITH ${at.v} AS n\nMATCH (n)-[r${alt}]-(t)\n`;
+    : ids
+      ? `UNWIND $ids AS id\nMATCH (n:${ident(at.label)}) WHERE n.node_id = id\nMATCH (n)-[r${alt}]-(t)\n`
+      : `${base}\nWITH ${at.v} AS n\nMATCH (n)-[r${alt}]-(t)\n`;
   const q2 = await engine.query(
     expand +
       `WITH n, r, type(r) AS ty, startNode(r) = n AS o, labels(t)[0] AS tl\n` +
       `UNWIND [''] + coalesce($rkeys[ty], []) AS k\n` +
       `WITH n, r, ty, o, tl, k, CASE WHEN k = '' THEN '' ELSE r[k] END AS v\nWHERE v IS NOT NULL\n` +
       `RETURN ty, o, tl, k, v, count(DISTINCT n) AS nodes, count(r) AS edges`,
-    { ...params, rkeys },
+    { ...params, rkeys, ...(ids ? { ids } : {}) },
   );
   const byId = new Map<string, HopOption>();
   for (const r of q2.rows) {

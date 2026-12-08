@@ -581,10 +581,10 @@ describe('grounding on real-shaped data (review fixes)', () => {
     // presence scan; an IN list: one presence statement that stops once every value is seen.
     e.log.length = 0;
     expect(refusalOf(await c.filter('status', '=', 'Active')).code).toBe('empty_frontier');
-    expect(e.log.some((q) => /RETURN DISTINCT x\.status/.test(q))).toBe(false);
+    expect(e.log.some((q) => /RETURN DISTINCT (x|e0)\.status/.test(q))).toBe(false);
     e.log.length = 0;
     expect(refusalOf(await c.filter('status', 'IN', ['Active'])).code).toBe('empty_frontier');
-    expect(e.log.some((q) => /RETURN DISTINCT x\.status AS v\nLIMIT 1$/.test(q))).toBe(true);
+    expect(e.log.some((q) => /RETURN DISTINCT e0\.status AS v\nLIMIT 1$/.test(q))).toBe(true);
     menuOf(await c.hop('officer_of', 'in'));
     e.log.length = 0;
     refusalOf(await c.filterRel('link', '=', 'Shareholder Of'));
