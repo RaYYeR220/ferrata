@@ -25,7 +25,7 @@ export async function ui(o: UiCmdOptions): Promise<number> {
   const t0 = performance.now();
   const server = await startUi({ store: path, port, record: !!o.record });
   const { banner, rels, record } = server.meta;
-  console.log(`ferrata ui: ${server.url}  (${banner}, ${rels} relationships${record ? ', recording' : ''}; ready in ${((performance.now() - t0) / 1000).toFixed(1)} s)`);
+  console.log(`ferrata ui: ${server.url}/app/  (workbench; ${banner}, ${rels} relationships${record ? ', recording' : ''}; ready in ${((performance.now() - t0) / 1000).toFixed(1)} s)`);
   console.log(`token: ${server.token}`);
   await new Promise<void>((resolve) => {
     process.once('SIGINT', resolve);

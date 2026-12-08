@@ -290,8 +290,10 @@ export async function startUi(o: UiOptions = {}): Promise<UiServer> {
     if (file !== webDir && !file.startsWith(webDir + sep)) return send(res, 404, { error: 'not found' });
     if (existsSync(file) && statSync(file).isDirectory()) file = join(file, 'index.html');
     if (!existsSync(file)) {
-      // App routes (/app, /eval) are the single page; a missing asset is a 404.
+      // The workbench is app/ (its tabs are hashes, e.g. /app/#eval; an old /eval link goes there); other page paths get
+      // the landing (index.html); a missing asset is a 404.
       if (extname(pathname) !== '') return send(res, 404, { error: 'not found' });
+      if (/^\/eval\/?$/.test(pathname)) return void res.writeHead(302, { location: '/app/#eval' }).end();
       file = join(webDir, 'index.html');
     }
     const type = TYPES[extname(file).toLowerCase()] ?? 'application/octet-stream';
