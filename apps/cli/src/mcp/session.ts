@@ -205,7 +205,7 @@ export class WalkSession {
       this.o.engine,
       {
         goal, method: 'ferrata', runId: this.runId, steps: state.steps, pattern: state.pattern, outcome: 'answered',
-        cypher: result.cypher, params: result.params, answerNodeIds: nodeIds(result.rows), ms: Date.now() - this.t0,
+        cypher: result.cypher, params: result.params, ...(result.paged ? { paged: result.paged } : {}), answerNodeIds: nodeIds(result.rows), ms: Date.now() - this.t0,
       },
       embedding,
     );

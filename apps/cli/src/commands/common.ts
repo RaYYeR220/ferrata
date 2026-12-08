@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
-import { loadCatalog, prepareNames, StoreLockedError, type Catalog, type Engine } from '@ferrata/core';
+import { loadCatalog, prepareNames, StoreLockedError, type Catalog, type Engine, type Paged } from '@ferrata/core';
 import { openNative } from '@ferrata/engine-native';
 import { repoRootOrNull } from '../ui/repo';
 
@@ -80,3 +80,9 @@ export function describeError(e: unknown): { message: string; code: number } {
 export const usd = (x: number) => `$${x.toFixed(6)}`;
 
 export const jsonSafe = (_k: string, v: unknown) => (typeof v === 'bigint' ? Number(v) : v);
+
+/** One line saying an answer was read in pages (it was over the engine's 256 MB value limit), with the page statement. */
+export function pagedLine(p: Paged): string {
+  const order = p.order === 'id' ? 'node id' : 'engine';
+  return `paged: ${p.pages} page(s) of up to ${p.pageRows} rows in ${order} order (over the engine's 256 MB value limit); page statement:\n${p.statement.replace(/^/gm, '  ')}`;
+}

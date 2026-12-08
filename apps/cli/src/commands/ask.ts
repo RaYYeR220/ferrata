@@ -1,6 +1,6 @@
 import { Budget, capAnswer, openAiCompatible, runFerrata, VENICE_BASE_URL } from '@ferrata/agent';
 import { Cursor, embed, ensureLedgerSchema, recordWalk, type AnswerResult } from '@ferrata/core';
-import { err, jsonSafe, openStore, UsageError, usd } from './common';
+import { err, jsonSafe, openStore, pagedLine, UsageError, usd } from './common';
 
 export interface AskOptions {
   store?: string;
@@ -42,6 +42,7 @@ export async function ask(question: string, o: AskOptions): Promise<number> {
       console.log('cypher:');
       console.log(r.answer.cypher.replace(/^/gm, '  '));
       console.log(`params: ${JSON.stringify(r.answer.params, jsonSafe)}`);
+      if (r.answer.paged) console.log(pagedLine(r.answer.paged));
       const c = capAnswer(r.answer, { rows: o.rows ?? 20, chars: 6000 });
       console.log(`rows (${c.rowCount}${c.truncated ? ', truncated' : ''}):`);
       for (const row of c.rows) console.log(`  ${JSON.stringify(row, jsonSafe)}`);
@@ -63,7 +64,7 @@ export async function ask(question: string, o: AskOptions): Promise<number> {
         store.engine,
         {
           goal: question, method: 'ferrata', model, steps: r.state.steps, pattern: r.state.pattern, outcome: r.outcome,
-          cypher: a?.cypher, params: a?.params, tokensIn: r.tokensIn, tokensOut: r.tokensOut, usd: r.usd, ms: r.ms,
+          cypher: a?.cypher, params: a?.params, ...(a?.paged ? { paged: a.paged } : {}), tokensIn: r.tokensIn, tokensOut: r.tokensOut, usd: r.usd, ms: r.ms,
         },
         emb,
       );

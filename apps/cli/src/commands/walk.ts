@@ -1,7 +1,7 @@
 import { createInterface } from 'node:readline';
 import { Cursor, ensureLedgerSchema, recordWalk, type AnswerResult, type AnswerSpec, type Catalog, type FindHit, type Menu, type Op, type Refusal, type Scalar } from '@ferrata/core';
 import { capAnswer } from '@ferrata/agent';
-import { jsonSafe, openStore } from './common';
+import { jsonSafe, openStore, pagedLine } from './common';
 
 export interface WalkOptions {
   store?: string;
@@ -159,6 +159,7 @@ export async function walk(o: WalkOptions): Promise<number> {
               console.log('cypher:');
               console.log(r.result.cypher.replace(/^/gm, '  '));
               console.log(`params: ${JSON.stringify(r.result.params, jsonSafe)}`);
+              if (r.result.paged) console.log(pagedLine(r.result.paged));
               const c = capAnswer(r.result, { rows: 20, chars: 6000 });
               console.log(`rows (${c.rowCount}${c.truncated ? ', truncated' : ''}):`);
               for (const row of c.rows) console.log(`  ${JSON.stringify(row, jsonSafe)}`);
@@ -175,7 +176,7 @@ export async function walk(o: WalkOptions): Promise<number> {
     rl.close();
     if (o.record && last) {
       const s = cursor.state();
-      const { walkId } = await recordWalk(store.engine, { goal: o.goal ?? '(walk)', method: 'human', steps: s.steps, pattern: s.pattern, outcome: 'answered', cypher: last.cypher, params: last.params, ms: Date.now() - t0 }, undefined);
+      const { walkId } = await recordWalk(store.engine, { goal: o.goal ?? '(walk)', method: 'human', steps: s.steps, pattern: s.pattern, outcome: 'answered', cypher: last.cypher, params: last.params, ...(last.paged ? { paged: last.paged } : {}), ms: Date.now() - t0 }, undefined);
       console.log(`recorded walk ${walkId}`);
     }
     return 0;
