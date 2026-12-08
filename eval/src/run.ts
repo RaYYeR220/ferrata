@@ -47,6 +47,8 @@ export interface Candidate {
   params?: Record<string, unknown>;
   rowCount?: number;
   rowsDigest?: { sorted: string; ordered: string };
+  /** The result was over the engine's 256 MB value limit and was read in pages (NormalizedResult.paged). */
+  paged?: NormalizedResult['paged'];
   /** The method's own error when the query was also run (and `error` holds the run error). */
   methodError?: string;
   /** F / FR: the agent's outcome. */
@@ -146,6 +148,7 @@ export async function scoreCandidate(
       c.rowsDigest = d.rowsDigest;
       c.rows = result.rows.slice(0, DIGEST_THRESHOLD);
     } else c.rows = result.rows;
+    if (result.paged) c.paged = result.paged;
   }
 }
 

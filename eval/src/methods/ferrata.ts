@@ -44,7 +44,9 @@ export async function runFerrataMethod(o: {
   if (r.outcome !== 'answered' || !r.answer) return { ...base, cypher: null, ...(error ? { error } : {}) };
   const a = r.answer;
   try {
-    const result = await normalizeResult(o.engine, { columns: columnsOf(a), rows: a.rows });
+    const rows = await normalizeResult(o.engine, { columns: columnsOf(a), rows: a.rows });
+    // Paged: the answer was over the value limit and read in pages (the same fallback T1/T2 get in runQuery).
+    const result = a.paged ? { ...rows, paged: { ...a.paged, cypher: a.cypher } } : rows;
     return { ...base, cypher: a.cypher, params: a.params, result };
   } catch (e) {
     return { ...base, cypher: a.cypher, params: a.params, execError: errText(e) };
