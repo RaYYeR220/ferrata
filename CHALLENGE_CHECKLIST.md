@@ -12,17 +12,17 @@ Each judging criterion, and where to look or what to run for it. Commands run fr
 | Connected context: answers come from walking real relationships, one typed choice at a time, with counts served by the store | `packages/core/src/cursor.ts`, `menu.ts`; workbench Walk tab |
 | The ledger is part of the graph: walks link to the data nodes they saw and answered with, and become routes recalled by vector search | `packages/core/src/ledger.ts`, `routes.ts`; JUDGES [step 4](JUDGES.md#4-where-the-ledger-is) |
 | Relate features in use: read-only opens beside one writer, statement timeouts, `PROFILE`, explicit transactions, `COUNT { }`, `SHORTEST k`, range / fulltext / vector indexes, `SEARCH … VECTOR INDEX`, WASM in a Web Worker | README, [The Relate features it depends on](README.md#the-relate-features-it-depends-on) |
-| Easy to follow, run and explore | `npm run setup`, then `npx ferrata ui --store stores/offshoreleaks-slice` (ready in <!-- num:measured.uiSlice -->≈2 s<!-- /num -->); no install: <!-- num:links.pagesApp.link -->[https://rayyer220.github.io/ferrata/app/](https://rayyer220.github.io/ferrata/app/)<!-- /num -->; your agent: `claude mcp add ferrata -- npx ferrata mcp --store ./stores/offshoreleaks`; Relate itself: `.tools/relate info -d stores/offshoreleaks` |
+| Easy to follow, run and explore | `npm run setup`, then `npx ferrata ui --store stores/offshoreleaks-slice` (ready in <!-- num:measured.uiSlice -->≈2 s<!-- /num -->); no install: <!-- num:links.pagesApp.link -->[https://rayyer220.github.io/ferrata/app/](https://rayyer220.github.io/ferrata/app/)<!-- /num -->; your agent: `claude mcp add ferrata -- npx ferrata mcp --store ./stores/offshoreleaks-slice` (or `./stores/offshoreleaks` on a 16 GB machine; the server answers at once and opens the store in the background); Relate itself: `.tools/relate info -d stores/offshoreleaks` |
 
 ## Functionality & completeness (25)
 
 | What | Where / command |
 |---|---|
 | CLI: `build`, `ask`, `walk`, `mcp`, `ui`, `eval`, `routes`, `seed` | `npx ferrata --help`; `apps/cli/` |
-| MCP server, stdio and streamable HTTP, per-session walks, catalog resource `ferrata://catalog` | `npx ferrata mcp`; `apps/cli/src/mcp/`; `npx vitest run apps/cli/test/mcp.test.ts` |
+| MCP server, stdio and streamable HTTP, per-session walks, catalog resource `ferrata://catalog`; answers `initialize` at once while the store opens | `npx ferrata mcp`; `apps/cli/src/mcp/`; `npx vitest run apps/cli/test/mcp.test.ts` |
 | Workbench: search, menus, facets, refusals with fix-its, live compiled Cypher with params and PROFILE, Connect, Replays, Routes, Eval | `npx ferrata ui`; `apps/web/src/app/`; `npm run e2e -w apps/web` |
 | Zero-install demo on Relate WASM | <!-- num:links.pagesApp.link -->[https://rayyer220.github.io/ferrata/app/](https://rayyer220.github.io/ferrata/app/)<!-- /num -->; `.github/workflows/pages.yml` (deploy, then a smoke test against the live URL) |
-| Works on the full graph within budgets | `node scripts/smoke-full.mjs` (≈7 GB RAM): `look()` <!-- num:measured.lookFull -->under 0.9 s<!-- /num -->, steps <!-- num:measured.stepFull -->under 2 s<!-- /num -->, the story walk asserted |
+| Works on the full graph within budgets | `node scripts/smoke-full.mjs` (peak <!-- num:measured.ramFull -->≈8.3 GB<!-- /num --> of RAM): `look()` <!-- num:measured.lookFull -->under 0.9 s<!-- /num -->, steps <!-- num:measured.stepFull -->under 2 s<!-- /num -->, the story walk asserted |
 | Tests | `npm test`; `npm run e2e -w apps/web`; `node --test scripts/test/render.test.mjs` |
 | Eval harness: gold fetch, parity, pilot, tuning, runs, report | `npx ferrata eval --help`; `eval/src/` |
 
@@ -32,7 +32,7 @@ Each judging criterion, and where to look or what to run for it. Commands run fr
 |---|---|
 | A real user and problem: questioning a sensitive leak offline, with a small model, without writing Cypher | README, [Use case](README.md#use-case) |
 | The failure it prevents, on real data: <!-- num:story.exact -->2<!-- /num --> exact namesakes (<!-- num:story.panamaEdges -->4,364<!-- /num --> vs <!-- num:story.otherEdges -->1<!-- /num --> companies), `'British Virgin Islands'` vs `'BVI'` | JUDGES [step 2](JUDGES.md#2-walk-the-graph-2-minutes); CLAIMS S1, S4 |
-| Measured against writing Cypher on Neo4j's own benchmark, with the negatives stated | README, [Results](README.md#results) and [Honest limits](README.md#honest-limits); v1 small tier: <!-- num:v1.verdict -->The walk scored lower than one-shot text2cypher on this tier: 18.9% vs 35.8% (18 vs 34 correct of 95). Agentic text2cypher: 34.7%.<!-- /num --> |
+| Measured against writing Cypher on Neo4j's own benchmark, with the negatives stated | README, [Results](README.md#results) and [Honest limits](README.md#honest-limits); v1 small tier: <!-- num:v1.verdict -->The walk scored lower than one-shot text2cypher on this tier: 18.9% (18 of 95) vs 35.8% (34 of 95) correct. Agentic text2cypher: 34.7%.<!-- /num --> |
 | Plugs into the agent you already use, with your own model | the MCP one-liner; `npx ferrata ask` with any chat-completions endpoint |
 | Every answer comes with the one query that produced it, readable and re-runnable | the Compiled query panel; `answer()` output |
 
@@ -44,8 +44,9 @@ Each judging criterion, and where to look or what to run for it. Commands run fr
 | Every number in the docs is rendered from the data, and checked | `node scripts/render-docs.mjs --check` |
 | Every claim with an evidence tier and a command | [CLAIMS.md](CLAIMS.md) |
 | Pre-registered eval rules, recorded before any test run | [eval/questions/SOURCE.md](eval/questions/SOURCE.md); CLAIMS E5 |
-| The eval re-scores from its cache with no key, byte for byte | `npx ferrata eval report && git diff --exit-code eval/results/summary.json` |
-| CI on every push: build, tests on Node 20 and 22, docs check | `.github/workflows/ci.yml` |
+| The eval re-scores from its cache with no key, byte for byte; a re-run writes to a scratch file | `npx ferrata eval report && git diff --exit-code eval/results/summary.json`; `npx ferrata eval run … --out eval/.cache/<file>.jsonl` |
+| CI on every push, Node 22 and 24: build, tests, the eval summary regenerated byte for byte, the docs and store-parts check | `.github/workflows/ci.yml` |
+| Before submission, no number is left pending | `node scripts/render-docs.mjs --final` |
 | The store can be rebuilt from Neo4j | README, [Setup and run](README.md#setup-and-run) (Rebuild the store) |
 | Licenses and attribution | [LICENSE](LICENSE), [stores/offshoreleaks/ATTRIBUTION.md](stores/offshoreleaks/ATTRIBUTION.md), [models/README.md](models/README.md) |
 

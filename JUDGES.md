@@ -6,9 +6,9 @@ Ferrata lets an agent answer questions over a Relate graph by walking it: the st
 
 Open <!-- num:links.pagesApp.link -->[https://rayyer220.github.io/ferrata/app/](https://rayyer220.github.io/ferrata/app/)<!-- /num -->. The workbench boots Relate WASM in your tab over the story-centred slice (<!-- num:slice.nodes -->111,037<!-- /num --> nodes; boot <!-- num:measured.wasmBoot -->≈12–18 s<!-- /num -->) and the banner says so. Then follow the clicks in step 2; the Eval tab shows the committed results.
 
-## 1. Set up (2 minutes)
+## 1. Set up (a few minutes)
 
-Node 20+ and git; macOS, Linux or Windows.
+Node 22.12+ and git; macOS, Linux or Windows. Setup is the npm install, the build and a 37 MB download.
 
 ```sh
 git clone https://github.com/RaYYeR220/ferrata
@@ -26,8 +26,8 @@ npx ferrata ui --store stores/offshoreleaks-slice
 
 It is ready in <!-- num:measured.uiSlice -->≈2 s<!-- /num --> and prints a URL; open `http://127.0.0.1:7400/app/`. Then:
 
-1. Type `MOSSACK FONSECA & CO.` in the search box and press Enter. Two nodes carry that exact name, each listed with its degree: the Panama one is the intermediary of <!-- num:story.panamaEdges -->4,364<!-- /num --> companies; the other has <!-- num:story.otherEdgesSlice -->0<!-- /num --> edges in the slice (<!-- num:story.otherEdges -->1<!-- /num --> in the full graph). The walker has to choose; nothing picks for it.
-2. Click the Panama hit. The frontier is <!-- num:story.sizes.1 -->1<!-- /num --> node.
+1. Type `MOSSACK FONSECA & CO.` in the search box and press Enter. Two intermediaries carry that exact name, each listed with its degree: the Panama one is the intermediary of <!-- num:story.panamaEdges -->4,364<!-- /num --> companies; the other has <!-- num:story.otherEdgesSlice -->0<!-- /num --> edges in the slice (<!-- num:story.otherEdges -->1<!-- /num --> in the full graph). The walker has to choose; nothing picks for it.
+2. Click the Panama hit. The walk pins it by `name` and `countries`, and the frontier is <!-- num:story.sizes.1 -->1<!-- /num --> node.
 3. In the menu, click the `intermediary_of` row (out, to Entity). The frontier is <!-- num:story.sizes.2 -->4,364<!-- /num --> companies.
 4. In the jurisdiction facet, click `BVI`: <!-- num:story.sizes.3 -->1,372<!-- /num -->. In the status facet, click `Shelf company`: <!-- num:story.sizes.4 -->612<!-- /num -->.
 5. Look at the **Compiled query** panel: one statement, four `$p` parameters, rebuilt at every click. Press **Run** (its label says where it runs: the slice, the whole graph, or this tab): <!-- num:story.sizes.4 -->612<!-- /num -->, with PROFILE numbers.
@@ -37,25 +37,27 @@ It is ready in <!-- num:measured.uiSlice -->≈2 s<!-- /num --> and prints a URL
 9. **Connect** tab: pick `WINTRIS INC.` as one end and `NORTHERN LIGHT FINANCE LTD.` as the other, and run it. The shortest path goes through their common intermediary; **Walk this path** turns it into a walk with its own compiled query.
 10. **Eval** tab: every benchmark question, each method's verdict, and Ferrata's walks step by step.
 
-**Full graph** (about 8 GB of free RAM):
+**Full graph** (a 16 GB machine; it peaks at <!-- num:measured.ramFull -->≈8.3 GB<!-- /num -->):
 
 ```sh
 npx ferrata ui
 ```
 
-It opens <!-- num:store.nodes -->1,969,309<!-- /num --> nodes and <!-- num:store.rels -->3,273,524<!-- /num --> relationships in <!-- num:measured.openFull -->≈30–40 s<!-- /num -->, builds its name index in <!-- num:measured.nameIndexFull -->≈13–17 s<!-- /num -->, and the banner reads "full graph". The same clicks give the same counts, and **Run over the whole graph** runs the statement on all of it. On the full graph the jurisdiction refusal suggests `BVI` with its count across every Entity (<!-- num:story.bviAll -->165,428<!-- /num -->).
+It opens <!-- num:store.nodes -->1,969,309<!-- /num --> nodes and <!-- num:store.rels -->3,273,524<!-- /num --> relationships in <!-- num:measured.openFull -->≈30–40 s<!-- /num -->, builds its name index in <!-- num:measured.nameIndexFull -->≈13–17 s<!-- /num -->, and the banner reads "full graph". There the search finds <!-- num:counted.exactAllFull -->5<!-- /num --> nodes named exactly `MOSSACK FONSECA & CO.`: the two intermediaries and <!-- num:counted.exactOfficersFull -->3<!-- /num --> officers. The same clicks give the same counts, and **Run over the whole graph** runs the statement on all of it. On the full graph the jurisdiction refusal suggests `BVI` with its count across every Entity (<!-- num:story.bviAll -->165,428<!-- /num -->).
 
 ## 3. Let your agent walk it (MCP)
 
 From the repo root, after `npm run setup`:
 
 ```sh
-claude mcp add ferrata -- npx ferrata mcp --store ./stores/offshoreleaks
-# smaller machines:
 claude mcp add ferrata -- npx ferrata mcp --store ./stores/offshoreleaks-slice
+# or the full graph, on a 16 GB machine:
+claude mcp add ferrata -- npx ferrata mcp --store ./stores/offshoreleaks
 ```
 
-Ask: *How many BVI shelf companies did the Panama Mossack Fonseca intermediary register?* The agent calls `find`, picks between the namesakes, hops and filters from the menus, and `answer` returns the rows with the compiled Cypher; the right answer is <!-- num:story.sizes.4 -->612<!-- /num -->. The server has no tool that takes Cypher. Other MCP clients: stdio, command `node`, args `["<repo>/apps/cli/dist/bin.js", "mcp", "--store", "<repo>/stores/offshoreleaks"]`.
+The server answers at once and opens the store in the background, so the first tool call waits for it: <!-- num:measured.mcpFirstCallSlice -->≈3 s<!-- /num --> on the slice, <!-- num:measured.mcpFirstCallFull -->≈70 s<!-- /num --> on the full graph (open plus name index, once per process). If your client gives up on the full graph, raise its timeouts (`MCP_TIMEOUT=120000 MCP_TOOL_TIMEOUT=180000 claude`) or use the slice.
+
+Ask: *How many BVI shelf companies did the Panama Mossack Fonseca intermediary register?* The agent calls `find`, picks between the namesakes, hops and filters from the menus, and `answer` returns the rows with the compiled Cypher; the right answer is <!-- num:story.sizes.4 -->612<!-- /num -->. The server has no tool that takes Cypher. Other MCP clients: stdio, command `node`, args `["<repo>/apps/cli/dist/bin.js", "mcp", "--store", "<repo>/stores/offshoreleaks-slice"]`.
 
 ## 4. Where the ledger is
 
@@ -78,11 +80,11 @@ Walk, press **Save walk to the ledger**, then open **Replays** to step through i
 ## 5. Check the eval from its cache (1 minute, no key)
 
 ```sh
-npx ferrata eval report                   # rebuilds eval/results/summary.json from the per-question JSONL
+npx ferrata eval report                          # rebuilds eval/results/summary.json from the committed JSONL
 git diff --exit-code eval/results/summary.json   # byte-identical: the summary is dated by its newest result line
-node scripts/render-docs.mjs --check      # every number in README, CLAIMS and this page matches it
+node scripts/render-docs.mjs --check             # every number in README, CLAIMS and this page matches it
 ```
 
 The README's [Results](README.md#results) put the walk next to one-shot and agentic text2cypher on <!-- num:headline.size -->95<!-- /num --> of Neo4j's <!-- num:gold.questions -->115<!-- /num --> `text2cypher-2025v1` questions for this database, with the honest negatives stated as rendered from the data. The pre-registered rules are in [eval/questions/SOURCE.md](eval/questions/SOURCE.md); every claim and the command that checks it are in [CLAIMS.md](CLAIMS.md).
 
-Re-running a method calls a model and costs money: `npx ferrata eval run --tier small --method F --fresh` with `VENICE_API_KEY` set (v1's F run cost <!-- num:v1.F.usd -->$0.104<!-- /num --> on the headline questions).
+Re-running a method calls a model, costs money and opens the full graph (peak <!-- num:measured.ramFull -->≈8.3 GB<!-- /num -->) for all <!-- num:gold.questions -->115<!-- /num --> questions. Send it to a scratch file so the committed run stays as it is: `npx ferrata eval run --tier small --method F --out eval/.cache/F-rerun.jsonl` with `VENICE_API_KEY` set (v1's F run cost <!-- num:v1.F.usd -->$0.104<!-- /num --> on the headline questions).
