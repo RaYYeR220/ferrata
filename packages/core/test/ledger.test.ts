@@ -1,0 +1,113 @@
+import { beforeAll, describe, expect, it } from 'vitest';
+import {
+  confirmWalk, embed, ensureLedgerSchema, recallRoutes, recordWalk, routeSignature, compile,
+  type Engine, type Pattern, type StepRecord, type WalkRecord,
+} from '@ferrata/core';
+import { openFixture } from './fixture/open';
+
+const canonical = (value = 'BVI'): Pattern => ({
+  anchor: {
+    v: 'i0', label: 'Intermediary',
+    filters: [{ key: 'name', op: '=', value: 'MOSSACK FONSECA & CO.' }, { key: 'countries', op: '=', value: 'Panama' }],
+  },
+  hops: [{
+    r: 'r1', type: 'intermediary_of', dir: 'out', relFilters: [],
+    target: {
+      v: 'e1', label: 'Entity',
+      filters: [{ key: 'jurisdiction', op: '=', value }, { key: 'status', op: '=', value: 'Shelf company' }],
+    },
+  }],
+});
+
+const steps = (): StepRecord[] => [
+  { i: 0, op: 'find', args: { text: 'MOSSACK FONSECA & CO.' }, ok: true, frontier: 2, menuSize: 3, sawNodeIds: [3001, 3002], ms: 4 },
+  { i: 1, op: 'hop', args: { type: 'intermediary_of' }, ok: true, frontier: 6, menuSize: 5, sawNodeIds: [1001, 1002, 1003, 1004, 1005, 1006, 1007], ms: 7 },
+  { i: 2, op: 'filter', args: { key: 'jurisdiction', value: 'bvi' }, ok: false, refusal: 'unknown_value', frontier: null, menuSize: 0, sawNodeIds: [], ms: 1 },
+];
+
+const walk = (over: Partial<WalkRecord> = {}): WalkRecord => {
+  const pattern = canonical();
+  const { cypher, params } = compile(pattern);
+  return {
+    goal: 'How many BVI shelf companies did Mossack Fonseca in Panama set up?',
+    method: 'ferrata', model: 'test', steps: steps(), pattern, outcome: 'answered',
+    cypher, params, answerNodeIds: [1001, 1002, 1003], ms: 123, ...over,
+  };
+};
+
+let engine: Engine;
+const count = async (cypher: string, params?: Record<string, unknown>) =>
+  Number((await engine.query(cypher, params)).rows[0]?.n ?? 0);
+
+beforeAll(async () => {
+  engine = await openFixture();
+  await ensureLedgerSchema(engine);
+}, 60000);
+
+describe('ledger', () => {
+  it('embed is deterministic', async () => {
+    const a = await embed('a');
+    const b = await embed('a');
+    expect(a).toHaveLength(384);
+    expect(Array.from(a)).toEqual(Array.from(b));
+  }, 60000);
+
+  it('signature strips values', () => {
+    expect(routeSignature(canonical('BVI'))).toBe(routeSignature(canonical('SAM')));
+    expect(routeSignature(canonical())).toContain('intermediary_of');
+    expect(routeSignature(canonical())).not.toContain('BVI');
+  });
+
+  it('records a walk atomically', async () => {
+    const emb = await embed(walk().goal);
+    const r = await recordWalk(engine, walk(), emb);
+    expect(r.routeId).toBeTruthy();
+    expect(await count('MATCH (w:Walk {id: $id})-[:STEP]->(s:Step) RETURN count(s) AS n', { id: r.walkId })).toBe(3);
+    expect(await count('MATCH (:Walk {id: $id})-[:FOLLOWED]->(:Route) RETURN count(*) AS n', { id: r.walkId })).toBe(1);
+    expect(await count('MATCH (:Walk {id: $id})-[:ANSWERED_WITH]->(d) RETURN count(d) AS n', { id: r.walkId })).toBe(3);
+    // at most 5 SAW per step: step 1 had 7 ids
+    expect(await count('MATCH (:Walk {id: $id})-[:STEP {i: 1}]->(s)-[:SAW]->(d) RETURN count(d) AS n', { id: r.walkId })).toBe(5);
+    const refused = await engine.query('MATCH (:Walk {id: $id})-[:STEP {i: 2}]->(s:Step) RETURN s.refused AS r', { id: r.walkId });
+    expect(refused.rows[0]?.r).toBe('unknown_value');
+  }, 60000);
+
+  it('SAW links real nodes', async () => {
+    expect(await count('MATCH (:Step)-[:SAW]->(i:Intermediary) RETURN count(*) AS n')).toBeGreaterThanOrEqual(1);
+    expect(await count('MATCH (:Step)-[:SAW]->(x) WHERE x:Walk OR x:Step OR x:Route RETURN count(*) AS n')).toBe(0);
+  });
+
+  it('failed write leaves nothing', async () => {
+    const before = await count('MATCH (w:Walk) RETURN count(w) AS n');
+    const bad = walk({ goal: 'bad', steps: [...steps(), { ...steps()[0]!, i: 3, args: { x: 1n } as unknown }] });
+    await expect(recordWalk(engine, bad, await embed('bad'))).rejects.toThrow();
+    expect(await count('MATCH (w:Walk) RETURN count(w) AS n')).toBe(before);
+    expect(await count('MATCH (s:Step) RETURN count(s) AS n')).toBe(3);
+  }, 60000);
+
+  it('refuses a read-only engine', async () => {
+    await expect(recordWalk({ ...engine, readOnly: true }, walk())).rejects.toThrow(/read-only/);
+  });
+
+  it('wins need confirmation', async () => {
+    const goal = walk().goal;
+    const q = await embed(goal);
+    expect(await recallRoutes(engine, q, 3, 1)).toEqual([]);
+    const walkId = (await engine.query('MATCH (w:Walk) RETURN w.id AS id LIMIT 1')).rows[0]!.id as string;
+    await confirmWalk(engine, walkId);
+    const hits = await recallRoutes(engine, q, 3, 1);
+    expect(hits).toHaveLength(1);
+    expect(hits[0]!.score).toBeGreaterThan(0.5);
+    expect(hits[0]!.wins).toBe(1);
+    expect(hits[0]!.uses).toBe(1);
+    expect(hits[0]!.steps.map((s) => s.op)).toEqual(['find', 'hop']) // refused steps are not part of the route;
+    expect(hits[0]!.template).toContain('intermediary_of');
+    expect(await count('MATCH (w:Walk {id: $id}) WHERE w.confirmed = true RETURN count(w) AS n', { id: walkId })).toBe(1);
+  }, 60000);
+
+  it('same signature merges into one route; win:true counts', async () => {
+    const r = await recordWalk(engine, walk({ win: true }), await embed(walk().goal));
+    expect(await count('MATCH (r:Route) RETURN count(r) AS n')).toBe(1);
+    const row = (await engine.query('MATCH (r:Route {id: $id}) RETURN r.uses AS u, r.wins AS w', { id: r.routeId })).rows[0]!;
+    expect([Number(row.u), Number(row.w)]).toEqual([2, 2]);
+  }, 60000);
+});
