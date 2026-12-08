@@ -4,7 +4,7 @@ import type { Budget, LlmClient } from '@ferrata/agent';
 import {
   checkGroundingVerified,
   embed as embedGoal,
-  prepareNames,
+  nameIndexFor,
   recordWalk,
   type Catalog,
   type Engine,
@@ -115,7 +115,7 @@ export async function runEval(o: RunOptions): Promise<Candidate[]> {
   let names: NameIndex | undefined;
   if (isFerrata(o.method) && o.questions.some((q) => !done.has(q.id))) {
     // Built before the first question so every question sees the same index (and no question pays for it).
-    names = await prepareNames(o.engine, o.catalog);
+    names = await nameIndexFor(o.engine, o.catalog.labels.map((l) => l.name)).promise;
   }
   const embed = o.embed ?? embedGoal;
   const labels = o.catalog.labels.map((l) => l.name);
