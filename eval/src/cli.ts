@@ -4,6 +4,7 @@
 //   fetch-gold [--split test|train-sample|all]
 //   pilot [--store <dir>] [--fresh]
 //   run --tier small --method T1|T2|F|FR [--model <id>] [--record] [--store <dir>] [--fresh] [--repeat] [--limit <n>] [--ids a,b]
+//       [--run-tag <t>]  walks get runId eval-small-<method>-<t>.<qid> (a later run in a store that already holds earlier walks)
 //       [--out <file>]   a scratch re-run: write there, not over the committed eval/results run
 //   run --tier strong --method T1|T2|F [--store <dir>] [--record] [--fresh] [--limit <n>] [--ids a,b] [--out <file>]
 //       [--concurrency 3] [--cwd <dir>] [--claude <bin>] [--relate <bin>]
@@ -142,7 +143,8 @@ async function run(args: string[]): Promise<number> {
   const writable = record || method === 'FR';
   const { engine, catalog } = await openStore(resolve(flag(args, '--store') ?? join(evalRoot, '..', 'stores', 'offshoreleaks')), !writable);
   const llm = veniceLlm({ model, apiKey: key, toolChoice: method === 'F' || method === 'FR' ? 'required' : 'auto' });
-  const common = { tier: 'small' as const, method, engine, catalog, llm, budget, resume: !has(args, '--fresh'), onCandidate: progress };
+  const runTag = flag(args, '--run-tag');
+  const common = { tier: 'small' as const, method, ...(runTag ? { runTag } : {}), engine, catalog, llm, budget, resume: !has(args, '--fresh'), onCandidate: progress };
   let stopped = false;
   if (method === 'FR' && !repeat) {
     // Routes are learned on the train sample only: a walk is a win when it scores correct against the train gold.

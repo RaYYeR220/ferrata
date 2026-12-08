@@ -193,6 +193,14 @@ describe('runEval', () => {
     expect(c!.trace![5]).toMatchObject({ op: 'answer', ok: true });
     const w = await rw.query('MATCH (w:Walk {questionId: $q}) RETURN w.outcome AS o, w.model AS m', { q: 'q3' });
     expect(w.rows).toEqual([{ o: 'answered', m: 'llama-3.2-3b' }]);
+    // a run tag gives each recorded walk its own runId
+    const { llm: l2 } = fake((i) => ({ call: script[i]! }));
+    await runEval({
+      ...base({ method: 'F', llm: l2, out: join(dir, 'f-tag.jsonl'), engine: rw, questions: [{ ...q, id: 'q3b' }] }),
+      catalog: rwCat, gold: [gold('q3b', [[3]])], record: true, embed: async () => undefined, runTag: 'v2',
+    });
+    const t = await rw.query('MATCH (w:Walk {questionId: $q}) RETURN w.runId AS r', { q: 'q3b' });
+    expect(t.rows).toEqual([{ r: 'eval-small-F-v2.q3b' }]);
   });
 
   it('record needs a writable engine', async () => {

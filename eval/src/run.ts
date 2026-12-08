@@ -93,6 +93,8 @@ export interface RunOptions {
   t1Template?: string;
   maxSteps?: number;
   runId?: string;
+  /** Names this run's walks apart from an earlier run's in the same store: runId `eval-<tier>-<method>-<tag>[-train].<qid>`. */
+  runTag?: string;
   onCandidate?: (c: Candidate, i: number, n: number) => void;
 }
 
@@ -176,7 +178,7 @@ export async function runEval(o: RunOptions): Promise<Candidate[]> {
   }
   const embed = o.embed ?? embedGoal;
   const labels = o.catalog.labels.map((l) => l.name);
-  const runId = o.runId ?? `eval-${o.tier}-${o.method}${o.learn ? '-train' : ''}`;
+  const runBase = o.runId ?? `eval-${o.tier}-${o.method}${o.runTag ? `-${o.runTag}` : ''}${o.learn ? '-train' : ''}`;
 
   const results: Candidate[] = [];
   for (const [i, q] of o.questions.entries()) {
@@ -224,7 +226,7 @@ export async function runEval(o: RunOptions): Promise<Candidate[]> {
         const w = await recordWalk(
           o.engine,
           {
-            goal: q.question, method: 'ferrata', model: o.llm.model, runId, questionId: q.id, steps: st.steps, pattern: st.pattern,
+            goal: q.question, method: 'ferrata', model: o.llm.model, runId: o.runTag ? `${runBase}.${q.id}` : runBase, questionId: q.id, steps: st.steps, pattern: st.pattern,
             outcome: fm.outcome, cypher: fm.agent.answer?.cypher, params: fm.agent.answer?.params, answerNodeIds: answerIds as number[],
             tokensIn: c.tokensIn, tokensOut: c.tokensOut, usd: c.usd, ms: fm.agent.ms, ...(win !== undefined ? { win } : {}),
           },
