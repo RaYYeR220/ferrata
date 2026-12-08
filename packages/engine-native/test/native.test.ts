@@ -1,0 +1,80 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, describe, expect, it } from 'vitest';
+import { StoreLockedError } from '@ferrata/core';
+import { openNative } from '@ferrata/engine-native';
+import { openFixture } from '../../core/test/fixture/open';
+
+const dirs: string[] = [];
+afterAll(() => {
+  for (const d of dirs) {
+    try {
+      rmSync(d, { recursive: true, force: true });
+    } catch {
+      /* the handle may still hold files on Windows */
+    }
+  }
+});
+
+describe('native engine', () => {
+  it('queries rows', async () => {
+    const e = await openFixture();
+    // Brief asked for count(all Intermediary) === 2; the controller ruling adds a third, differently named one.
+    const r = await e.query('MATCH (n:Intermediary {name: $n}) RETURN count(n) AS c', { n: 'MOSSACK FONSECA & CO.' });
+    expect(r.columns).toEqual(['c']);
+    expect(r.rows[0]?.c).toBe(2);
+  });
+
+  it('fixture honours the canonical facts', async () => {
+    const e = await openFixture();
+    const walk = await e.query(
+      `MATCH (:Intermediary {node_id: 3001, countries: $c})-[:intermediary_of]->(n:Entity)
+       WHERE n.jurisdiction = $j AND n.status = $s RETURN count(n) AS c`,
+      { c: 'Panama', j: 'BVI', s: 'Shelf company' },
+    );
+    expect(walk.rows[0]?.c).toBe(3);
+    const j = await e.query('MATCH (n:Entity) RETURN n.jurisdiction AS j, count(n) AS c ORDER BY j');
+    expect(j.rows).toEqual([{ j: 'BVI', c: 5 }, { j: 'PMA', c: 2 }, { j: 'SAM', c: 3 }]);
+    const o = await e.query('MATCH (o:Officer {name: $n})-[r:officer_of]->(x:Entity)<-[:intermediary_of]-(:Intermediary {countries: $c}) RETURN r.link AS l', {
+      n: "O'BRIEN HOLDINGS",
+      c: 'Panama',
+    });
+    expect(o.rows).toEqual([{ l: 'shareholder of' }]);
+  });
+
+  it('read-only refuses writes', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ferrata-ro-'));
+    dirs.push(dir);
+    const w = openNative(dir);
+    await w.query('CREATE (:T {x: 1})');
+    await w.close();
+    const ro = openNative(dir, { readOnly: true });
+    expect(ro.readOnly).toBe(true);
+    await expect(ro.query('CREATE (:T {x: 2})')).rejects.toThrow();
+  });
+
+  it('second writer gets StoreLockedError', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ferrata-lock-'));
+    dirs.push(dir);
+    const first = openNative(dir);
+    expect(first.readOnly).toBe(false);
+    let err: unknown;
+    try {
+      openNative(dir);
+    } catch (e) {
+      err = e;
+    }
+    expect(err).toBeInstanceOf(StoreLockedError);
+    expect((err as StoreLockedError).hint).toContain('--read-only');
+  });
+
+  it('profile returns dbHits', async () => {
+    const e = await openFixture();
+    expect(e.profile).toBeDefined();
+    const p = await e.profile!('MATCH (n:Entity) WHERE n.jurisdiction = $j RETURN count(n) AS c', { j: 'BVI' });
+    expect(p.rows[0]?.c).toBe(5);
+    expect(p.dbHits).toBeGreaterThan(0);
+    expect(p.ms).toBeGreaterThanOrEqual(0);
+  });
+});

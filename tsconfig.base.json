@@ -23,5 +23,6 @@
       "@ferrata/eval": ["eval/src/index.ts"],
       "ferrata": ["apps/cli/src/index.ts"]
     }
-  }
+  },
+  "exclude": ["**/dist", "**/node_modules"]
 }
