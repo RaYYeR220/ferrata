@@ -65,8 +65,8 @@ describe('ledger', () => {
     expect(await count('MATCH (w:Walk {id: $id})-[:STEP]->(s:Step) RETURN count(s) AS n', { id: r.walkId })).toBe(3);
     expect(await count('MATCH (:Walk {id: $id})-[:FOLLOWED]->(:Route) RETURN count(*) AS n', { id: r.walkId })).toBe(1);
     expect(await count('MATCH (:Walk {id: $id})-[:ANSWERED_WITH]->(d) RETURN count(d) AS n', { id: r.walkId })).toBe(3);
-    // at most 5 SAW per step: step 1 had 7 ids
-    expect(await count('MATCH (:Walk {id: $id})-[:STEP {i: 1}]->(s)-[:SAW]->(d) RETURN count(d) AS n', { id: r.walkId })).toBe(5);
+    // focus + 5 samples per step: step 1 had 7 ids
+    expect(await count('MATCH (:Walk {id: $id})-[:STEP {i: 1}]->(s)-[:SAW]->(d) RETURN count(d) AS n', { id: r.walkId })).toBe(6);
     const refused = await engine.query('MATCH (:Walk {id: $id})-[:STEP {i: 2}]->(s:Step) RETURN s.refused AS r', { id: r.walkId });
     expect(refused.rows[0]?.r).toBe('unknown_value');
   }, 60000);
@@ -83,6 +83,22 @@ describe('ledger', () => {
     expect(await count('MATCH (w:Walk) RETURN count(w) AS n')).toBe(before);
     expect(await count('MATCH (s:Step) RETURN count(s) AS n')).toBe(3);
   }, 60000);
+
+  it('issues no SAW query for a step without ids, and never scans all nodes', async () => {
+    const log: string[] = [];
+    const counting: Engine = { ...engine, query: (c, p) => (log.push(c), engine.query(c, p)) };
+    counting.transaction = (fn) => engine.transaction!(() => fn(counting));
+    await recordWalk(counting, walk({ goal: 'noids', steps: [steps()[2]!], answerNodeIds: [] }));
+    expect(log.some((q) => q.includes('SAW') || q.includes('ANSWERED_WITH') || q.includes('db.labels'))).toBe(false);
+    log.length = 0;
+    await recordWalk(counting, walk({ goal: 'ids' }), undefined, { labels: ['Intermediary', 'Entity'] });
+    expect(log.filter((q) => q.includes(':SAW'))).toHaveLength(2);
+    expect(log.some((q) => /MATCH (d)/.test(q))).toBe(false);
+  }, 60000);
+
+  it('confirmWalk on an unknown id returns false', async () => {
+    expect(await confirmWalk(engine, 'w_nope')).toBe(false);
+  });
 
   it('refuses a read-only engine', async () => {
     await expect(recordWalk({ ...engine, readOnly: true }, walk())).rejects.toThrow(/read-only/);

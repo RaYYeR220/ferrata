@@ -1,4 +1,3 @@
-import { createHash, randomBytes } from 'node:crypto';
 import type { Engine } from './engine';
 import type { Pattern } from './pattern';
 import type { StepRecord } from './cursor';
@@ -26,9 +25,10 @@ export interface WalkRecord {
   win?: boolean;
 }
 
-const MAX_SAW = 5;
+// A step's focus node plus up to 5 sampled frontier nodes.
+const MAX_SAW = 6;
 const MAX_ANSWER = 25;
-const NOT_LEDGER = 'NOT d:Walk AND NOT d:Step AND NOT d:Route';
+const LEDGER_LABELS = new Set(['Walk', 'Step', 'Route']);
 
 const DDL = [
   'CREATE CONSTRAINT walk_id IF NOT EXISTS FOR (w:Walk) REQUIRE w.id IS UNIQUE',
@@ -50,8 +50,32 @@ function json(v: unknown): string {
   return s;
 }
 
-const newWalkId = () => `w_${Date.now().toString(36)}_${randomBytes(5).toString('hex')}`;
-const routeIdOf = (signature: string) => 'r_' + createHash('sha1').update(signature).digest('hex').slice(0, 16);
+function randomHex(bytes: number): string {
+  const b = new Uint8Array(bytes);
+  globalThis.crypto.getRandomValues(b);
+  return Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+}
+const newWalkId = () => `w_${Date.now().toString(36)}_${randomHex(5)}`;
+
+/** Pure-JS 53-bit string hash (cyrb53); no node: imports so the core barrel stays browser-safe. */
+function routeIdOf(str: string): string {
+  let h1 = 0xdeadbeef, h2 = 0x41c6ce57;
+  for (let i = 0; i < str.length; i++) {
+    const ch = str.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return 'r_' + (4294967296 * (2097151 & h2) + (h1 >>> 0)).toString(16).padStart(14, '0');
+}
+
+const ident = (n: string) => (/^[A-Za-z_][A-Za-z0-9_]*$/.test(n) ? n : '`' + n.replace(/`/g, '``') + '`');
+
+async function dataLabels(engine: Engine): Promise<string[]> {
+  const r = await engine.query('CALL db.labels() YIELD label RETURN label');
+  return r.rows.map((x) => String(x.label)).filter((l) => !LEDGER_LABELS.has(l));
+}
 
 const uniqueInts = (xs: unknown[], max: number): number[] => {
   const out: number[] = [];
@@ -70,6 +94,7 @@ export async function recordWalk(
   engine: Engine,
   w: WalkRecord,
   embedding?: Float32Array,
+  opts?: { labels?: string[] },
 ): Promise<{ walkId: string; routeId: string | null }> {
   if (engine.readOnly) throw new Error('recordWalk needs a writable engine; this one is read-only');
   if (!engine.transaction) throw new Error('recordWalk needs an engine with transactions (native)');
@@ -96,30 +121,43 @@ export async function recordWalk(
       },
     );
 
+    const pairs: { i: number; id: number }[] = [];
     for (const s of w.steps) {
-      const saw = uniqueInts(s.sawNodeIds ?? [], MAX_SAW);
       await tx.query(
         `MATCH (w:Walk {id: $wid})
-         CREATE (w)-[:STEP {i: $i}]->(s:Step {op: $op, args: $args, ok: $ok, refused: $refused,
-                                              menuSize: $menuSize, frontier: $frontier, ms: $ms})
-         WITH s
-         MATCH (d) WHERE d.node_id IN $ids AND ${NOT_LEDGER}
-         CREATE (s)-[:SAW]->(d)`,
+         CREATE (w)-[:STEP {i: $i}]->(:Step {op: $op, args: $args, ok: $ok, refused: $refused,
+                                             menuSize: $menuSize, frontier: $frontier, ms: $ms})`,
         {
           wid: walkId, i: s.i, op: s.op, args: json(s.args), ok: s.ok, refused: s.refusal ?? null,
-          menuSize: s.menuSize, frontier: s.frontier ?? null, ms: Math.round(s.ms), ids: saw,
+          menuSize: s.menuSize, frontier: s.frontier ?? null, ms: Math.round(s.ms),
         },
       );
+      for (const id of uniqueInts(s.sawNodeIds ?? [], MAX_SAW)) pairs.push({ i: s.i, id });
     }
 
     const answers = uniqueInts(w.answerNodeIds ?? [], MAX_ANSWER);
-    if (answers.length > 0) {
-      await tx.query(
-        `MATCH (w:Walk {id: $wid})
-         MATCH (d) WHERE d.node_id IN $ids AND ${NOT_LEDGER}
-         CREATE (w)-[:ANSWERED_WITH]->(d)`,
-        { wid: walkId, ids: answers },
-      );
+    if (pairs.length > 0 || answers.length > 0) {
+      // Per catalog label, so a node_id index on that label can serve each lookup (no all-node scan).
+      const labels = opts?.labels ?? (await dataLabels(tx));
+      for (const l of labels) {
+        if (pairs.length > 0) {
+          await tx.query(
+            `UNWIND $pairs AS p
+             MATCH (:Walk {id: $wid})-[:STEP {i: p.i}]->(s:Step)
+             MATCH (n:${ident(l)}) WHERE n.node_id = p.id
+             CREATE (s)-[:SAW]->(n)`,
+            { wid: walkId, pairs },
+          );
+        }
+        if (answers.length > 0) {
+          await tx.query(
+            `MATCH (w:Walk {id: $wid})
+             MATCH (n:${ident(l)}) WHERE n.node_id IN $ids
+             CREATE (w)-[:ANSWERED_WITH]->(n)`,
+            { wid: walkId, ids: answers },
+          );
+        }
+      }
     }
 
     let routeId: string | null = null;
@@ -144,19 +182,22 @@ export async function recordWalk(
   });
 }
 
-/** A confirmed walk counts once: Walk.confirmed = true and Route.wins += 1 (a no-op if already confirmed). */
-export async function confirmWalk(engine: Engine, walkId: string): Promise<void> {
+/** A confirmed walk counts once: Walk.confirmed = true and Route.wins += 1. Returns false for an unknown walk id. */
+export async function confirmWalk(engine: Engine, walkId: string): Promise<boolean> {
   if (engine.readOnly) throw new Error('confirmWalk needs a writable engine; this one is read-only');
-  const run = async (tx: Engine) => {
+  const run = async (tx: Engine): Promise<boolean> => {
+    const found = await tx.query('MATCH (w:Walk {id: $id}) RETURN coalesce(w.confirmed, false) AS c', { id: walkId });
+    if (found.rows.length === 0) return false;
+    if (found.rows[0]!.c === true) return true;
     await tx.query(
-      `MATCH (w:Walk {id: $id}) WHERE coalesce(w.confirmed, false) = false
+      `MATCH (w:Walk {id: $id})
        SET w.confirmed = true
        WITH w
        OPTIONAL MATCH (w)-[:FOLLOWED]->(r:Route)
        SET r.wins = r.wins + 1`,
       { id: walkId },
     );
+    return true;
   };
-  if (engine.transaction) await engine.transaction(run);
-  else await run(engine);
+  return engine.transaction ? engine.transaction(run) : run(engine);
 }
