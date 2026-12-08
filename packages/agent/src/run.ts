@@ -11,7 +11,7 @@ import {
 } from '@ferrata/core';
 import { Budget, BudgetExceeded } from './budget';
 import type { LlmClient } from './llm';
-import { cursorTools } from './tools';
+import { cursorTools, OPS } from './tools';
 
 export interface AgentResult {
   outcome: 'answered' | 'gave_up' | 'step_cap' | 'error';
@@ -40,6 +40,8 @@ type Json = Record<string, unknown>;
 
 const isObj = (x: unknown): x is Json => typeof x === 'object' && x !== null && !Array.isArray(x);
 const isScalar = (x: unknown): x is Scalar => ['string', 'number', 'boolean'].includes(typeof x);
+const opt = (x: unknown, t: string) => x === undefined || typeof x === t;
+const AGGS = ['count', 'collect', 'min', 'max', 'sum', 'avg'];
 const isInt = (x: unknown): x is number => typeof x === 'number' && Number.isInteger(x);
 
 const badArgs = (tool: string, why: string) => ({
@@ -60,7 +62,7 @@ export function renderState(state: WalkState): string {
   return [
     'Steps so far:',
     lines.length ? lines.join('\n') : '(none)',
-    `Current query:\n${state.cypher ?? '(no walk yet)'}`,
+    `Current query:\n${state.cypher ? (state.cypher.length > 1500 ? state.cypher.slice(0, 1499) + '…' : state.cypher) : '(no walk yet)'}`,
     `Frontier: ${state.frontier ?? 'n/a'}`,
   ].join('\n');
 }
@@ -89,16 +91,20 @@ function parseArgs(name: string, raw: string): { args: Json } | { refusal: Retur
     filter_rel: filterCheck,
     hop: () => need('type', (x) => typeof x === 'string' && x.length > 0, 'a non-empty string') ?? need('dir', (x) => x === 'out' || x === 'in', '"out" or "in"') ?? optStr('label'),
     connect: () => need('from', isInt, 'an integer') ?? need('to', isInt, 'an integer'),
-    answer: () => need('return', (x) => Array.isArray(x) && x.length > 0 && x.every((i) => isObj(i) && typeof i.v === 'string'), 'a non-empty list of {v, key?, agg?}'),
+    answer: () =>
+      need('return', (x) => Array.isArray(x) && x.length > 0 && x.every((i) => isObj(i) && typeof i.v === 'string' && opt(i.key, 'string') && opt(i.as, 'string') && opt(i.distinct, 'boolean') && (i.agg === undefined || AGGS.includes(i.agg as string))), 'a non-empty list of {v, key?, agg?, distinct?, as?}') ??
+      need('distinct', (x) => opt(x, 'boolean'), 'a boolean') ??
+      need('limit', (x) => x === undefined || (isInt(x) && x > 0), 'a positive integer') ??
+      need('orderBy', (x) => x === undefined || (Array.isArray(x) && x.every((i) => isObj(i) && isInt(i.item) && opt(i.desc, 'boolean'))), 'a list of {item, desc?}'),
   };
   function filterCheck() {
-    const bad = need('key', (x) => typeof x === 'string' && x.length > 0, 'a non-empty string') ?? need('op', (x) => typeof x === 'string', 'an operator');
+    const bad = need('key', (x) => typeof x === 'string' && x.length > 0, 'a non-empty string') ?? need('op', (x) => typeof x === 'string' && OPS.includes(x), `one of ${OPS.join(', ')}`);
     if (bad) return bad;
     const nullary = v.op === 'IS NULL' || v.op === 'IS NOT NULL';
     if (nullary) return null;
     return need('value', (x) => isScalar(x) || (Array.isArray(x) && x.length > 0 && x.every(isScalar)), 'a string, number, boolean or list of them');
   }
-  const check = checks[name];
+  const check = Object.hasOwn(checks, name) ? checks[name] : undefined;
   if (!check) return { refusal: badArgs(name, 'unknown tool') };
   const bad = check();
   return bad ?? { args: v };
@@ -113,6 +119,7 @@ export async function runFerrata(o: {
   /** Needed for the routes tool; without it routes are not offered. */
   engine?: Engine;
   budget?: Budget;
+  signal?: AbortSignal;
 }): Promise<AgentResult> {
   const t0 = Date.now();
   const maxSteps = o.maxSteps ?? 20;
@@ -127,7 +134,7 @@ export async function runFerrata(o: {
 
   const done = (outcome: AgentResult['outcome'], extra: Partial<AgentResult> = {}): AgentResult => ({
     outcome,
-    state: o.cursor.state(),
+    state: safeState(o.cursor, o.goal),
     calls,
     tokensIn,
     tokensOut,
@@ -136,6 +143,7 @@ export async function runFerrata(o: {
     ...extra,
   });
 
+  try {
   while (calls < maxSteps) {
     const state = o.cursor.state();
     const messages = [
@@ -144,7 +152,9 @@ export async function runFerrata(o: {
     ];
     let turn;
     try {
-      turn = await o.llm.chat(messages, tools, { maxTokens: MAX_TOKENS });
+      // Before paying: refuse if the worst case of this call would pass the cap.
+      budget?.assertAvailable(o.llm.model, { in: Math.ceil(JSON.stringify(messages).length / 4), out: MAX_TOKENS });
+      turn = await o.llm.chat(messages, tools, { maxTokens: MAX_TOKENS, signal: o.signal });
     } catch (e) {
       return done('error', { error: e instanceof Error ? e.message : String(e) });
     }
@@ -155,8 +165,10 @@ export async function runFerrata(o: {
       try {
         usd += budget.charge(o.llm.model, turn.usage);
       } catch (e) {
-        usd = budget.spent();
-        if (e instanceof BudgetExceeded) return done('error', { error: e.message });
+        if (e instanceof BudgetExceeded) {
+          usd += e.cost;
+          return done('error', { error: e.message });
+        }
         throw e;
       }
     }
@@ -205,4 +217,15 @@ export async function runFerrata(o: {
     last = `${call.name}: ${text}`;
   }
   return done('step_cap');
+  } catch (e) {
+    return done('error', { error: e instanceof Error ? e.message : String(e) });
+  }
+}
+
+function safeState(c: Cursor, goal: string): WalkState {
+  try {
+    return c.state();
+  } catch {
+    return { goal, steps: [], pattern: null, cypher: null, frontier: null };
+  }
 }

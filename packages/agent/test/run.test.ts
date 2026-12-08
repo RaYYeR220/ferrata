@@ -1,7 +1,7 @@
 import { beforeAll, describe, expect, it } from 'vitest';
 import { buildCatalog, Cursor, type Catalog, type Engine } from '@ferrata/core';
 import { openFixture } from '../../core/test/fixture/open';
-import { Budget, cursorTools, runFerrata, type LlmClient, type LlmTurn } from '../src';
+import { Budget, cursorTools, openAiCompatible, runFerrata, type LlmClient, type LlmTurn } from '../src';
 
 let engine: Engine;
 let cat: Catalog;
@@ -115,6 +115,97 @@ describe('runFerrata', () => {
     expect(names(cursorTools())).toEqual(['find', 'start', 'focus', 'look', 'filter', 'hop', 'filter_rel', 'back', 'connect', 'answer']);
     expect(names(cursorTools({ routes: true }))).toContain('routes');
     expect(JSON.stringify(cursorTools())).not.toMatch(/cypher/i);
+  });
+});
+
+describe('robustness', () => {
+  const mk = () => new Cursor(engine, cat);
+
+  it('an exhausted budget makes zero further calls, across runs', async () => {
+    const budget = new Budget(0.01, { m: { in: 100, out: 100 } });
+    let n = 0;
+    const llm: LlmClient = { model: 'm', async chat() { n++; return turn(['look', {}], { in: 1000, out: 100 }); } };
+    const first = await runFerrata({ cursor: mk(), llm, goal: 'g', budget });
+    expect(first.outcome).toBe('error');
+    const before = n;
+    for (let i = 0; i < 3; i++) {
+      const r = await runFerrata({ cursor: mk(), llm, goal: 'g', budget });
+      expect(r.outcome).toBe('error');
+      expect(r.calls).toBe(0);
+    }
+    expect(n).toBe(before);
+  });
+
+  it('usd counts the call that tripped the cap', async () => {
+    const budget = new Budget(0.003, { m: { in: 1, out: 1 } });
+    const { llm } = fake(() => ['look', {}], 'm', { in: 5000, out: 100 });
+    const r = await runFerrata({ cursor: mk(), llm, goal: 'g', budget });
+    expect(r.outcome).toBe('error');
+    expect(r.usd).toBeCloseTo(0.0051, 8);
+  });
+
+  it('an llm that throws gives outcome error', async () => {
+    for (const msg of ['400 bad request', '503 unavailable', 'Request timed out.']) {
+      const llm: LlmClient = { model: 'm', chat: () => Promise.reject(new Error(msg)) };
+      const r = await runFerrata({ cursor: mk(), llm, goal: 'g' });
+      expect(r.outcome).toBe('error');
+      expect(r.error).toBe(msg);
+    }
+  });
+
+  it('a cursor that throws gives outcome error', async () => {
+    const c = mk();
+    c.find = () => Promise.reject(new Error('engine down'));
+    const { llm } = fake(() => ['find', { text: 'x' }]);
+    const r = await runFerrata({ cursor: c, llm, goal: 'g' });
+    expect(r.outcome).toBe('error');
+    expect(r.error).toBe('engine down');
+    const c2 = mk();
+    c2.state = () => { throw new Error('state broke'); };
+    const r2 = await runFerrata({ cursor: c2, llm, goal: 'g' });
+    expect(r2.outcome).toBe('error');
+    expect(r2.state.steps).toEqual([]);
+  });
+
+  it('context stays bounded over 20 refused steps with huge args', async () => {
+    const big = 'x'.repeat(3000);
+    const { llm, seen } = fake(() => ['filter', { key: big, op: '=', value: big }]);
+    await runFerrata({ cursor: mk(), llm, goal: 'g', maxSteps: 20 });
+    expect(seen.length).toBe(20);
+    expect(size(seen[19]!)).toBeLessThan(2 * size(seen[1]!) + 3000);
+    expect(size(seen[19]!)).toBeLessThan(15000);
+  });
+
+  it('inherited names and bad operators are bad_args', async () => {
+    const { llm, seen } = fake((i) => (i === 0 ? ['constructor', {}] : i === 1 ? ['filter', { key: 'a', op: 'LIKE', value: 1 }] : i === 2 ? ['answer', { return: [{ v: 'e1', agg: 'median' }] }] : null));
+    await runFerrata({ cursor: mk(), llm, goal: 'g' });
+    for (const k of [1, 2, 3]) expect(userText(seen[k]!)).toContain('bad_args');
+  });
+
+  const jsonFetch = (body: unknown): typeof fetch => async () => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+  const completion = (extra: object) => ({ id: 'x', object: 'chat.completion', created: 1, model: 'm', choices: [{ index: 0, finish_reason: 'tool_calls', message: { role: 'assistant', content: null, tool_calls: [{ id: 'c', type: 'function', function: { name: 'look', arguments: '{}' } }] } }], ...extra });
+
+  it('missing usage is estimated, not free', async () => {
+    const llm = openAiCompatible({ apiKey: 'k', model: 'm', fetch: jsonFetch(completion({})) });
+    const t = await llm.chat([{ role: 'user', content: 'x'.repeat(400) }], []);
+    expect(t.usage.in).toBeGreaterThanOrEqual(100);
+    expect(t.usage.out).toBeGreaterThan(0);
+  });
+
+  it('a hung request times out', async () => {
+    const hang: typeof fetch = (_u, init) => new Promise((_, rej) => init?.signal?.addEventListener('abort', () => rej(new Error('aborted'))));
+    const llm = openAiCompatible({ apiKey: 'k', model: 'm', timeoutMs: 50, fetch: hang });
+    const r = await runFerrata({ cursor: mk(), llm, goal: 'g' });
+    expect(r.outcome).toBe('error');
+  });
+
+  it('an abort signal stops the call', async () => {
+    const hang: typeof fetch = (_u, init) => new Promise((_, rej) => init?.signal?.addEventListener('abort', () => rej(new Error('aborted'))));
+    const llm = openAiCompatible({ apiKey: 'k', model: 'm', fetch: hang });
+    const ac = new AbortController();
+    setTimeout(() => ac.abort(), 30);
+    const r = await runFerrata({ cursor: mk(), llm, goal: 'g', signal: ac.signal });
+    expect(r.outcome).toBe('error');
   });
 });
 
