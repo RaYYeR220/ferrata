@@ -44,6 +44,20 @@ describe('catalog', () => {
     expect(p?.top.map((t) => t.value)).toContain('shareholder of');
   });
 
+  it('keeps the top nodes by degree per label, for unfiltered menus', () => {
+    expect(cat.samples?.Intermediary).toEqual([
+      { nodeId: 3001, name: 'MOSSACK FONSECA & CO.', degree: 8 },
+      { nodeId: 3003, name: 'ALPHA TRUST SERVICES', degree: 4 },
+      { nodeId: 3002, name: 'MOSSACK FONSECA & CO.', degree: 2 },
+    ]);
+    expect(Object.keys(cat.samples ?? {}).sort()).toEqual(cat.labels.map((l) => l.name).sort());
+    for (const s of Object.values(cat.samples ?? {})) {
+      expect(s.length).toBeLessThanOrEqual(5);
+      expect(s.map((x) => x.degree)).toEqual([...s.map((x) => x.degree)].sort((a, b) => b - a));
+    }
+    expect(cat.samples?.Address?.slice(0, 3).map((x) => [x.nodeId, x.degree])).toEqual([[4001, 3], [4002, 3], [4003, 3]]);
+  });
+
   it('respects enumMaxDistinct', async () => {
     const small = await buildCatalog(engine, { enumMaxDistinct: 2 });
     expect(propOf(small, 'node', 'Entity', 'jurisdiction')?.kind).toBe('text');

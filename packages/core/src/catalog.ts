@@ -16,7 +16,17 @@ export interface Catalog {
   labels: { name: string; count: number }[];
   relTypes: { type: string; from: string; to: string; count: number }[];
   props: PropInfo[];
+  /** Per label, the top nodes by data-edge degree, so an unfiltered menu needs no query. Absent in older catalogs. */
+  samples?: Record<string, CatalogSample[]>;
 }
+
+export interface CatalogSample {
+  nodeId: number;
+  name: string | null;
+  degree: number;
+}
+
+export const CATALOG_SAMPLES = 5;
 
 /** Labels that belong to Ferrata itself (catalog, walk ledger); never part of the catalog. */
 const EXCLUDED_LABELS = new Set(['FerrataCatalog', 'FLabel', 'FRelType', 'FProp', 'Walk', 'Step', 'Route']);
@@ -145,7 +155,19 @@ export async function buildCatalog(
     }
   }
 
-  return { builtAt: new Date().toISOString(), labels, relTypes, props };
+  // Top nodes by degree per label, over the catalog's own relationship types (never ledger edges).
+  const types = [...new Set(relTypes.map((t) => t.type))].sort();
+  const degree = types.length ? `COUNT { (n)-[:${types.map(q).join('|')}]-() }` : '0';
+  const samples: Record<string, CatalogSample[]> = {};
+  for (const { name } of labels) {
+    const r = await engine.query(
+      `MATCH (n:${q(name)}) WITH n, ${degree} AS d ORDER BY d DESC, n.node_id ASC LIMIT ${CATALOG_SAMPLES}\n` +
+        'RETURN n.node_id AS id, coalesce(n.name, n.address) AS name, d',
+    );
+    samples[name] = r.rows.map((x) => ({ nodeId: num(x.id), name: x.name == null ? null : String(x.name), degree: num(x.d) }));
+  }
+
+  return { builtAt: new Date().toISOString(), labels, relTypes, props, samples };
 }
 
 export async function writeCatalog(engine: Engine, cat: Catalog): Promise<void> {
