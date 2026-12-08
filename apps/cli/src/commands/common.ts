@@ -2,7 +2,7 @@ import { existsSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import { loadCatalog, prepareNames, StoreLockedError, type Catalog, type Engine } from '@ferrata/core';
 import { openNative } from '@ferrata/engine-native';
-import { repoRoot } from '../ui/repo';
+import { repoRootOrNull } from '../ui/repo';
 
 /** Exit codes: 2 usage, 3 store locked, 1 anything else. */
 export class UsageError extends Error {
@@ -13,7 +13,9 @@ export const err = (msg: string) => process.stderr.write(`${msg}\n`);
 
 /** `./stores/offshoreleaks` under the repo root, whatever the cwd. */
 export function defaultStore(): string {
-  return join(repoRoot(), 'stores', 'offshoreleaks');
+  const root = repoRootOrNull();
+  if (!root) throw new UsageError('cannot locate the Ferrata repo from this install; pass --store <dir>');
+  return join(root, 'stores', 'offshoreleaks');
 }
 
 /** `--store` is taken relative to the cwd; the default is relative to the repo root. */

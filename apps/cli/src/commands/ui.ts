@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { err, isSlice, resolveStore, UsageError } from './common';
 
 export interface UiCmdOptions {
@@ -19,6 +20,7 @@ export async function ui(o: UiCmdOptions): Promise<number> {
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new UsageError(`--port needs a port number (0-65535), got "${o.port}"`);
   process.env.RELATE_TELEMETRY = '0';
   const path = resolveStore(o.store);
+  if (!existsSync(path)) throw new UsageError(`no store at ${path}; run \`npm run setup\` and pull it, or pass --store <dir> (e.g. --store stores/offshoreleaks-slice)`);
   if (!isSlice(path)) err('opening store… (≈30 s, ≈7 GB RAM; use --store stores/offshoreleaks-slice on smaller machines)');
   const t0 = performance.now();
   const server = await startUi({ store: path, port, record: !!o.record });

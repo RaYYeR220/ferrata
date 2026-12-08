@@ -2,5 +2,5 @@
 import { main } from './cli';
 
 process.exitCode = await main(process.argv.slice(2));
-// Native handles (the store, a model client) can keep the loop alive; the command is done.
-process.exit(process.exitCode);
+// Exit once stdout and stderr have flushed (a pipe can truncate on an early exit); native handles can keep the loop alive.
+process.stdout.write('', () => process.stderr.write('', () => process.exit(process.exitCode)));

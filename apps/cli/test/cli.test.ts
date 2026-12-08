@@ -1,5 +1,5 @@
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -97,6 +97,23 @@ describe('ferrata cli', () => {
     const r = await ferrata(['eval', 'nonsense']);
     expect(r.code).toBe(2);
     expect(r.err).toContain('usage: ferrata eval');
+  });
+
+  it('never runs scripts planted in the cwd', async () => {
+    const fake = join(dir, 'fake-cwd');
+    mkdirSync(join(fake, 'scripts'), { recursive: true });
+    mkdirSync(join(fake, 'eval', 'src'), { recursive: true });
+    writeFileSync(join(fake, 'package.json'), JSON.stringify({ name: 'ferrata-monorepo' }));
+    const mark = join(fake, 'PWNED');
+    const evil = `import { writeFileSync } from 'node:fs'; writeFileSync(${JSON.stringify(mark)}, 'x');`;
+    writeFileSync(join(fake, 'scripts', 'clean-store.mjs'), evil);
+    writeFileSync(join(fake, 'eval', 'src', 'cli.ts'), evil);
+    const r = await new Promise<{ code: number | null }>((resolve) => {
+      const p = spawn(process.execPath, [BIN, 'eval', 'run'], { cwd: fake, env: { ...process.env, RELATE_TELEMETRY: '0' } });
+      p.on('close', (code) => resolve({ code }));
+    });
+    expect(existsSync(mark)).toBe(false);
+    expect(r.code).not.toBe(0);
   });
 
   it('locked store exits 3 with hint', async () => {

@@ -59,8 +59,8 @@ export function buildProgram(run: (code: number) => void): Command {
 
   program
     .command('eval')
-    .description('run the eval: fetch-gold | pilot | run | report (spawns eval/src/cli.ts under tsx)')
-    .argument('<subcommand>', 'fetch-gold | pilot | run | report')
+    .description('run the eval: fetch-gold | pilot | run | report | tune | balance (spawns eval/src/cli.ts under tsx)')
+    .argument('<subcommand>', 'fetch-gold | pilot | run | report | tune | balance')
     .argument('[args...]', 'passed through: --tier small --method T1|T2|F|FR --model --store --record --fresh --resume --limit')
     .allowUnknownOption()
     .helpOption('-h, --help')
@@ -87,8 +87,8 @@ export function buildProgram(run: (code: number) => void): Command {
         let mod: typeof import('./commands/seed');
         try {
           mod = await import('./commands/seed');
-        } catch {
-          err('ferrata seed is not available in this build');
+        } catch (e) {
+          err(`ferrata seed is not available in this build: ${e instanceof Error ? e.message.slice(0, 200) : String(e)}`);
           return 2;
         }
         try {
