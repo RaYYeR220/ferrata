@@ -1,6 +1,6 @@
 {
  "store": "stores/offshoreleaks",
- "comparedAt": "2026-12-08T11:59:39.742Z",
+ "comparedAt": "2026-12-08T12:46:14.894Z",
  "note": "Every gold-ok query run on the committed Relate store (read-only), scored with the same normalized execution-match rules as the eval.",
  "summary": {
   "test": {
@@ -25,43 +25,43 @@
    "id": "instance_id_21124",
    "split": "test",
    "result": "identical",
-   "ms": 1008
+   "ms": 1375
   },
   {
    "id": "instance_id_21134",
    "split": "test",
    "result": "identical",
-   "ms": 409
+   "ms": 536
   },
   {
    "id": "instance_id_21146",
    "split": "test",
    "result": "identical",
-   "ms": 5377
+   "ms": 5335
   },
   {
    "id": "instance_id_21158",
    "split": "test",
    "result": "identical",
-   "ms": 19
+   "ms": 27
   },
   {
    "id": "instance_id_21178",
    "split": "test",
    "result": "identical",
-   "ms": 58
+   "ms": 36
   },
   {
    "id": "instance_id_21211",
    "split": "test",
    "result": "identical",
-   "ms": 232
+   "ms": 216
   },
   {
    "id": "instance_id_21213",
    "split": "test",
    "result": "identical",
-   "ms": 9
+   "ms": 6
   },
   {
    "id": "instance_id_21225",
@@ -73,227 +73,227 @@
    "id": "instance_id_21245",
    "split": "test",
    "result": "identical",
-   "ms": 9
+   "ms": 8
   },
   {
    "id": "instance_id_21262",
    "split": "test",
    "result": "unverifiable",
-   "ms": 80
+   "ms": 84
   },
   {
    "id": "instance_id_21292",
    "split": "test",
    "result": "identical",
-   "ms": 3017
+   "ms": 3773
   },
   {
    "id": "instance_id_21306",
    "split": "test",
    "result": "identical",
-   "ms": 10542
+   "ms": 17533
   },
   {
    "id": "instance_id_21318",
    "split": "test",
    "result": "identical",
-   "ms": 240
+   "ms": 446
   },
   {
    "id": "instance_id_21321",
    "split": "test",
    "result": "identical",
-   "ms": 32101
+   "ms": 34050
   },
   {
    "id": "instance_id_21331",
    "split": "test",
    "result": "identical",
-   "ms": 39800
+   "ms": 47999
   },
   {
    "id": "instance_id_21336",
    "split": "test",
    "result": "identical",
-   "ms": 33066
+   "ms": 38322
   },
   {
    "id": "instance_id_21362",
    "split": "test",
    "result": "identical",
-   "ms": 961
+   "ms": 1011
   },
   {
    "id": "instance_id_21943",
    "split": "test",
    "result": "identical",
-   "ms": 7506
+   "ms": 7009
   },
   {
    "id": "instance_id_21948",
    "split": "test",
    "result": "identical",
-   "ms": 54
+   "ms": 58
   },
   {
    "id": "instance_id_21950",
    "split": "test",
    "result": "different",
-   "ms": 1510,
+   "ms": 1568,
    "detail": "gold 5 rows, relate 5 rows"
   },
   {
    "id": "instance_id_21951",
    "split": "test",
    "result": "identical",
-   "ms": 3154
+   "ms": 3518
   },
   {
    "id": "instance_id_21966",
    "split": "test",
    "result": "identical",
-   "ms": 2846
+   "ms": 3463
   },
   {
    "id": "instance_id_21970",
    "split": "test",
    "result": "identical",
-   "ms": 2590
+   "ms": 2786
   },
   {
    "id": "instance_id_21975",
    "split": "test",
    "result": "different",
-   "ms": 885,
+   "ms": 1107,
    "detail": "gold 5 rows, relate 5 rows"
   },
   {
    "id": "instance_id_21980",
    "split": "test",
    "result": "identical",
-   "ms": 935
+   "ms": 1437
   },
   {
    "id": "instance_id_30500",
    "split": "test",
    "result": "identical",
-   "ms": 40
+   "ms": 74
   },
   {
    "id": "instance_id_30520",
    "split": "test",
    "result": "identical",
-   "ms": 222
+   "ms": 255
   },
   {
    "id": "instance_id_30523",
    "split": "test",
    "result": "identical",
-   "ms": 722
+   "ms": 1064
   },
   {
    "id": "instance_id_30545",
    "split": "test",
    "result": "identical",
-   "ms": 297
+   "ms": 706
   },
   {
    "id": "instance_id_30555",
    "split": "test",
    "result": "identical",
-   "ms": 685
+   "ms": 1237
   },
   {
    "id": "instance_id_30559",
    "split": "test",
    "result": "identical",
-   "ms": 246
+   "ms": 443
   },
   {
    "id": "instance_id_30614",
    "split": "test",
    "result": "error",
-   "ms": 1498,
+   "ms": 2170,
    "detail": "This statement tried to build a single value of 387 MB. This is a safety limit protecting against memory exhaustion (not a database limit) — build the value in smaller pieces, or raise it with --expre"
   },
   {
    "id": "instance_id_30631",
    "split": "test",
    "result": "identical",
-   "ms": 1119
+   "ms": 1260
   },
   {
    "id": "instance_id_30659",
    "split": "test",
    "result": "identical",
-   "ms": 0
+   "ms": 1
   },
   {
    "id": "instance_id_30664",
    "split": "test",
    "result": "identical",
-   "ms": 33
+   "ms": 40
   },
   {
    "id": "instance_id_30687",
    "split": "test",
    "result": "identical",
-   "ms": 0
+   "ms": 2
   },
   {
    "id": "instance_id_30688",
    "split": "test",
    "result": "identical",
-   "ms": 87
+   "ms": 97
   },
   {
    "id": "instance_id_30692",
    "split": "test",
    "result": "identical",
-   "ms": 10389
+   "ms": 13345
   },
   {
    "id": "instance_id_30710",
    "split": "test",
    "result": "identical",
-   "ms": 174
+   "ms": 201
   },
   {
    "id": "instance_id_30711",
    "split": "test",
    "result": "identical",
-   "ms": 368
+   "ms": 494
   },
   {
    "id": "instance_id_30712",
    "split": "test",
    "result": "identical",
-   "ms": 97
+   "ms": 162
   },
   {
    "id": "instance_id_30718",
    "split": "test",
    "result": "timeout",
-   "ms": 60011,
+   "ms": 60004,
    "detail": "query timed out after 60s"
   },
   {
    "id": "instance_id_30725",
    "split": "test",
    "result": "unverifiable",
-   "ms": 18
+   "ms": 7
   },
   {
    "id": "instance_id_30726",
    "split": "test",
    "result": "identical",
-   "ms": 987
+   "ms": 809
   },
   {
    "id": "instance_id_30745",
    "split": "test",
    "result": "identical",
-   "ms": 105
+   "ms": 102
   },
   {
    "id": "instance_id_30748",
@@ -305,139 +305,139 @@
    "id": "instance_id_30754",
    "split": "test",
    "result": "identical",
-   "ms": 859
+   "ms": 711
   },
   {
    "id": "instance_id_30891",
    "split": "test",
    "result": "identical",
-   "ms": 7869
+   "ms": 6469
   },
   {
    "id": "instance_id_30892",
    "split": "test",
    "result": "identical",
-   "ms": 3713
+   "ms": 3132
   },
   {
    "id": "instance_id_30897",
    "split": "test",
    "result": "identical",
-   "ms": 10614
+   "ms": 11049
   },
   {
    "id": "instance_id_30903",
    "split": "test",
    "result": "identical",
-   "ms": 125
+   "ms": 78
   },
   {
    "id": "instance_id_30915",
    "split": "test",
    "result": "identical",
-   "ms": 1
+   "ms": 0
   },
   {
    "id": "instance_id_30921",
    "split": "test",
    "result": "identical",
-   "ms": 934
+   "ms": 892
   },
   {
    "id": "instance_id_30922",
    "split": "test",
    "result": "identical",
-   "ms": 786
+   "ms": 1177
   },
   {
    "id": "instance_id_30927",
    "split": "test",
    "result": "identical",
-   "ms": 639
+   "ms": 618
   },
   {
    "id": "instance_id_30930",
    "split": "test",
    "result": "identical",
-   "ms": 795
+   "ms": 648
   },
   {
    "id": "instance_id_30941",
    "split": "test",
    "result": "identical",
-   "ms": 33
+   "ms": 35
   },
   {
    "id": "instance_id_30957",
    "split": "test",
    "result": "unverifiable",
-   "ms": 73
+   "ms": 69
   },
   {
    "id": "instance_id_30965",
    "split": "test",
    "result": "unverifiable",
-   "ms": 461
+   "ms": 389
   },
   {
    "id": "instance_id_31311",
    "split": "test",
    "result": "identical",
-   "ms": 12
+   "ms": 10
   },
   {
    "id": "instance_id_31362",
    "split": "test",
    "result": "identical",
-   "ms": 42
+   "ms": 189
   },
   {
    "id": "instance_id_31371",
    "split": "test",
    "result": "identical",
-   "ms": 2066
+   "ms": 2518
   },
   {
    "id": "instance_id_31381",
    "split": "test",
    "result": "identical",
-   "ms": 374
+   "ms": 414
   },
   {
    "id": "instance_id_31390",
    "split": "test",
    "result": "identical",
-   "ms": 539
+   "ms": 500
   },
   {
    "id": "instance_id_31405",
    "split": "test",
    "result": "identical",
-   "ms": 898
+   "ms": 479
   },
   {
    "id": "instance_id_31406",
    "split": "test",
    "result": "identical",
-   "ms": 4231
+   "ms": 3902
   },
   {
    "id": "instance_id_31415",
    "split": "test",
    "result": "identical",
-   "ms": 24
+   "ms": 188
   },
   {
    "id": "instance_id_42517",
    "split": "test",
    "result": "identical",
-   "ms": 505
+   "ms": 399
   },
   {
    "id": "instance_id_42519",
    "split": "test",
    "result": "identical",
-   "ms": 863
+   "ms": 735
   },
   {
    "id": "instance_id_42523",
@@ -449,13 +449,13 @@
    "id": "instance_id_42806",
    "split": "test",
    "result": "identical",
-   "ms": 27
+   "ms": 18
   },
   {
    "id": "instance_id_44570",
    "split": "test",
    "result": "identical",
-   "ms": 1084
+   "ms": 766
   },
   {
    "id": "instance_id_44572",
@@ -467,55 +467,55 @@
    "id": "instance_id_44578",
    "split": "test",
    "result": "identical",
-   "ms": 11
+   "ms": 7
   },
   {
    "id": "instance_id_44583",
    "split": "test",
    "result": "identical",
-   "ms": 1336
+   "ms": 1042
   },
   {
    "id": "instance_id_44585",
    "split": "test",
    "result": "identical",
-   "ms": 3690
+   "ms": 3464
   },
   {
    "id": "instance_id_44752",
    "split": "test",
    "result": "identical",
-   "ms": 1377
+   "ms": 1206
   },
   {
    "id": "instance_id_44754",
    "split": "test",
    "result": "identical",
-   "ms": 3
+   "ms": 2
   },
   {
    "id": "instance_id_44758",
    "split": "test",
    "result": "identical",
-   "ms": 3306
+   "ms": 3001
   },
   {
    "id": "instance_id_44759",
    "split": "test",
    "result": "identical",
-   "ms": 256
+   "ms": 206
   },
   {
    "id": "instance_id_44773",
    "split": "test",
    "result": "identical",
-   "ms": 659
+   "ms": 565
   },
   {
    "id": "instance_id_44776",
    "split": "test",
    "result": "identical",
-   "ms": 195
+   "ms": 161
   },
   {
    "id": "instance_id_44779",
@@ -527,55 +527,55 @@
    "id": "instance_id_44786",
    "split": "test",
    "result": "identical",
-   "ms": 9
+   "ms": 8
   },
   {
    "id": "instance_id_44816",
    "split": "test",
    "result": "identical",
-   "ms": 532
+   "ms": 363
   },
   {
    "id": "instance_id_44827",
    "split": "test",
    "result": "identical",
-   "ms": 12
+   "ms": 6
   },
   {
    "id": "instance_id_44829",
    "split": "test",
    "result": "identical",
-   "ms": 376
+   "ms": 283
   },
   {
    "id": "instance_id_44844",
    "split": "test",
    "result": "identical",
-   "ms": 224
+   "ms": 179
   },
   {
    "id": "instance_id_44867",
    "split": "test",
    "result": "identical",
-   "ms": 1084
+   "ms": 947
   },
   {
    "id": "instance_id_44871",
    "split": "test",
    "result": "identical",
-   "ms": 2
+   "ms": 4
   },
   {
    "id": "instance_id_44896",
    "split": "test",
    "result": "identical",
-   "ms": 11
+   "ms": 9
   },
   {
    "id": "instance_id_44904",
    "split": "test",
    "result": "identical",
-   "ms": 5
+   "ms": 4
   },
   {
    "id": "instance_id_44905",
@@ -587,25 +587,25 @@
    "id": "instance_id_44911",
    "split": "test",
    "result": "identical",
-   "ms": 1530
+   "ms": 1308
   },
   {
    "id": "instance_id_44915",
    "split": "test",
    "result": "identical",
-   "ms": 360
+   "ms": 440
   },
   {
    "id": "instance_id_44918",
    "split": "test",
    "result": "identical",
-   "ms": 235
+   "ms": 248
   },
   {
    "id": "instance_id_44923",
    "split": "test",
    "result": "identical",
-   "ms": 1058
+   "ms": 1300
   },
   {
    "id": "instance_id_44927",
@@ -623,145 +623,145 @@
    "id": "instance_id_44935",
    "split": "test",
    "result": "unverifiable",
-   "ms": 83
+   "ms": 84
   },
   {
    "id": "instance_id_44943",
    "split": "test",
    "result": "identical",
-   "ms": 90
+   "ms": 89
   },
   {
    "id": "instance_id_44954",
    "split": "test",
    "result": "identical",
-   "ms": 1237
+   "ms": 1378
   },
   {
    "id": "instance_id_44955",
    "split": "test",
    "result": "identical",
-   "ms": 1
+   "ms": 3
   },
   {
    "id": "instance_id_44959",
    "split": "test",
    "result": "identical",
-   "ms": 13
+   "ms": 15
   },
   {
    "id": "instance_id_21128",
    "split": "train-sample",
    "result": "identical",
-   "ms": 6
+   "ms": 8
   },
   {
    "id": "instance_id_21135",
    "split": "train-sample",
    "result": "identical",
-   "ms": 1306
+   "ms": 2545
   },
   {
    "id": "instance_id_21138",
    "split": "train-sample",
    "result": "identical",
-   "ms": 4774
+   "ms": 5257
   },
   {
    "id": "instance_id_21140",
    "split": "train-sample",
    "result": "identical",
-   "ms": 6129
+   "ms": 5281
   },
   {
    "id": "instance_id_21154",
    "split": "train-sample",
    "result": "identical",
-   "ms": 38
+   "ms": 24
   },
   {
    "id": "instance_id_21157",
    "split": "train-sample",
    "result": "identical",
-   "ms": 13
+   "ms": 9
   },
   {
    "id": "instance_id_21169",
    "split": "train-sample",
    "result": "identical",
-   "ms": 43803
+   "ms": 38384
   },
   {
    "id": "instance_id_21206",
    "split": "train-sample",
    "result": "identical",
-   "ms": 1537
+   "ms": 1363
   },
   {
    "id": "instance_id_21215",
    "split": "train-sample",
    "result": "identical",
-   "ms": 7
+   "ms": 5
   },
   {
    "id": "instance_id_21230",
    "split": "train-sample",
    "result": "identical",
-   "ms": 216
+   "ms": 324
   },
   {
    "id": "instance_id_21244",
    "split": "train-sample",
    "result": "identical",
-   "ms": 177
+   "ms": 310
   },
   {
    "id": "instance_id_21246",
    "split": "train-sample",
    "result": "identical",
-   "ms": 9682
+   "ms": 10391
   },
   {
    "id": "instance_id_21249",
    "split": "train-sample",
    "result": "identical",
-   "ms": 70
+   "ms": 95
   },
   {
    "id": "instance_id_21269",
    "split": "train-sample",
    "result": "identical",
-   "ms": 2
+   "ms": 14
   },
   {
    "id": "instance_id_21307",
    "split": "train-sample",
    "result": "identical",
-   "ms": 56
+   "ms": 98
   },
   {
    "id": "instance_id_21311",
    "split": "train-sample",
    "result": "identical",
-   "ms": 2
+   "ms": 4
   },
   {
    "id": "instance_id_21324",
    "split": "train-sample",
    "result": "identical",
-   "ms": 40742
+   "ms": 41102
   },
   {
    "id": "instance_id_21335",
    "split": "train-sample",
    "result": "identical",
-   "ms": 34
+   "ms": 22
   },
   {
    "id": "instance_id_21339",
    "split": "train-sample",
    "result": "identical",
-   "ms": 98
+   "ms": 109
   },
   {
    "id": "instance_id_21348",
@@ -773,19 +773,19 @@
    "id": "instance_id_21622",
    "split": "train-sample",
    "result": "identical",
-   "ms": 3835
+   "ms": 3568
   },
   {
    "id": "instance_id_21949",
    "split": "train-sample",
    "result": "identical",
-   "ms": 131
+   "ms": 108
   },
   {
    "id": "instance_id_21959",
    "split": "train-sample",
    "result": "identical",
-   "ms": 454
+   "ms": 423
   },
   {
    "id": "instance_id_21964",
@@ -797,74 +797,74 @@
    "id": "instance_id_21968",
    "split": "train-sample",
    "result": "identical",
-   "ms": 2168
+   "ms": 1236
   },
   {
    "id": "instance_id_21971",
    "split": "train-sample",
    "result": "identical",
-   "ms": 25783
+   "ms": 26370
   },
   {
    "id": "instance_id_21972",
    "split": "train-sample",
    "result": "identical",
-   "ms": 17754
+   "ms": 16947
   },
   {
    "id": "instance_id_21976",
    "split": "train-sample",
    "result": "identical",
-   "ms": 17034
+   "ms": 14065
   },
   {
    "id": "instance_id_21989",
    "split": "train-sample",
    "result": "identical",
-   "ms": 3111
+   "ms": 4164
   },
   {
    "id": "instance_id_21991",
    "split": "train-sample",
    "result": "identical",
-   "ms": 1751
+   "ms": 2925
   },
   {
    "id": "instance_id_21995",
    "split": "train-sample",
    "result": "identical",
-   "ms": 999
+   "ms": 1238
   },
   {
    "id": "instance_id_27545",
    "split": "train-sample",
    "result": "different",
-   "ms": 1785,
+   "ms": 2529,
    "detail": "gold 1 rows, relate 1 rows"
   },
   {
    "id": "instance_id_30496",
    "split": "train-sample",
    "result": "identical",
-   "ms": 2553
+   "ms": 3614
   },
   {
    "id": "instance_id_30509",
    "split": "train-sample",
    "result": "identical",
-   "ms": 16
+   "ms": 1
   },
   {
    "id": "instance_id_30510",
    "split": "train-sample",
    "result": "identical",
-   "ms": 381
+   "ms": 426
   },
   {
    "id": "instance_id_30533",
    "split": "train-sample",
    "result": "identical",
-   "ms": 2289
+   "ms": 2771
   },
   {
    "id": "instance_id_30539",
@@ -876,205 +876,205 @@
    "id": "instance_id_30543",
    "split": "train-sample",
    "result": "identical",
-   "ms": 5722
+   "ms": 5956
   },
   {
    "id": "instance_id_30546",
    "split": "train-sample",
    "result": "identical",
-   "ms": 360
+   "ms": 378
   },
   {
    "id": "instance_id_30552",
    "split": "train-sample",
    "result": "identical",
-   "ms": 783
+   "ms": 886
   },
   {
    "id": "instance_id_30561",
    "split": "train-sample",
    "result": "identical",
-   "ms": 888
+   "ms": 826
   },
   {
    "id": "instance_id_30579",
    "split": "train-sample",
    "result": "identical",
-   "ms": 79
+   "ms": 114
   },
   {
    "id": "instance_id_30586",
    "split": "train-sample",
    "result": "identical",
-   "ms": 544
+   "ms": 579
   },
   {
    "id": "instance_id_30589",
    "split": "train-sample",
    "result": "identical",
-   "ms": 3474
+   "ms": 6089
   },
   {
    "id": "instance_id_30591",
    "split": "train-sample",
    "result": "identical",
-   "ms": 1238
+   "ms": 1204
   },
   {
    "id": "instance_id_30592",
    "split": "train-sample",
    "result": "identical",
-   "ms": 3349
+   "ms": 2042
   },
   {
    "id": "instance_id_30598",
    "split": "train-sample",
    "result": "identical",
-   "ms": 4
+   "ms": 2
   },
   {
    "id": "instance_id_30602",
    "split": "train-sample",
    "result": "identical",
-   "ms": 1226
+   "ms": 560
   },
   {
    "id": "instance_id_30606",
    "split": "train-sample",
    "result": "identical",
-   "ms": 2122
+   "ms": 1571
   },
   {
    "id": "instance_id_30608",
    "split": "train-sample",
    "result": "identical",
-   "ms": 1003
+   "ms": 777
   },
   {
    "id": "instance_id_30611",
    "split": "train-sample",
    "result": "identical",
-   "ms": 1585
+   "ms": 1682
   },
   {
    "id": "instance_id_30613",
    "split": "train-sample",
    "result": "identical",
-   "ms": 147
+   "ms": 156
   },
   {
    "id": "instance_id_30615",
    "split": "train-sample",
    "result": "identical",
-   "ms": 2972
+   "ms": 3906
   },
   {
    "id": "instance_id_30622",
    "split": "train-sample",
    "result": "identical",
-   "ms": 668
+   "ms": 883
   },
   {
    "id": "instance_id_30628",
    "split": "train-sample",
    "result": "identical",
-   "ms": 21
+   "ms": 27
   },
   {
    "id": "instance_id_30640",
    "split": "train-sample",
    "result": "unverifiable",
-   "ms": 65
+   "ms": 96
   },
   {
    "id": "instance_id_30656",
    "split": "train-sample",
    "result": "identical",
-   "ms": 86
+   "ms": 91
   },
   {
    "id": "instance_id_30658",
    "split": "train-sample",
    "result": "identical",
-   "ms": 48
+   "ms": 58
   },
   {
    "id": "instance_id_30660",
    "split": "train-sample",
    "result": "unverifiable",
-   "ms": 3
+   "ms": 4
   },
   {
    "id": "instance_id_30661",
    "split": "train-sample",
    "result": "identical",
-   "ms": 46
+   "ms": 56
   },
   {
    "id": "instance_id_30665",
    "split": "train-sample",
    "result": "identical",
-   "ms": 1
+   "ms": 2
   },
   {
    "id": "instance_id_30668",
    "split": "train-sample",
    "result": "identical",
-   "ms": 0
+   "ms": 1
   },
   {
    "id": "instance_id_30671",
    "split": "train-sample",
    "result": "identical",
-   "ms": 27
+   "ms": 40
   },
   {
    "id": "instance_id_30672",
    "split": "train-sample",
    "result": "identical",
-   "ms": 2
+   "ms": 4
   },
   {
    "id": "instance_id_30685",
    "split": "train-sample",
    "result": "identical",
-   "ms": 618
+   "ms": 805
   },
   {
    "id": "instance_id_30690",
    "split": "train-sample",
    "result": "identical",
-   "ms": 2
+   "ms": 1
   },
   {
    "id": "instance_id_30697",
    "split": "train-sample",
    "result": "identical",
-   "ms": 203
+   "ms": 242
   },
   {
    "id": "instance_id_30704",
    "split": "train-sample",
    "result": "identical",
-   "ms": 79
+   "ms": 65
   },
   {
    "id": "instance_id_30706",
    "split": "train-sample",
    "result": "identical",
-   "ms": 111
+   "ms": 139
   },
   {
    "id": "instance_id_30715",
    "split": "train-sample",
    "result": "identical",
-   "ms": 963
+   "ms": 1084
   },
   {
    "id": "instance_id_30717",
    "split": "train-sample",
    "result": "identical",
-   "ms": 43
+   "ms": 41
   },
   {
    "id": "instance_id_30721",
@@ -1086,62 +1086,62 @@
    "id": "instance_id_30733",
    "split": "train-sample",
    "result": "unverifiable",
-   "ms": 12
+   "ms": 16
   },
   {
    "id": "instance_id_30738",
    "split": "train-sample",
    "result": "identical",
-   "ms": 9
+   "ms": 12
   },
   {
    "id": "instance_id_30898",
    "split": "train-sample",
    "result": "identical",
-   "ms": 53
+   "ms": 63
   },
   {
    "id": "instance_id_30902",
    "split": "train-sample",
    "result": "identical",
-   "ms": 1
+   "ms": 12
   },
   {
    "id": "instance_id_30914",
    "split": "train-sample",
    "result": "identical",
-   "ms": 1134
+   "ms": 1237
   },
   {
    "id": "instance_id_30917",
    "split": "train-sample",
    "result": "identical",
-   "ms": 1
+   "ms": 3
   },
   {
    "id": "instance_id_30928",
    "split": "train-sample",
    "result": "identical",
-   "ms": 16592
+   "ms": 19137
   },
   {
    "id": "instance_id_30940",
    "split": "train-sample",
    "result": "identical",
-   "ms": 3168
+   "ms": 3048
   },
   {
    "id": "instance_id_30942",
    "split": "train-sample",
    "result": "different",
-   "ms": 1360,
+   "ms": 1075,
    "detail": "gold 1 rows, relate 1 rows"
   },
   {
    "id": "instance_id_30952",
    "split": "train-sample",
    "result": "identical",
-   "ms": 613
+   "ms": 639
   },
   {
    "id": "instance_id_30961",
@@ -1159,80 +1159,80 @@
    "id": "instance_id_30988",
    "split": "train-sample",
    "result": "identical",
-   "ms": 1044
+   "ms": 1128
   },
   {
    "id": "instance_id_31317",
    "split": "train-sample",
    "result": "identical",
-   "ms": 25306
+   "ms": 32296
   },
   {
    "id": "instance_id_31355",
    "split": "train-sample",
    "result": "identical",
-   "ms": 48901
+   "ms": 51287
   },
   {
    "id": "instance_id_31356",
    "split": "train-sample",
    "result": "identical",
-   "ms": 318
+   "ms": 242
   },
   {
    "id": "instance_id_31382",
    "split": "train-sample",
    "result": "identical",
-   "ms": 11
+   "ms": 8
   },
   {
    "id": "instance_id_31383",
    "split": "train-sample",
    "result": "identical",
-   "ms": 28
+   "ms": 30
   },
   {
    "id": "instance_id_31384",
    "split": "train-sample",
    "result": "timeout",
-   "ms": 60013,
+   "ms": 60541,
    "detail": "query timed out after 60s"
   },
   {
    "id": "instance_id_31389",
    "split": "train-sample",
    "result": "identical",
-   "ms": 60
+   "ms": 79
   },
   {
    "id": "instance_id_31399",
    "split": "train-sample",
    "result": "identical",
-   "ms": 3
+   "ms": 6
   },
   {
    "id": "instance_id_31532",
    "split": "train-sample",
    "result": "identical",
-   "ms": 819
+   "ms": 889
   },
   {
    "id": "instance_id_42529",
    "split": "train-sample",
    "result": "identical",
-   "ms": 1163
+   "ms": 1222
   },
   {
    "id": "instance_id_42532",
    "split": "train-sample",
    "result": "identical",
-   "ms": 1011
+   "ms": 939
   },
   {
    "id": "instance_id_44574",
    "split": "train-sample",
    "result": "identical",
-   "ms": 1034
+   "ms": 1029
   },
   {
    "id": "instance_id_44576",
@@ -1244,73 +1244,73 @@
    "id": "instance_id_44579",
    "split": "train-sample",
    "result": "identical",
-   "ms": 1260
+   "ms": 926
   },
   {
    "id": "instance_id_44582",
    "split": "train-sample",
    "result": "identical",
-   "ms": 308
+   "ms": 270
   },
   {
    "id": "instance_id_44586",
    "split": "train-sample",
    "result": "identical",
-   "ms": 3583
+   "ms": 3906
   },
   {
    "id": "instance_id_44588",
    "split": "train-sample",
    "result": "identical",
-   "ms": 9
+   "ms": 8
   },
   {
    "id": "instance_id_44590",
    "split": "train-sample",
    "result": "identical",
-   "ms": 1115
+   "ms": 919
   },
   {
    "id": "instance_id_44592",
    "split": "train-sample",
    "result": "identical",
-   "ms": 4193
+   "ms": 3569
   },
   {
    "id": "instance_id_44741",
    "split": "train-sample",
    "result": "identical",
-   "ms": 544
+   "ms": 608
   },
   {
    "id": "instance_id_44742",
    "split": "train-sample",
    "result": "identical",
-   "ms": 766
+   "ms": 701
   },
   {
    "id": "instance_id_44765",
    "split": "train-sample",
    "result": "identical",
-   "ms": 648
+   "ms": 619
   },
   {
    "id": "instance_id_44777",
    "split": "train-sample",
    "result": "identical",
-   "ms": 6
+   "ms": 7
   },
   {
    "id": "instance_id_44782",
    "split": "train-sample",
    "result": "identical",
-   "ms": 260
+   "ms": 211
   },
   {
    "id": "instance_id_44799",
    "split": "train-sample",
    "result": "identical",
-   "ms": 3054
+   "ms": 5436
   },
   {
    "id": "instance_id_44803",
@@ -1322,86 +1322,86 @@
    "id": "instance_id_44805",
    "split": "train-sample",
    "result": "identical",
-   "ms": 625
+   "ms": 707
   },
   {
    "id": "instance_id_44811",
    "split": "train-sample",
    "result": "identical",
-   "ms": 167
+   "ms": 204
   },
   {
    "id": "instance_id_44819",
    "split": "train-sample",
    "result": "different",
-   "ms": 1399,
+   "ms": 1541,
    "detail": "gold 5 rows, relate 5 rows"
   },
   {
    "id": "instance_id_44820",
    "split": "train-sample",
    "result": "identical",
-   "ms": 381
+   "ms": 430
   },
   {
    "id": "instance_id_44824",
    "split": "train-sample",
    "result": "identical",
-   "ms": 34
+   "ms": 47
   },
   {
    "id": "instance_id_44832",
    "split": "train-sample",
    "result": "identical",
-   "ms": 237
+   "ms": 377
   },
   {
    "id": "instance_id_44833",
    "split": "train-sample",
    "result": "identical",
-   "ms": 287
+   "ms": 291
   },
   {
    "id": "instance_id_44855",
    "split": "train-sample",
    "result": "identical",
-   "ms": 15
+   "ms": 9
   },
   {
    "id": "instance_id_44864",
    "split": "train-sample",
    "result": "identical",
-   "ms": 156
+   "ms": 141
   },
   {
    "id": "instance_id_44866",
    "split": "train-sample",
    "result": "identical",
-   "ms": 3
+   "ms": 2
   },
   {
    "id": "instance_id_44869",
    "split": "train-sample",
    "result": "identical",
-   "ms": 37
+   "ms": 50
   },
   {
    "id": "instance_id_44873",
    "split": "train-sample",
    "result": "identical",
-   "ms": 14
+   "ms": 15
   },
   {
    "id": "instance_id_44883",
    "split": "train-sample",
    "result": "identical",
-   "ms": 920
+   "ms": 1045
   },
   {
    "id": "instance_id_44887",
    "split": "train-sample",
    "result": "identical",
-   "ms": 886
+   "ms": 1163
   },
   {
    "id": "instance_id_44891",
@@ -1413,37 +1413,37 @@
    "id": "instance_id_44893",
    "split": "train-sample",
    "result": "identical",
-   "ms": 1182
+   "ms": 1487
   },
   {
    "id": "instance_id_44897",
    "split": "train-sample",
    "result": "identical",
-   "ms": 7
+   "ms": 8
   },
   {
    "id": "instance_id_44901",
    "split": "train-sample",
    "result": "identical",
-   "ms": 0
+   "ms": 1
   },
   {
    "id": "instance_id_44907",
    "split": "train-sample",
    "result": "identical",
-   "ms": 592
+   "ms": 761
   },
   {
    "id": "instance_id_44910",
    "split": "train-sample",
    "result": "identical",
-   "ms": 4
+   "ms": 5
   },
   {
    "id": "instance_id_44912",
    "split": "train-sample",
    "result": "identical",
-   "ms": 1151
+   "ms": 1253
   },
   {
    "id": "instance_id_44936",
@@ -1455,37 +1455,37 @@
    "id": "instance_id_44940",
    "split": "train-sample",
    "result": "identical",
-   "ms": 793
+   "ms": 825
   },
   {
    "id": "instance_id_44945",
    "split": "train-sample",
    "result": "identical",
-   "ms": 246
+   "ms": 254
   },
   {
    "id": "instance_id_44947",
    "split": "train-sample",
    "result": "identical",
-   "ms": 75
+   "ms": 83
   },
   {
    "id": "instance_id_44950",
    "split": "train-sample",
    "result": "unverifiable",
-   "ms": 2356
+   "ms": 2499
   },
   {
    "id": "instance_id_44958",
    "split": "train-sample",
    "result": "identical",
-   "ms": 11
+   "ms": 10
   },
   {
    "id": "instance_id_44961",
    "split": "train-sample",
    "result": "unverifiable",
-   "ms": 474
+   "ms": 513
   },
   {
    "id": "instance_id_44962",

@@ -1,6 +1,6 @@
 {
  "rule": "headline = gold status ok AND Relate parity identical AND NOT unverifiable (LIMIT without ORDER BY with a truncated no-limit pool)",
- "generatedAt": "2026-12-08T11:59:39.742Z",
+ "generatedAt": "2026-12-08T12:46:14.894Z",
  "test": {
   "size": 95,
   "total": 115,
