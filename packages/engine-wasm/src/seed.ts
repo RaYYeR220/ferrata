@@ -1,12 +1,16 @@
 // The browser seed: a slice of a Relate store as gzipped JSON files plus a manifest, loaded into an empty
 // store with UNWIND batches. Relate WASM cannot open .rl or directory stores, so this is how data gets in.
-// Browser-safe: no node: imports. `ferrata seed` writes the files; loadSeed reads them into any Engine.
+// Browser-safe, and no runtime imports: no node: modules, nothing from core (the page thread loads this).
 import type { Engine } from '@ferrata/core';
 
 export const SEED_FORMAT = 'ferrata-seed/1';
-/** Rows per UNWIND statement. */
+/**
+ * Rows per UNWIND statement. With the literal-map CREATE below, Relate WASM writes about 18k nodes and 17k
+ * relationships a second at 1k-5k rows; node batches of 10k and more are slower (the returned ids), and
+ * SET n = map is about 3.5x slower than a literal map.
+ */
 export const SEED_BATCH = 5000;
-/** The temporary key of nodes that have no node_id (the walk ledger); removed once relationships are in. */
+/** The key of nodes that have no node_id (ledger, catalog): a row's rank, only in the files, never stored. */
 export const SEED_KEY = '_sid';
 
 /** A property that JSON cannot carry with its type: a FLOAT that may be integral, or a vector. */
@@ -17,7 +21,7 @@ export interface SeedNodeFile {
   label: string;
   /** All the nodes' labels, when they have more than `label` (ICIJ has Intermediary:Officer nodes). */
   labels?: string[];
-  /** node_id for data nodes, SEED_KEY for ledger nodes. */
+  /** node_id for data nodes, SEED_KEY for ledger and catalog nodes. */
   key: string;
   types?: Record<string, SeedCoerce>;
   rows: Record<string, unknown>[];
@@ -37,7 +41,7 @@ export interface SeedRelFile {
 export interface SeedFileEntry {
   path: string;
   kind: 'nodes' | 'rels';
-  /** Node label, or relationship type. */
+  /** Node labels (A:B), or relationship type. */
   name: string;
   count: number;
   /** Gzipped size. */
@@ -53,8 +57,12 @@ export interface SeedManifest {
   relTypes: Record<string, number>;
   /** Gzipped bytes of every file the manifest lists. */
   bytes: number;
+  /** Whether the seed carries its own catalog (FerrataCatalog and children), so the page need not build one. */
+  catalog?: boolean;
   /** Totals of the store the slice was cut from. */
   source?: { nodes: number; rels: number };
+  /** The line the page shows about what it holds. */
+  banner?: string;
   /** How the slice was chosen. */
   slice?: Record<string, unknown>;
   files: SeedFileEntry[];
@@ -62,47 +70,51 @@ export interface SeedManifest {
 
 export type SeedFile = SeedNodeFile | SeedRelFile;
 
+export type BootPhase = 'manifest' | 'nodes' | 'rels' | 'indexes' | 'catalog' | 'ready';
+/** Boot progress: the phase, and the rows (or steps) done of the phase's total. */
+export interface BootProgress {
+  phase: BootPhase;
+  loaded: number;
+  total: number;
+}
+
 /** Labels and types come from the source store's own schema; quote them anyway. */
 export const quoteIdent = (id: string) => '`' + id.replace(/`/g, '``') + '`';
 
 /** Same index names as core's buildStore, so its IF NOT EXISTS finds them. */
-const nodeIdIndex = (label: string) => quoteIdent(`ferrata_${label.toLowerCase()}_node_id`);
-const seedKeyIndex = (label: string) => quoteIdent(`seed_${label.toLowerCase()}_sid`);
+const rangeIndex = (label: string, key: string) => quoteIdent(`ferrata_${label.toLowerCase()}_${key}`);
 
-function coercedSet(target: string, types: Record<string, SeedCoerce> | undefined, src: string): { set: string; keys: string[] } {
-  const keys = Object.keys(types ?? {}).sort();
-  const parts = keys.map((k, i) => {
-    const t = types![k]!;
-    const v = `${src}.c${i}`;
-    const expr = t === 'float' ? `toFloat(${v})` : `CASE WHEN ${v} IS NULL THEN null ELSE vector(${v}, ${t.vector}, ${t.dtype}) END`;
-    return `${target}.${quoteIdent(k)} = ${expr}`;
-  });
-  return { set: parts.length ? `, ${parts.join(', ')}` : '', keys };
+/** The value expression for one key of row `src`: the plain value, or its coercion. */
+function valueOf(src: string, key: string, t: SeedCoerce | undefined): string {
+  const v = `${src}.${quoteIdent(key)}`;
+  if (t === undefined) return v;
+  if (t === 'float') return `toFloat(${v})`;
+  return `CASE WHEN ${v} IS NULL THEN null ELSE vector(${v}, ${Number(t.vector)}, ${t.dtype.replace(/[^A-Za-z0-9_]/g, '')}) END`;
 }
 
-/** Moves the coerced keys out of the plain property map, so SET n = r.p never stores them with the JSON type. */
-function splitProps(props: Record<string, unknown>, keys: string[]): Record<string, unknown> {
-  if (keys.length === 0) return { p: props };
-  const p = { ...props };
-  const out: Record<string, unknown> = { p };
-  keys.forEach((k, i) => {
-    out[`c${i}`] = p[k] ?? null;
-    delete p[k];
-  });
-  return out;
-}
+/** `{k: r.k, …}` over `keys`. A CREATE with a literal map stores no null entries. */
+const literalMap = (src: string, keys: string[], types: Record<string, SeedCoerce> | undefined) =>
+  `{${keys.map((k) => `${quoteIdent(k)}: ${valueOf(src, k, types?.[k])}`).join(', ')}}`;
 
-const createdCount = (r: { rows: Record<string, unknown>[] }) => Number(r.rows[0]?.c ?? 0);
+const SEP = '\u0000';
 
 export interface LoadSeedOptions {
   batch?: number;
-  /** Called after every batch with the rows (nodes + relationships) loaded so far and the total. */
-  onProgress?: (loaded: number, total: number) => void;
+  onProgress?: (p: BootProgress) => void;
+}
+
+export interface LoadedSeed {
+  nodes: number;
+  rels: number;
+  /** Labels whose nodes have a name, for prepareSeeded's name indexes. */
+  named: string[];
 }
 
 /**
- * Loads a seed into an empty, writable engine: every node file, then node_id indexes, then every relationship
- * file, then drops the temporary ledger keys. Every batch is checked: a relationship whose endpoint is missing
+ * Loads a seed into an empty, writable engine, with no schema change on the way (every index or constraint
+ * statement costs Relate WASM ~0.3 s whatever the data). Nodes are created with a literal property map, one
+ * statement per batch and key set, and return their internal ids; relationships find their ends by those ids.
+ * SEED_KEY is only a key in the files, never stored. Every batch is checked: a relationship whose end is missing
  * fails the load instead of being dropped.
  */
 export async function loadSeed(
@@ -110,77 +122,126 @@ export async function loadSeed(
   manifest: SeedManifest,
   read: (path: string) => Promise<SeedFile>,
   opts: LoadSeedOptions = {},
-): Promise<{ nodes: number; rels: number }> {
+): Promise<LoadedSeed> {
   if (manifest.format !== SEED_FORMAT) throw new Error(`unknown seed format ${String(manifest.format)}; expected ${SEED_FORMAT}`);
   if (engine.readOnly) throw new Error('loadSeed needs a writable engine');
   const batch = opts.batch ?? SEED_BATCH;
-  const total = manifest.nodes + manifest.rels;
-  let loaded = 0;
+  const idOf = new Map<string, unknown>(); // label + key value -> internal id
+  const named = new Set<string>();
   let nodes = 0;
   let rels = 0;
-  const keyOf = new Map<string, string>();
+  opts.onProgress?.({ phase: 'nodes', loaded: 0, total: manifest.nodes });
 
   for (const f of manifest.files.filter((x) => x.kind === 'nodes')) {
     const file = (await read(f.path)) as SeedNodeFile;
     if (!Array.isArray(file.rows) || typeof file.label !== 'string') throw new Error(`seed file ${f.path} is not a node file`);
-    const prev = keyOf.get(file.label);
-    if (prev && prev !== file.key) throw new Error(`seed label ${file.label} has two keys: ${prev} and ${file.key}`);
-    keyOf.set(file.label, file.key);
-    const { set, keys } = coercedSet('n', file.types, 'r');
-    const labels = (file.labels ?? [file.label]).map(quoteIdent).join(':');
-    const cypher = `UNWIND $rows AS r CREATE (n:${labels}) SET n = r.p${set} RETURN count(*) AS c`;
+    const all = file.labels ?? [file.label];
+    const labels = all.map(quoteIdent).join(':');
     for (let i = 0; i < file.rows.length; i += batch) {
-      const rows = file.rows.slice(i, i + batch).map((p) => splitProps(p, keys));
-      const c = createdCount(await engine.query(cypher, { rows }));
-      if (c !== rows.length) throw new Error(`seed file ${f.path}: created ${c} of ${rows.length} nodes`);
-      nodes += c;
-      loaded += c;
-      opts.onProgress?.(loaded, total);
+      const rows = file.rows.slice(i, i + batch);
+      // Rows that share a key set share a statement: a literal map evaluates every key it lists, null or not.
+      const byKeys = new Map<string, number[]>();
+      rows.forEach((r, j) => {
+        const ks = Object.keys(r).filter((k) => k !== SEED_KEY).sort().join(SEP);
+        (byKeys.get(ks) ?? byKeys.set(ks, []).get(ks)!).push(j);
+      });
+      for (const [ks, at] of byKeys) {
+        const keys = ks ? ks.split(SEP) : [];
+        if (keys.includes('name')) for (const l of all) named.add(l);
+        const r = await engine.query(`UNWIND $rows AS r CREATE (n:${labels} ${literalMap('r', keys, file.types)}) RETURN id(n) AS i`, {
+          rows: at.map((j) => rows[j]),
+        });
+        if (r.rows.length !== at.length) throw new Error(`seed file ${f.path}: created ${r.rows.length} of ${at.length} nodes`);
+        at.forEach((j, n) => {
+          const key = `${file.label}${SEP}${String(rows[j]![file.key])}`;
+          if (idOf.has(key)) throw new Error(`seed file ${f.path}: two ${file.label} nodes have ${file.key} ${String(rows[j]![file.key])}`);
+          idOf.set(key, r.rows[n]!.i);
+        });
+      }
+      nodes += rows.length;
+      opts.onProgress?.({ phase: 'nodes', loaded: nodes, total: manifest.nodes });
     }
   }
 
-  for (const [label, key] of [...keyOf].sort(([a], [b]) => a.localeCompare(b))) {
-    const name = key === SEED_KEY ? seedKeyIndex(label) : nodeIdIndex(label);
-    await engine.query(`CREATE RANGE INDEX ${name} IF NOT EXISTS FOR (n:${quoteIdent(label)}) ON (n.${quoteIdent(key)})`);
-  }
-
+  opts.onProgress?.({ phase: 'rels', loaded: 0, total: manifest.rels });
   for (const f of manifest.files.filter((x) => x.kind === 'rels')) {
     const file = (await read(f.path)) as SeedRelFile;
     if (!Array.isArray(file.rows) || typeof file.type !== 'string') throw new Error(`seed file ${f.path} is not a relationship file`);
-    const { set, keys } = coercedSet('x', file.types, 'r');
-    const cypher =
-      `UNWIND $rows AS r\n` +
-      `MATCH (a:${quoteIdent(file.from)} {${quoteIdent(file.fromKey)}: r.s})\n` +
-      `MATCH (b:${quoteIdent(file.to)} {${quoteIdent(file.toKey)}: r.e})\n` +
-      `CREATE (a)-[x:${quoteIdent(file.type)}]->(b) SET x = r.p${set}\n` +
-      'RETURN count(*) AS c';
+    const end = (label: string, key: number) => {
+      const id = idOf.get(`${label}${SEP}${String(key)}`);
+      if (id === undefined) throw new Error(`seed file ${f.path}: no ${label} node with key ${key}`);
+      return id;
+    };
     for (let i = 0; i < file.rows.length; i += batch) {
-      const rows = file.rows.slice(i, i + batch).map(([s, e, p]) => ({ s, e, ...splitProps(p ?? {}, keys) }));
-      const c = createdCount(await engine.query(cypher, { rows }));
-      if (c !== rows.length) {
-        throw new Error(`seed file ${f.path}: created ${c} of ${rows.length} relationships; an endpoint is missing or not unique`);
-      }
+      const rows = file.rows.slice(i, i + batch).map(([s, e, p]) => ({ s: end(file.from, s), e: end(file.to, e), p: p ?? {} }));
+      const keys = [...new Set(rows.flatMap((r) => Object.keys(r.p)))].sort();
+      const cypher =
+        'UNWIND $rows AS r MATCH (a), (b) WHERE id(a) = r.s AND id(b) = r.e\n' +
+        `CREATE (a)-[x:${quoteIdent(file.type)} ${literalMap('r.p', keys, file.types)}]->(b) RETURN count(*) AS c`;
+      const c = Number((await engine.query(cypher, { rows })).rows[0]?.c ?? 0);
+      if (c !== rows.length) throw new Error(`seed file ${f.path}: created ${c} of ${rows.length} relationships`);
       rels += c;
-      loaded += c;
-      opts.onProgress?.(loaded, total);
+      opts.onProgress?.({ phase: 'rels', loaded: rels, total: manifest.rels });
     }
-  }
-
-  for (const [label, key] of keyOf) {
-    if (key !== SEED_KEY) continue;
-    await engine.query(`MATCH (n:${quoteIdent(label)}) REMOVE n.${quoteIdent(SEED_KEY)}`);
-    await engine.query(`DROP INDEX ${seedKeyIndex(label)} IF EXISTS`);
   }
 
   if (nodes !== manifest.nodes || rels !== manifest.rels) {
     throw new Error(`seed manifest promises ${manifest.nodes} nodes and ${manifest.rels} relationships; loaded ${nodes} and ${rels}`);
   }
-  return { nodes, rels };
+  return { nodes, rels, named: [...named].sort() };
+}
+
+export interface PrepareOptions {
+  /** Labels that have names (loadSeed's `named`); read from the schema when not given. */
+  named?: string[];
+  /** Create the name indexes too. Default true; the browser builds them after it reports ready (createNameIndexes). */
+  nameIndexes?: boolean;
+  /** A fulltext index statement to run too (core FULLTEXT_DDL); the cursor itself no longer needs one. */
+  fulltext?: string;
+  /** Creates the walk-ledger schema (core ensureLedgerSchema). */
+  ledgerSchema?: (engine: Engine) => Promise<void>;
+}
+
+/**
+ * What a loaded seed needs before the cursor reads it, and nothing that rescans the data: node_id range indexes
+ * on every data label and name indexes where the label has names (same names as core's buildStore), then
+ * whatever else is asked for. Returns the statements it ran.
+ */
+export async function prepareSeeded(engine: Engine, o: PrepareOptions = {}): Promise<string[]> {
+  const labels = (await engine.query('CALL db.labels() YIELD label RETURN label')).rows
+    .map((r) => String(r.label))
+    .filter((l) => !CATALOG_LABELS.has(l) && !LEDGER_LABELS.has(l))
+    .sort();
+  let named = new Set(o.named ?? []);
+  if (!o.named) {
+    for (const r of (await engine.query('CALL db.schema.nodeTypeProperties() YIELD nodeType, propertyName RETURN nodeType, propertyName')).rows) {
+      if (r.propertyName !== 'name') continue;
+      for (const l of String(r.nodeType).split(':')) named.add(l.replace(/^`|`$/g, ''));
+    }
+  }
+  const ddl: string[] = [];
+  for (const l of labels) {
+    ddl.push(`CREATE RANGE INDEX ${rangeIndex(l, 'node_id')} IF NOT EXISTS FOR (n:${quoteIdent(l)}) ON (n.node_id)`);
+    if (named.has(l) && o.nameIndexes !== false) ddl.push(nameIndexDdl(l));
+  }
+  if (o.fulltext) ddl.push(o.fulltext);
+  for (const stmt of ddl) await engine.query(stmt);
+  if (o.ledgerSchema) await o.ledgerSchema(engine);
+  return ddl;
+}
+
+const nameIndexDdl = (l: string) => `CREATE RANGE INDEX ${rangeIndex(l, 'name')} IF NOT EXISTS FOR (n:${quoteIdent(l)}) ON (n.name)`;
+
+/** The name range indexes prepareSeeded leaves out with `nameIndexes: false`. */
+export async function createNameIndexes(engine: Engine, named: string[]): Promise<string[]> {
+  const ddl = named.filter((l) => !CATALOG_LABELS.has(l) && !LEDGER_LABELS.has(l)).map(nameIndexDdl);
+  for (const stmt of ddl) await engine.query(stmt);
+  return ddl;
 }
 
 // ------------------------------------------------------------------------------------------------- export
 
-/** Labels that are never exported: the catalog, which buildStore rebuilds for the slice it lands in. */
+/** The catalog (FerrataCatalog and its children): exported whole with `catalog`, keyed by SEED_KEY. */
 export const CATALOG_LABELS: ReadonlySet<string> = new Set(['FerrataCatalog', 'FLabel', 'FRelType', 'FProp']);
 /** The walk ledger: exported whole, keyed by SEED_KEY. */
 export const LEDGER_LABELS: ReadonlySet<string> = new Set(['Walk', 'Step', 'Route']);
@@ -296,13 +357,14 @@ const stable = (v: unknown) => JSON.stringify(v);
 
 /**
  * Reads a selection out of a store: the selected data nodes (by label and node_id) with every property, every
- * relationship between two selected nodes, and, with `ledger`, the whole walk ledger plus the data nodes its
- * walks saw or answered with. Rows are ordered by key, so the same store always gives the same parts.
+ * relationship between two selected nodes; with `ledger`, the whole walk ledger plus the data nodes its walks saw
+ * or answered with; with `catalog`, the whole catalog. Rows are ordered by key, so the same store always gives
+ * the same parts.
  */
 export async function exportSeedParts(
   engine: Engine,
   selection: Map<string, Iterable<number>>,
-  opts: { ledger?: boolean } = {},
+  opts: { ledger?: boolean; catalog?: boolean } = {},
 ): Promise<SeedParts> {
   const sel = new Map<string, Set<number>>();
   for (const [label, ids] of selection) {
@@ -311,6 +373,8 @@ export async function exportSeedParts(
   }
   const allLabels = new Set((await engine.query('CALL db.labels() YIELD label RETURN label')).rows.map((r) => String(r.label)));
   const ledgerLabels = opts.ledger ? [...LEDGER_LABELS].filter((l) => allLabels.has(l)).sort() : [];
+  const wholeLabels = [...ledgerLabels, ...(opts.catalog ? [...CATALOG_LABELS].filter((l) => allLabels.has(l)).sort() : [])];
+  const isWhole = (l: string) => wholeLabels.includes(l);
 
   // The data nodes the ledger points at belong to the slice too.
   for (const l of ledgerLabels) {
@@ -410,15 +474,15 @@ export async function exportSeedParts(
     }
   }
 
-  // The ledger: every node, keyed by its rank in a stable order; every relationship out of it.
+  // The ledger and the catalog: every node, keyed by its rank in a stable order; every relationship out of it.
   const sid = new Map<string, number>(); // elementId -> seed key
-  if (ledgerLabels.length) {
+  if (wholeLabels.length) {
     const stepKey = new Map<string, string>();
     if (ledgerLabels.includes('Step')) {
       const r = await engine.query('MATCH (w:Walk)-[s:STEP]->(n:Step) RETURN elementId(n) AS eid, w.id AS wid, s.i AS i');
       for (const row of r.rows) stepKey.set(String(row.eid), `${String(row.wid)}\u0000${String(toNum(row.i as Num, 'STEP.i')).padStart(6, '0')}`);
     }
-    for (const label of ledgerLabels) {
+    for (const label of wholeLabels) {
       const types = coercions(sch.node, label);
       const r = await engine.query(`MATCH (n:${quoteIdent(label)}) RETURN elementId(n) AS eid, properties(n) AS p`);
       const items = r.rows.map((row) => {
@@ -431,19 +495,19 @@ export async function exportSeedParts(
       items.forEach((it, i) => sid.set(it.eid, i));
       nodes.push({ label, key: SEED_KEY, ...(types ? { types } : {}), rows: items.map((it, i) => ({ ...it.p, [SEED_KEY]: i })) });
     }
-    for (const label of ledgerLabels) {
+    for (const label of wholeLabels) {
       const r = await engine.query(
         `MATCH (a:${quoteIdent(label)})-[r]->(b) RETURN elementId(a) AS a, type(r) AS t, labels(b) AS ls, elementId(b) AS b, b.node_id AS e, properties(r) AS p`,
       );
       for (const row of r.rows) {
         const all = row.ls as string[];
-        const ledgerTo = all.find((x) => LEDGER_LABELS.has(x));
-        const to = ledgerTo ?? primaryLabel(all) ?? '';
+        const wholeTo = all.find(isWhole);
+        const to = wholeTo ?? primaryLabel(all) ?? '';
         const s = sid.get(String(row.a))!;
         const t = String(row.t);
         let e: number;
         let toKey: string;
-        if (ledgerTo) {
+        if (wholeTo) {
           e = sid.get(String(row.b))!;
           toKey = SEED_KEY;
         } else if (row.e != null && inSlice.has(`${to}\u0000${toNum(row.e as Num, 'node_id')}`)) {
@@ -482,7 +546,7 @@ export interface EncodedSeed {
 export function encodeSeed(
   parts: SeedParts,
   compress: (json: string) => Uint8Array,
-  opts: { fileRows?: number; source?: SeedManifest['source']; slice?: SeedManifest['slice'] } = {},
+  opts: { fileRows?: number; source?: SeedManifest['source']; banner?: string; slice?: SeedManifest['slice'] } = {},
 ): EncodedSeed {
   const fileRows = opts.fileRows ?? 25_000;
   const files: { path: string; data: Uint8Array }[] = [];
@@ -520,7 +584,9 @@ export function encodeSeed(
     labels,
     relTypes,
     bytes: entries.reduce((s, e) => s + e.bytes, 0),
+    ...(parts.nodes.some((n) => n.label === 'FerrataCatalog') ? { catalog: true } : {}),
     ...(opts.source ? { source: opts.source } : {}),
+    ...(opts.banner ? { banner: opts.banner } : {}),
     ...(opts.slice ? { slice: opts.slice } : {}),
     files: entries,
   };

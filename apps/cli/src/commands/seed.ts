@@ -1,65 +1,148 @@
 // `ferrata seed`: cuts the browser slice out of the full store. Writes it twice: as the gzipped JSON seed the
 // page loads into Relate WASM (apps/web/public/seed/), and as a directory store (stores/offshoreleaks-slice/).
 //
-// The slice: every Intermediary and Other; every node a recorded walk saw or answered with, and the walk
-// ledger itself; the neighbourhood of the canonical walk's anchor; then the 1-hop neighbourhoods of the top
-// intermediaries by intermediary_of degree, in rank order, as many of the top 300 as the 120k-node cap holds.
-// On the full store that is 6: the top 300 together reach 416k nodes. Relationships are those between two
-// slice nodes. The catalog is rebuilt for the slice (buildStore): the full store's counts would not hold on it.
+// The slice is story-centred (see SLICE_RULE): every Intermediary and Other; the walk ledger and the nodes it
+// points at; the story pins (Mossack Fonseca Panama with its companies, their officers and addresses; the Wintris
+// path); then the top intermediaries by intermediary_of degree with their companies, officers and addresses, in
+// rank order until the node cap. Relationships: every one whose two ends are in the slice. The slice's own catalog
+// is computed natively here and shipped in the seed, so the page never builds one.
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { gunzipSync, gzipSync } from 'node:zlib';
-import { buildStore, EXCLUDED_LABELS, loadCatalog, type Engine } from '@ferrata/core';
+import {
+  buildCatalog,
+  Cursor,
+  ensureLedgerSchema,
+  EXCLUDED_LABELS,
+  FULLTEXT_DDL,
+  loadCatalog,
+  writeCatalog,
+  type Engine,
+} from '@ferrata/core';
 import { openNative } from '@ferrata/engine-native';
-import { encodeSeed, exportSeedParts, LEDGER_LABELS, loadSeed, primaryLabel, quoteIdent, type SeedFile, type SeedManifest } from '@ferrata/engine-wasm';
+import {
+  encodeSeed,
+  exportSeedParts,
+  LEDGER_LABELS,
+  loadSeed,
+  prepareSeeded,
+  primaryLabel,
+  quoteIdent,
+  type SeedFile,
+  type SeedManifest,
+  type SeedParts,
+} from '@ferrata/engine-wasm';
+import { repoRoot } from '../ui/repo';
 
 export const SEED_TOP = 300;
 export const SEED_MAX_NODES = 120_000;
 export const SEED_MAX_GZ_BYTES = 15_000_000;
 export const SLICE_MAX_STORE_BYTES = 20_000_000;
+/** Room kept under the node cap for the catalog nodes the seed carries (about 150 on the full slice). */
+const CATALOG_RESERVE = 500;
 
-const REPO = fileURLToPath(new URL('../../../../', import.meta.url));
+export const SLICE_RULE =
+  'S = (a) every Intermediary and Other; (b) every ledger node (Walk, Step, Route) and the data nodes their SAW/ANSWERED_WITH ' +
+  'edges point at; (c) story pins: each pinned intermediary with all its intermediary_of Entities and those Entities\' officer_of ' +
+  'Officers and registered_address Addresses, and each story-named node with its 1-hop neighbourhood; (d) then the top ' +
+  'intermediaries by intermediary_of degree, each with its Entities and their Officers and Addresses, in rank order, ' +
+  'stopping at the first that does not fit the node cap. Relationships: the induced subgraph (both ends in S).';
+
+export interface StoryPins {
+  /** Intermediaries (node_id) taken with their companies, officers and addresses. */
+  intermediaries: number[];
+  /** Nodes taken by exact name with their 1-hop neighbourhoods (every namesake). */
+  names: string[];
+}
+
+/**
+ * The story the browser slice must keep: the canonical walk from Mossack Fonseca (Panama), and the Wintris path.
+ * "INTERCONSULT" is Wintris Inc.'s intermediary, named in full in the store (no node is named INTERCONSULT alone).
+ */
+export const STORY: StoryPins = {
+  intermediaries: [11011863],
+  names: ['WINTRIS INC.', 'LUXEMBOURG INTERNATIONAL CONSULTING S.A. (INTERCONSULT)', 'NORTHERN LIGHT FINANCE LTD.', 'MOSSACK FONSECA &CO. (B.V.I.) LTD.'],
+};
+
+const STORY_GOAL = 'Who are the officers of the shelf companies in the British Virgin Islands that Mossack Fonseca in Panama set up?';
 
 export interface SeedOptions {
-  /** The full store. Default stores/offshoreleaks. Ignored when `engine` is given. */
+  /** The full store. Default <repo>/stores/offshoreleaks. Ignored when `engine` is given. */
   store?: string;
   /** A source engine the caller opened (tests). */
   engine?: Engine;
-  /** The seed directory. Default apps/web/public/seed. */
+  /** The seed directory. Default <repo>/apps/web/public/seed. */
   out?: string;
-  /** The slice directory store; null skips it. Default stores/offshoreleaks-slice. */
+  /** The slice directory store; null skips it. Default <repo>/stores/offshoreleaks-slice. */
   sliceStore?: string | null;
   /** Top intermediaries to consider. Default 300. */
   top?: number;
   /** Node cap; also the budget the top intermediaries fill. Default 120,000. */
   maxNodes?: number;
-  /** Intermediaries always in the slice. Default SEED_PINS. */
-  pins?: number[];
+  story?: StoryPins;
+  /** Run the story walk on the source and on the slice and fail when they differ. Default true. */
+  checkStory?: boolean;
   maxGzBytes?: number;
   maxStoreBytes?: number;
   log?: (msg: string) => void;
 }
 
+export interface NodeRef {
+  nodeId: number;
+  label: string;
+  name: string | null;
+}
+
+export interface TopRef {
+  nodeId: number;
+  name: string | null;
+  degree: number;
+}
+
+export interface StoryResult {
+  /** Mossack (Panama) -> intermediary_of -> Entity {BVI, Shelf company}: count. */
+  canonical: number;
+  /** ... <- officer_of - Officer: officer name and how many of those companies, most first. */
+  officers: { name: string; companies: number }[];
+}
+
+export interface SliceSelection {
+  /** Data nodes by label (the ledger's own nodes are not in it). */
+  selection: Map<string, Set<number>>;
+  /** Data nodes each step added: (a), (b), (c), (d). */
+  counts: { base: number; ledger: number; story: number; top: number; total: number };
+  /** Ledger nodes, which count against the cap too. */
+  ledgerNodes: number;
+  story: { intermediaries: NodeRef[]; named: NodeRef[] };
+  /** The top intermediaries taken, in rank order. */
+  top: TopRef[];
+  /** The first top intermediary left out, and the slice size it would have made. */
+  stoppedAt: (TopRef & { rank: number; wouldBe: number }) | null;
+}
+
 export interface SeedReport {
   nodes: number;
   rels: number;
-  /** Gzipped bytes of the seed files. */
+  /** Gzipped bytes of the seed files, manifest included. */
   bytes: number;
   files: number;
   labels: Record<string, number>;
   relTypes: Record<string, number>;
   /** Relationships of slice nodes left out because the other end is not in the slice. */
   cut: number;
-  top: { nodeId: number; name: string | null; degree: number }[];
-  pinned: { nodeId: number; name: string | null; degree: number }[];
+  counts: SliceSelection['counts'];
+  story: SliceSelection['story'];
+  top: TopRef[];
   stoppedAt: SliceSelection['stoppedAt'];
+  banner: string;
   source: { nodes: number; rels: number };
+  /** The story walk on the source store and on the slice (equal, or the export fails). */
+  storyCheck: { source: StoryResult; slice: StoryResult } | null;
   out: string;
   sliceStore: string | null;
   storeBytes: number;
-  ms: { open: number; select: number; export: number; slice: number };
+  ms: { open: number; select: number; export: number; catalog: number; slice: number };
 }
 
 /** A cap the slice broke. `ferrata seed` exits 1 on it. */
@@ -70,118 +153,204 @@ export class SeedCapError extends Error {
   }
 }
 
+/** The story is not in the store, or does not walk the same on the slice. `ferrata seed` exits 1 on it. */
+export class SeedStoryError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'SeedStoryError';
+  }
+}
+
 const num = (v: unknown) => (typeof v === 'bigint' ? Number(v) : Number(v ?? 0));
 const isData = (label: string) => !EXCLUDED_LABELS.has(label);
+const CHUNK = 5000;
+const slices = <T>(xs: T[], n = CHUNK) => Array.from({ length: Math.ceil(xs.length / n) }, (_, i) => xs.slice(i * n, i * n + n));
 
-export interface SelectOptions {
-  /** How many top intermediaries (by intermediary_of degree) to consider. Default 300. */
-  top?: number;
-  /**
-   * Node budget for the whole slice, ledger included. Top intermediaries are taken in rank order while their
-   * neighbourhoods fit; the first that does not fit ends the list. Unset: all `top` are taken.
-   */
-  maxNodes?: number;
-  /** Intermediaries (node_id) whose neighbourhoods are always in the slice. Default SEED_PINS. */
-  pins?: number[];
+/** Data nodes keyed `label\0node_id` under their primary label. */
+type Ids = Map<string, [string, number]>;
+const ref = (label: string, id: number): [string, [string, number]] => [`${label}\u0000${id}`, [label, id]];
+
+function collect(rows: Record<string, unknown>[], into: Ids = new Map()): Ids {
+  for (const r of rows) {
+    const l = primaryLabel(r.ls as string[]);
+    if (l && r.id != null) into.set(...ref(l, num(r.id)));
+  }
+  return into;
 }
 
-export interface SliceSelection {
-  /** Data nodes by label (the ledger's own nodes are not in it). */
-  selection: Map<string, Set<number>>;
-  /** The top intermediaries taken, in rank order. */
-  top: SeedReport['top'];
-  /** The pinned intermediaries found in the store. */
-  pinned: SeedReport['top'];
-  /** The first top intermediary left out for the budget, and the slice size it would have made. */
-  stoppedAt: (SeedReport['top'][number] & { rank: number; wouldBe: number }) | null;
-  /** Walk, Step and Route nodes, which count against the budget. */
-  ledgerNodes: number;
+/** An intermediary with its intermediary_of Entities, their officer_of Officers and registered_address Addresses. */
+async function intermediaryGroup(engine: Engine, id: number): Promise<Ids> {
+  const out: Ids = new Map([ref('Intermediary', id)]);
+  const entities = collect(
+    (await engine.query('MATCH (:Intermediary {node_id: $id})-[:intermediary_of]->(e) RETURN DISTINCT labels(e) AS ls, e.node_id AS id', { id })).rows,
+  );
+  for (const [k, v] of entities) out.set(k, v);
+  const ids = [...entities.values()].filter(([l]) => l === 'Entity').map(([, n]) => n);
+  for (const part of slices(ids)) {
+    collect(
+      (await engine.query('UNWIND $ids AS id MATCH (:Entity {node_id: id})<-[:officer_of]-(o) RETURN DISTINCT labels(o) AS ls, o.node_id AS id', { ids: part })).rows,
+      out,
+    );
+    collect(
+      (await engine.query('UNWIND $ids AS id MATCH (:Entity {node_id: id})-[:registered_address]->(a) RETURN DISTINCT labels(a) AS ls, a.node_id AS id', { ids: part })).rows,
+      out,
+    );
+  }
+  return out;
+}
+
+/** Labels that have a name property (the ones name lookups can use). */
+async function namedLabels(engine: Engine): Promise<string[]> {
+  const out = new Set<string>();
+  for (const r of (await engine.query('CALL db.schema.nodeTypeProperties() YIELD nodeType, propertyName RETURN nodeType, propertyName')).rows) {
+    if (r.propertyName !== 'name') continue;
+    for (const l of String(r.nodeType).split(':').map((x) => x.replace(/^`|`$/g, '')).filter(Boolean)) if (isData(l)) out.add(l);
+  }
+  return [...out].sort();
 }
 
 /**
- * The canonical walk's anchor: MOSSACK FONSECA & CO. (Panama), 4,364 intermediary_of edges, rank 13 by
- * intermediary_of degree. The six intermediaries above it with the most edges already fill the node cap, so it
- * is pinned: the walk "Mossack (Panama) -> BVI shelf companies" (612) must hold on the slice.
+ * Every node named `name` (all namesakes): exact matches, or else matches ignoring case and surrounding spaces.
+ * Fails with near names when there is none.
  */
-export const SEED_PINS = [11011863];
+async function byName(engine: Engine, labels: string[], name: string): Promise<NodeRef[]> {
+  const lookup = async (where: string, params: Record<string, unknown>) => {
+    const found = new Map<string, NodeRef>();
+    for (const l of labels) {
+      const r = await engine.query(`MATCH (n:${quoteIdent(l)}) WHERE ${where} RETURN labels(n) AS ls, n.node_id AS id, n.name AS name`, params);
+      for (const row of r.rows) {
+        const p = primaryLabel(row.ls as string[]);
+        if (p && row.id != null) found.set(`${p}\u0000${num(row.id)}`, { nodeId: num(row.id), label: p, name: String(row.name) });
+      }
+    }
+    return [...found.values()].sort((a, b) => a.nodeId - b.nodeId);
+  };
+  const exact = await lookup('n.name = $name', { name });
+  if (exact.length) return exact;
+  const loose = await lookup('toUpper(trim(n.name)) = $name', { name: name.trim().toUpperCase() });
+  if (loose.length) return loose;
+  const near: string[] = [];
+  const prefix = (name.trim().split(/\s+/)[0] ?? name).toUpperCase();
+  for (const l of labels) {
+    const r = await engine.query(`MATCH (n:${quoteIdent(l)}) WHERE toUpper(n.name) STARTS WITH $p RETURN DISTINCT n.name AS name LIMIT 5`, { p: prefix });
+    near.push(...r.rows.map((x) => `${l} ${JSON.stringify(x.name)}`));
+  }
+  throw new SeedStoryError(`story node ${JSON.stringify(name)} is not in the store${near.length ? `; near: ${near.slice(0, 12).join(', ')}` : ''}`);
+}
 
-const DEGREE = 'COUNT { (i)-[:intermediary_of]->() }';
-
-/**
- * Which data nodes the slice holds: every Intermediary and Other, the nodes the walk ledger points at, the
- * neighbourhoods of the pinned intermediaries, then the 1-hop neighbourhoods of the top intermediaries by
- * intermediary_of degree, in rank order, while they fit `maxNodes`.
- */
-export async function selectSlice(engine: Engine, o: SelectOptions = {}): Promise<SliceSelection> {
+/** Which data nodes the slice holds, step by step (see SLICE_RULE). */
+export async function selectSlice(
+  engine: Engine,
+  o: { top?: number; maxNodes?: number; story?: StoryPins } = {},
+): Promise<SliceSelection> {
   const topN = o.top ?? SEED_TOP;
   if (!Number.isInteger(topN) || topN < 0) throw new Error(`top must be a non-negative integer, got ${topN}`);
-  const selection = new Map<string, Set<number>>();
-  let size = 0;
-  const has = (label: string, id: number) => selection.get(label)?.has(id) ?? false;
-  const add = (label: string, id: number) => {
-    const s = selection.get(label) ?? selection.set(label, new Set()).get(label)!;
-    if (!s.has(id)) {
-      s.add(id);
-      size++;
-    }
-  };
-  /** The data neighbours of one intermediary, as label/node_id pairs. */
-  const neighbours = async (id: number) => {
-    const r = await engine.query('MATCH (:Intermediary {node_id: $id})--(n) RETURN DISTINCT labels(n) AS ls, n.node_id AS id', { id });
-    const out: [string, number][] = [];
-    for (const row of r.rows) {
-      const l = primaryLabel(row.ls as string[]);
-      if (l && row.id != null) out.push([l, num(row.id)]);
-    }
-    return out;
+  const story = o.story ?? STORY;
+  const all: Ids = new Map();
+  const add = (ids: Ids) => {
+    const before = all.size;
+    for (const [k, v] of ids) all.set(k, v);
+    return all.size - before;
   };
 
-  // A node can carry two labels (ICIJ has Intermediary:Officer nodes); it is kept under the first, sorted.
-  for (const label of ['Intermediary', 'Other']) {
-    for (const r of (await engine.query(`MATCH (n:${label}) RETURN n.node_id AS id, labels(n) AS ls`)).rows) {
-      const l = primaryLabel(r.ls as string[]);
-      if (l && r.id != null) add(l, num(r.id));
-    }
-  }
-  // The ledger's own nodes and the data nodes it points at come first: they are the recorded replays.
-  const labels = new Set((await engine.query('CALL db.labels() YIELD label RETURN label')).rows.map((r) => String(r.label)));
+  // (a) Every Intermediary and Other.
+  const base: Ids = new Map();
+  for (const label of ['Intermediary', 'Other']) collect((await engine.query(`MATCH (n:${label}) RETURN labels(n) AS ls, n.node_id AS id`)).rows, base);
+  const counts = { base: add(base), ledger: 0, story: 0, top: 0, total: 0 };
+
+  // (b) The ledger's own nodes count against the cap; the data nodes it points at join the slice.
+  const present = new Set((await engine.query('CALL db.labels() YIELD label RETURN label')).rows.map((r) => String(r.label)));
   let ledgerNodes = 0;
-  for (const l of [...LEDGER_LABELS].filter((x) => labels.has(x))) {
+  const ledger: Ids = new Map();
+  for (const l of [...LEDGER_LABELS].filter((x) => present.has(x))) {
     ledgerNodes += num((await engine.query(`MATCH (n:${quoteIdent(l)}) RETURN count(n) AS c`)).rows[0]?.c);
-    const r = await engine.query(`MATCH (:${quoteIdent(l)})-->(n) WHERE n.node_id IS NOT NULL RETURN DISTINCT labels(n) AS ls, n.node_id AS id`);
-    for (const row of r.rows) {
-      const d = primaryLabel(row.ls as string[]);
-      if (d) add(d, num(row.id));
+    collect((await engine.query(`MATCH (:${quoteIdent(l)})-->(n) WHERE n.node_id IS NOT NULL RETURN DISTINCT labels(n) AS ls, n.node_id AS id`)).rows, ledger);
+  }
+  counts.ledger = add(ledger);
+
+  // (c) The story pins.
+  const pinned: NodeRef[] = [];
+  for (const id of story.intermediaries) {
+    const r = await engine.query('MATCH (i:Intermediary {node_id: $id}) RETURN i.name AS name', { id });
+    if (!r.rows.length) throw new SeedStoryError(`story intermediary ${id} is not in the store`);
+    pinned.push({ nodeId: id, label: 'Intermediary', name: r.rows[0]!.name == null ? null : String(r.rows[0]!.name) });
+    counts.story += add(await intermediaryGroup(engine, id));
+  }
+  const labels = await namedLabels(engine);
+  const named: NodeRef[] = [];
+  for (const name of story.names) {
+    for (const n of await byName(engine, labels, name)) {
+      named.push(n);
+      const hood: Ids = new Map([ref(n.label, n.nodeId)]);
+      collect((await engine.query(`MATCH (:${quoteIdent(n.label)} {node_id: $id})--(m) RETURN DISTINCT labels(m) AS ls, m.node_id AS id`, { id: n.nodeId })).rows, hood);
+      counts.story += add(hood);
     }
   }
 
-  const ranked = async (where: string, params: Record<string, unknown>) =>
-    (
+  // (d) Top intermediaries with their groups, in rank order, while they fit.
+  const top: TopRef[] = [];
+  let stoppedAt: SliceSelection['stoppedAt'] = null;
+  if (topN > 0) {
+    const ranked = (
       await engine.query(
-        `MATCH (i:Intermediary) ${where} WITH i, ${DEGREE} AS d ORDER BY d DESC, i.node_id ASC LIMIT $top\n` +
+        'MATCH (i:Intermediary) WITH i, COUNT { (i)-[:intermediary_of]->() } AS d ORDER BY d DESC, i.node_id ASC LIMIT $top\n' +
           'RETURN i.node_id AS id, i.name AS name, d',
-        params,
+        { top: topN },
       )
     ).rows.map((r) => ({ nodeId: num(r.id), name: r.name == null ? null : String(r.name), degree: num(r.d) }));
-
-  const pinned = (o.pins ?? SEED_PINS).length ? await ranked('WHERE i.node_id IN $pins', { pins: o.pins ?? SEED_PINS, top: (o.pins ?? SEED_PINS).length }) : [];
-  for (const p of pinned) for (const [l, id] of await neighbours(p.nodeId)) add(l, id);
-
-  const top: SeedReport['top'] = [];
-  let stoppedAt: SliceSelection['stoppedAt'] = null;
-  const candidates = await ranked('', { top: topN });
-  for (let k = 0; k < candidates.length; k++) {
-    const c = candidates[k]!;
-    const fresh = (await neighbours(c.nodeId)).filter(([l, id]) => !has(l, id));
-    const unique = new Set(fresh.map(([l, id]) => `${l}\u0000${id}`));
-    if (o.maxNodes !== undefined && size + unique.size + ledgerNodes > o.maxNodes) {
-      stoppedAt = { ...c, rank: k + 1, wouldBe: size + unique.size + ledgerNodes };
-      break;
+    for (let k = 0; k < ranked.length; k++) {
+      const c = ranked[k]!;
+      const group = await intermediaryGroup(engine, c.nodeId);
+      let fresh = 0;
+      for (const key of group.keys()) if (!all.has(key)) fresh++;
+      if (o.maxNodes !== undefined && all.size + fresh + ledgerNodes > o.maxNodes) {
+        stoppedAt = { ...c, rank: k + 1, wouldBe: all.size + fresh + ledgerNodes };
+        break;
+      }
+      counts.top += add(group);
+      top.push(c);
     }
-    for (const [l, id] of fresh) add(l, id);
-    top.push(c);
   }
-  return { selection, top, pinned, stoppedAt, ledgerNodes };
+  counts.total = all.size;
+
+  const selection = new Map<string, Set<number>>();
+  for (const [l, id] of all.values()) (selection.get(l) ?? selection.set(l, new Set()).get(l)!).add(id);
+  return { selection, counts, ledgerNodes, story: { intermediaries: pinned, named }, top, stoppedAt };
+}
+
+/**
+ * The story walk through the cursor: the canonical count (Mossack Fonseca Panama -> intermediary_of -> Entity BVI,
+ * Shelf company), and the officers of those companies, most companies first.
+ */
+export async function storyWalk(engine: Engine, anchor = STORY.intermediaries[0]!): Promise<StoryResult> {
+  const cat = (await loadCatalog(engine)) ?? (await buildCatalog(engine));
+  const walk = async (extended: boolean) => {
+    const c = new Cursor(engine, cat, { goal: STORY_GOAL });
+    const steps = [
+      () => c.focus(anchor),
+      () => c.hop('intermediary_of', 'out', 'Entity'),
+      () => c.filter('jurisdiction', '=', 'BVI'),
+      () => c.filter('status', '=', 'Shelf company'),
+      ...(extended ? [() => c.hop('officer_of', 'in', 'Officer')] : []),
+    ];
+    for (const s of steps) {
+      const r = await s();
+      if (!r.ok) throw new SeedStoryError(`story walk refused: ${r.refusal.message}`);
+    }
+    const a = await c.answer(
+      extended
+        ? { return: [{ v: 'o2', key: 'name' }, { v: 'e1', agg: 'count', distinct: true }], orderBy: [{ item: 1, desc: true }, { item: 0 }], limit: 10 }
+        : { return: [{ v: 'e1', agg: 'count' }] },
+    );
+    if (!a.ok) throw new SeedStoryError(`story answer refused: ${a.refusal.message}`);
+    return a.result.rows;
+  };
+  const canonical = num(Object.values((await walk(false))[0] ?? {})[0]);
+  const officers = (await walk(true)).map((r) => {
+    const [name, n] = Object.values(r);
+    return { name: String(name), companies: num(n) };
+  });
+  return { canonical, officers };
 }
 
 /**
@@ -211,16 +380,18 @@ function dirBytes(dir: string): number {
 
 const SEED_FILE = /^(manifest\.json|(nodes|rels)-.+\.json\.gz)$/;
 const mb = (n: number) => `${(n / 1e6).toFixed(2)} MB`;
+const secs = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
+const fmt = (n: number) => n.toLocaleString('en-US');
 
 function attribution(m: SeedManifest, where: string): string {
   return `# Attribution: Offshore Leaks slice
 
-${where} holds a slice of the **ICIJ Offshore Leaks Database**: ${m.nodes.toLocaleString('en-US')} nodes and
-${m.rels.toLocaleString('en-US')} relationships, cut by \`ferrata seed\` from \`stores/offshoreleaks/\`
-(${m.source ? `${m.source.nodes.toLocaleString('en-US')} nodes, ${m.source.rels.toLocaleString('en-US')} relationships` : 'the full store'}).
-The slice holds every Intermediary and Other, the walk ledger and the nodes recorded walks reference, and the
-1-hop neighbourhoods of the canonical walk's anchor and of the ${String(m.slice?.top ?? '')} intermediaries with the most
-\`intermediary_of\` edges (as many as a 120,000-node slice holds).
+${where} holds a slice of the **ICIJ Offshore Leaks Database**: ${fmt(m.nodes)} nodes and
+${fmt(m.rels)} relationships, cut by \`ferrata seed\` from \`stores/offshoreleaks/\`
+(${m.source ? `${fmt(m.source.nodes)} nodes, ${fmt(m.source.rels)} relationships` : 'the full store'}).
+It is story-centred: every Intermediary and Other, the walk ledger, Mossack Fonseca (Panama) with its companies,
+their officers and addresses, the Wintris path, then the intermediaries with the most companies, while a
+120,000-node slice holds them. The rule is in \`slice\` of the seed's manifest.json.
 
 - Data: International Consortium of Investigative Journalists (ICIJ), Offshore Leaks Database,
   <https://offshoreleaks.icij.org>, as pulled from the Neo4j Labs public demo server (see
@@ -235,62 +406,122 @@ otherwise acted improperly.
 `;
 }
 
+/** Plain-JSON files (no gzip) for loading parts into a store in this process. */
+function reader(parts: SeedParts): { manifest: SeedManifest; read: (p: string) => Promise<SeedFile> } {
+  const enc = encodeSeed(parts, (s) => new TextEncoder().encode(s));
+  const files = new Map(enc.files.map((f) => [f.path, f.data]));
+  return { manifest: enc.manifest, read: async (p) => JSON.parse(new TextDecoder().decode(files.get(p))) as SeedFile };
+}
+
+const sameStory = (a: StoryResult, b: StoryResult) => JSON.stringify(a) === JSON.stringify(b);
+
+/** Deletes `dir` only when it is a Relate store (has manifest.json) or empty; anything else is someone's data. */
+function clearStoreDir(dir: string) {
+  if (existsSync(dir)) {
+    const entries = readdirSync(dir);
+    if (entries.length && !existsSync(join(dir, 'manifest.json'))) {
+      throw new Error(`refusing to replace ${dir}: it is neither empty nor a Relate store (no manifest.json)`);
+    }
+    rmSync(dir, { recursive: true, force: true });
+  }
+  mkdirSync(dir, { recursive: true });
+}
+
 /**
- * Cuts the slice and writes the seed (and the slice store). Throws SeedCapError, before writing anything, when the
- * slice is over the node or gzip cap; the store cap is checked once the store is built and cleaned.
+ * Cuts the slice and writes the seed (and the slice store). Throws SeedCapError or SeedStoryError before writing
+ * anything when the slice is over the node or gzip cap, or the story walk differs between the source and the
+ * slice; the store cap is checked once the store is built and cleaned.
  */
 export async function exportSeed(o: SeedOptions = {}): Promise<SeedReport> {
   const log = o.log ?? ((m: string) => process.stderr.write(`ferrata seed: ${m}\n`));
-  const out = resolve(o.out ?? join(REPO, 'apps', 'web', 'public', 'seed'));
-  const sliceStore = o.sliceStore === null ? null : resolve(o.sliceStore ?? join(REPO, 'stores', 'offshoreleaks-slice'));
+  const repo = repoRoot();
+  const out = resolve(o.out ?? join(repo, 'apps', 'web', 'public', 'seed'));
+  const sliceStore = o.sliceStore === null ? null : resolve(o.sliceStore ?? join(repo, 'stores', 'offshoreleaks-slice'));
   const maxNodes = o.maxNodes ?? SEED_MAX_NODES;
   const maxGz = o.maxGzBytes ?? SEED_MAX_GZ_BYTES;
   const maxStore = o.maxStoreBytes ?? SLICE_MAX_STORE_BYTES;
   const topN = o.top ?? SEED_TOP;
+  const story = o.story ?? STORY;
+  const checkStory = o.checkStory ?? true;
 
   const t0 = performance.now();
   const owned = !o.engine;
-  const source = o.engine ?? openNative(o.store ?? join(REPO, 'stores', 'offshoreleaks'), { readOnly: true, timeoutMs: 30 * 60 * 1000 });
+  const source = o.engine ?? openNative(o.store ?? join(repo, 'stores', 'offshoreleaks'), { readOnly: true, timeoutMs: 30 * 60 * 1000 });
   try {
     await source.query('RETURN 1');
     const tOpen = performance.now();
-    if (owned) log(`opened the source store read-only in ${((tOpen - t0) / 1000).toFixed(1)} s`);
+    if (owned) log(`opened the source store read-only in ${secs(tOpen - t0)}`);
 
     const size = await sourceSize(source);
-    const { selection, top, pinned, stoppedAt, ledgerNodes } = await selectSlice(source, { top: topN, maxNodes, pins: o.pins });
-    const selected = [...selection.values()].reduce((s, x) => s + x.size, 0);
+    const sel = await selectSlice(source, { top: topN, maxNodes: maxNodes - CATALOG_RESERVE, story });
     const tSelect = performance.now();
+    const c = sel.counts;
     log(
-      `selected ${selected} data nodes and ${ledgerNodes} ledger nodes in ${((tSelect - tOpen) / 1000).toFixed(1)} s: ` +
-        `${pinned.length} pinned, top ${top.length} of ${topN} intermediaries` +
-        (stoppedAt ? ` (#${stoppedAt.rank} ${stoppedAt.name} would make ${stoppedAt.wouldBe} nodes)` : ''),
+      `selected ${fmt(c.total)} data nodes in ${secs(tSelect - tOpen)}: (a) ${fmt(c.base)} Intermediary/Other, (b) ${fmt(c.ledger)} ledger targets ` +
+        `+ ${fmt(sel.ledgerNodes)} ledger nodes, (c) ${fmt(c.story)} story, (d) ${fmt(c.top)} from the top ${sel.top.length} of ${topN}` +
+        (sel.stoppedAt ? ` (#${sel.stoppedAt.rank} ${sel.stoppedAt.name}, ${fmt(sel.stoppedAt.degree)} companies, would make ${fmt(sel.stoppedAt.wouldBe)})` : ''),
     );
-    // What must be in the slice (Intermediary, Other, the ledger and its nodes, the pins) is over the cap.
-    if (selected + ledgerNodes > maxNodes) throw new SeedCapError(`slice has ${selected + ledgerNodes} nodes > ${maxNodes}`);
+    // What must be in the slice (a, b, c) is over the cap.
+    if (c.total + sel.ledgerNodes + CATALOG_RESERVE > maxNodes) {
+      throw new SeedCapError(`slice has ${c.total + sel.ledgerNodes} nodes (+ the catalog) > ${maxNodes}`);
+    }
 
-    const parts = await exportSeedParts(source, selection, { ledger: true });
-    const enc = encodeSeed(parts, (s) => gzipSync(s, { level: 9 }), {
-      source: size,
-      slice: {
-        rule:
-          'every Intermediary and Other; the walk ledger and the nodes its walks saw or answered with; the 1-hop ' +
-          'neighbourhoods of the pinned intermediaries, then of the top intermediaries by intermediary_of degree in rank order while the node cap holds',
-        maxNodes,
-        topConsidered: topN,
-        top: top.length,
-        topMinDegree: top.at(-1)?.degree ?? null,
-        pinned: pinned.map((p) => p.nodeId),
-        stoppedAt: stoppedAt ? { rank: stoppedAt.rank, nodeId: stoppedAt.nodeId, degree: stoppedAt.degree, wouldBe: stoppedAt.wouldBe } : null,
-        cut: parts.cut,
-      },
-    });
-    const m = enc.manifest;
+    const storySource = checkStory ? await storyWalk(source, story.intermediaries[0]) : null;
+    if (storySource) log(`story on the source: canonical ${storySource.canonical}; officers ${storySource.officers.slice(0, 3).map((x) => `${x.name} (${x.companies})`).join(', ')}`);
+
+    const parts = await exportSeedParts(source, sel.selection, { ledger: true });
     const tExport = performance.now();
-    log(`exported ${m.nodes} nodes, ${m.rels} relationships (${parts.cut} cut at the edge) as ${enc.files.length} files, ${mb(m.bytes)} gzipped, in ${((tExport - tSelect) / 1000).toFixed(1)} s`);
+    log(`exported ${fmt(parts.nodes.reduce((s, n) => s + n.rows.length, 0))} nodes, ${fmt(parts.rels.reduce((s, r) => s + r.rows.length, 0))} relationships (${fmt(parts.cut)} cut at the edge) in ${secs(tExport - tSelect)}`);
+
+    // The slice's own catalog, computed natively in memory, and the story walked on the slice.
+    const mem = openNative(':memory:');
+    let catalogParts: SeedParts;
+    let storySlice: StoryResult | null = null;
+    try {
+      const r = reader(parts);
+      const { named } = await loadSeed(mem, r.manifest, r.read);
+      await prepareSeeded(mem, { named, ledgerSchema: ensureLedgerSchema });
+      await writeCatalog(mem, await buildCatalog(mem));
+      if (storySource) {
+        storySlice = await storyWalk(mem, story.intermediaries[0]);
+        if (!sameStory(storySource, storySlice)) {
+          throw new SeedStoryError(`the story walks differently on the slice: source ${JSON.stringify(storySource)}, slice ${JSON.stringify(storySlice)}`);
+        }
+      }
+      catalogParts = await exportSeedParts(mem, new Map(), { catalog: true });
+    } finally {
+      await mem.close();
+    }
+    const tCatalog = performance.now();
+    log(`slice catalog built natively in ${secs(tCatalog - tExport)}${storySlice ? '; the story walks the same on the slice' : ''}`);
+
+    const dataNodes = c.total;
+    const banner = `browser slice · story-centred ${fmt(dataNodes)} of ${fmt(size.nodes)} nodes`;
+    const enc = encodeSeed(
+      { nodes: [...parts.nodes, ...catalogParts.nodes], rels: [...parts.rels, ...catalogParts.rels], cut: parts.cut },
+      (s) => gzipSync(s, { level: 9 }),
+      {
+        source: size,
+        banner,
+        slice: {
+          rule: SLICE_RULE,
+          maxNodes,
+          counts: { ...c, ledgerNodes: sel.ledgerNodes, catalogNodes: catalogParts.nodes.reduce((s, n) => s + n.rows.length, 0) },
+          story: sel.story,
+          topConsidered: topN,
+          top: sel.top.map((t) => ({ nodeId: t.nodeId, degree: t.degree })),
+          stoppedAt: sel.stoppedAt ? { rank: sel.stoppedAt.rank, nodeId: sel.stoppedAt.nodeId, degree: sel.stoppedAt.degree, wouldBe: sel.stoppedAt.wouldBe } : null,
+          cut: parts.cut,
+          ...(storySource ? { storyWalk: storySource } : {}),
+        },
+      },
+    );
+    const m = enc.manifest;
     if (m.nodes > maxNodes) throw new SeedCapError(`slice has ${m.nodes} nodes > ${maxNodes}`);
     const manifestJson = JSON.stringify(m, null, 2) + '\n';
     const total = m.bytes + Buffer.byteLength(manifestJson);
     if (total > maxGz) throw new SeedCapError(`seed is ${total} bytes gzipped > ${maxGz}`);
+    log(`seed: ${fmt(m.nodes)} nodes, ${fmt(m.rels)} relationships, ${enc.files.length} files, ${mb(total)} gzipped`);
 
     // Replace the seed files, leaving anything else in the directory alone.
     mkdirSync(out, { recursive: true });
@@ -302,10 +533,19 @@ export async function exportSeed(o: SeedOptions = {}): Promise<SeedReport> {
 
     let storeBytes = 0;
     if (sliceStore) {
-      await writeSliceStore(sliceStore, m, enc.files, log);
+      await writeSliceStore(sliceStore, m, enc.files, banner, log);
       storeBytes = dirBytes(sliceStore);
       log(`slice store ${sliceStore}: ${mb(storeBytes)}`);
       if (storeBytes > maxStore) throw new SeedCapError(`slice store is ${storeBytes} bytes > ${maxStore}`);
+      if (storySource) {
+        const check = openNative(sliceStore, { readOnly: true });
+        try {
+          const onStore = await storyWalk(check, story.intermediaries[0]);
+          if (!sameStory(storySource, onStore)) throw new SeedStoryError(`the story walks differently on ${sliceStore}: ${JSON.stringify(onStore)}`);
+        } finally {
+          await check.close();
+        }
+      }
     }
     const tSlice = performance.now();
     return {
@@ -316,10 +556,13 @@ export async function exportSeed(o: SeedOptions = {}): Promise<SeedReport> {
       labels: m.labels,
       relTypes: m.relTypes,
       cut: parts.cut,
-      top,
-      pinned,
-      stoppedAt,
+      counts: c,
+      story: sel.story,
+      top: sel.top,
+      stoppedAt: sel.stoppedAt,
+      banner,
       source: size,
+      storyCheck: storySource && storySlice ? { source: storySource, slice: storySlice } : null,
       out,
       sliceStore,
       storeBytes,
@@ -327,7 +570,8 @@ export async function exportSeed(o: SeedOptions = {}): Promise<SeedReport> {
         open: Math.round(tOpen - t0),
         select: Math.round(tSelect - tOpen),
         export: Math.round(tExport - tSelect),
-        slice: Math.round(tSlice - tExport),
+        catalog: Math.round(tCatalog - tExport),
+        slice: Math.round(tSlice - tCatalog),
       },
     };
   } finally {
@@ -336,34 +580,40 @@ export async function exportSeed(o: SeedOptions = {}): Promise<SeedReport> {
 }
 
 /**
- * Loads the seed into a fresh directory store with the same loader the browser uses, prepares it with
- * buildStore, checkpoints it, then runs scripts/clean-store.mjs on it.
+ * Loads the final seed (catalog included) into a fresh directory store with the browser's loader, adds the indexes
+ * a pulled store has (range, fulltext) and the ledger schema, checkpoints, then runs scripts/clean-store.mjs.
  */
-async function writeSliceStore(dir: string, m: SeedManifest, files: { path: string; data: Uint8Array }[], log: (s: string) => void) {
+async function writeSliceStore(
+  dir: string,
+  m: SeedManifest,
+  files: { path: string; data: Uint8Array }[],
+  banner: string,
+  log: (s: string) => void,
+) {
   const byPath = new Map(files.map((f) => [f.path, f.data]));
-  rmSync(dir, { recursive: true, force: true });
-  mkdirSync(dir, { recursive: true });
+  clearStoreDir(dir);
   const t0 = performance.now();
   const engine = openNative(dir, { readOnly: false, timeoutMs: 30 * 60 * 1000 });
   try {
-    await loadSeed(engine, m, async (p) => {
+    const { named } = await loadSeed(engine, m, async (p) => {
       const data = byPath.get(p);
       if (!data) throw new Error(`seed file ${p} is missing`);
       return JSON.parse(gunzipSync(data).toString('utf8')) as SeedFile;
     });
-    const t1 = performance.now();
-    await buildStore(engine);
-    log(`slice store loaded in ${((t1 - t0) / 1000).toFixed(1)} s, built in ${((performance.now() - t1) / 1000).toFixed(1)} s`);
+    await prepareSeeded(engine, { named, fulltext: FULLTEXT_DDL, ledgerSchema: ensureLedgerSchema });
+    log(`slice store loaded and indexed in ${secs(performance.now() - t0)}`);
   } finally {
     await engine.close(); // checkpoints the writer
   }
-  writeFileSync(join(dir, 'slice.json'), JSON.stringify({ format: m.format, nodes: m.nodes, rels: m.rels, source: m.source, slice: m.slice }, null, 2) + '\n');
+  writeFileSync(
+    join(dir, 'slice.json'),
+    JSON.stringify({ format: m.format, nodes: m.nodes, rels: m.rels, banner, source: m.source, slice: m.slice }, null, 2) + '\n',
+  );
   writeFileSync(join(dir, 'ATTRIBUTION.md'), attribution(m, 'This directory store'));
-  const clean = join(REPO, 'scripts', 'clean-store.mjs');
+  const clean = join(repoRoot(), 'scripts', 'clean-store.mjs');
   if (existsSync(clean)) {
     const r = spawnSync(process.execPath, [clean, dir], { encoding: 'utf8' });
     for (const line of `${r.stdout ?? ''}${r.stderr ?? ''}`.split('\n').filter(Boolean)) log(`  ${line}`);
     if (r.status !== 0) throw new Error(`clean-store failed on ${dir}`);
   }
 }
-

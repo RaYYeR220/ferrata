@@ -18,6 +18,13 @@ const tmp = () => {
 let engine: Engine;
 let ui: Awaited<ReturnType<typeof startUi>>;
 let web: string;
+/** port -> token, for raw(). */
+const servers = new Map<number, string>();
+const start = async (o: Parameters<typeof startUi>[0]) => {
+  const s = await startUi(o);
+  servers.set(s.port, s.token);
+  return s;
+};
 
 beforeAll(async () => {
   engine = await openFixture({ readOnly: true });
@@ -25,7 +32,7 @@ beforeAll(async () => {
   writeFileSync(join(web, 'index.html'), '<!doctype html><title>ferrata</title>');
   mkdirSync(join(web, 'assets'));
   writeFileSync(join(web, 'assets', 'app.js'), 'export {};');
-  ui = await startUi({ engine, port: 0, webDir: web });
+  ui = await start({ engine, port: 0, webDir: web });
 });
 afterAll(async () => {
   await ui.close();
@@ -33,12 +40,15 @@ afterAll(async () => {
   for (const d of dirs) rmSync(d, { recursive: true, force: true });
 });
 
-/** Raw request, so Host and Origin can be forged. */
+/** Raw request, so Host, Origin and the token can be forged. Sends the server's token unless `headers` sets one. */
 function raw(port: number, method: string, path: string, body?: unknown, headers: Record<string, string> = {}) {
+  const token = servers.get(port);
   return new Promise<{ status: number; type: string; text: string }>((resolve, reject) => {
     const data = body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body);
+    const all: Record<string, string> = { ...(data ? { 'content-type': 'application/json' } : {}), ...(token ? { 'x-ferrata-token': token } : {}), ...headers };
+    for (const [k, v] of Object.entries(all)) if (v === '') delete all[k];
     const req = request(
-      { host: '127.0.0.1', port, method, path, headers: { ...(data ? { 'content-type': 'application/json' } : {}), ...headers } },
+      { host: '127.0.0.1', port, method, path, headers: all },
       (res) => {
         let text = '';
         res.setEncoding('utf8');
@@ -54,13 +64,27 @@ function raw(port: number, method: string, path: string, body?: unknown, headers
 
 describe('ui server', () => {
   it('ui server refuses writes', async () => {
-    for (const cypher of ['CREATE (n:Entity {node_id: 9}) RETURN n', '  merge (n:X)', 'DROP INDEX ferrata_names', "LOAD CSV FROM 'file:///x' AS r RETURN r"]) {
+    for (const cypher of [
+      'CREATE (n:Entity {node_id: 9}) RETURN n',
+      '  merge (n:X)',
+      'DROP INDEX ferrata_names',
+      '/* c */ CREATE (n:X)',
+      'MATCH (n) CALL { WITH n CREATE (:X) } RETURN n',
+      'MATCH (n:Entity) WITH n LIMIT 1 SET n.x = 1',
+      'CALL db.create.setNodeVectorProperty',
+    ]) {
       const r = await raw(ui.port, 'POST', '/query', { cypher });
       expect(r.status, cypher).toBe(403);
-      expect(JSON.parse(r.text).error).toMatch(/read-only/);
+      expect(JSON.parse(r.text).error, cypher).toMatch(/read-only/);
+    }
+    // On the read-only handle too: LOAD CSV reads local files.
+    for (const cypher of ["LOAD CSV FROM 'file:///etc/passwd' AS r RETURN r", "MATCH (n) WITH n LIMIT 1 LOAD CSV FROM 'file:///c:/x' AS r RETURN r"]) {
+      const r = await raw(ui.port, 'POST', '/query', { cypher });
+      expect(r.status, cypher).toBe(403);
+      expect(JSON.parse(r.text).error).toMatch(/LOAD CSV/);
     }
     // Over HTTP the engine surfaces the refusal as an error with the status.
-    const err = await openHttp(ui.url).query('CREATE (:Entity)').catch((e) => e);
+    const err = await openHttp(ui.url, { token: ui.token }).query('CREATE (:Entity)').catch((e) => e);
     expect(err).toBeInstanceOf(HttpEngineError);
     expect(err.status).toBe(403);
   });
@@ -69,7 +93,20 @@ describe('ui server', () => {
     const meta = await fetchMeta(ui.url);
     const nodes = Number((await engine.query('MATCH (n) RETURN count(n) AS c')).rows[0]!.c);
     const rels = Number((await engine.query('MATCH ()-[r]->() RETURN count(r) AS c')).rows[0]!.c);
-    expect(meta).toEqual({ mode: 'full', nodes, rels, record: false });
+    expect(meta).toEqual({ mode: 'full', nodes, rels, record: false, banner: `full graph · ${nodes} nodes` });
+  });
+
+  it('wants its token on /query and /ledger, not on /meta', async () => {
+    for (const token of ['', 'wrong', ui.token.slice(1)]) {
+      const q = await raw(ui.port, 'POST', '/query', { cypher: 'RETURN 1 AS n' }, { 'x-ferrata-token': token });
+      expect(q.status, token).toBe(401);
+      expect((await raw(ui.port, 'POST', '/ledger/walk', {}, { 'x-ferrata-token': token })).status).toBe(401);
+    }
+    expect((await raw(ui.port, 'GET', '/meta', undefined, { 'x-ferrata-token': '' })).status).toBe(200);
+    const err = await openHttp(ui.url).query('RETURN 1 AS n').catch((e) => e);
+    expect(err).toBeInstanceOf(HttpEngineError);
+    expect(err.status).toBe(401);
+    expect(ui.token.length).toBeGreaterThanOrEqual(24);
   });
 
   it('answers reads with columns and rows, values as params', async () => {
@@ -86,7 +123,7 @@ describe('ui server', () => {
   });
 
   it('serves the cursor over the http engine', async () => {
-    const http = openHttp(ui.url);
+    const http = openHttp(ui.url, { token: ui.token });
     expect(http.kind).toBe('http');
     const cat = await loadCatalog(http);
     const c = new Cursor(http, cat ?? (await buildCatalog(engine)));
@@ -95,6 +132,14 @@ describe('ui server', () => {
     expect(f.hits.map((h) => h.nodeId)).toEqual([3001, 3002]);
     const p = await http.profile!('MATCH (e:Entity) RETURN count(e) AS c');
     expect(p.rows).toEqual([{ c: 10 }]);
+    // A whole walk passes the write guard: every statement the cursor sends is a read.
+    for (const step of [() => c.focus(3001), () => c.hop('intermediary_of', 'out'), () => c.look(), () => c.filter('jurisdiction', '=', 'BVI'), () => c.filter('status', '=', 'Shelf company'), () => c.hop('officer_of', 'in', 'Officer')]) {
+      const r = await step();
+      if (!r.ok) throw new Error(r.refusal.message);
+    }
+    const a = await c.answer({ return: [{ v: 'o2', key: 'name' }, { v: 'e1', agg: 'count', distinct: true }], orderBy: [{ item: 1, desc: true }, { item: 0 }] });
+    if (!a.ok) throw new Error(a.refusal.message);
+    expect(a.result.rows.length).toBeGreaterThan(0);
   });
 
   it('only answers loopback hosts and origins', async () => {
@@ -114,6 +159,8 @@ describe('ui server', () => {
     expect(index.status).toBe(200);
     expect(index.type).toMatch(/text\/html/);
     expect(index.text).toContain('<title>ferrata</title>');
+    // The page carries the token, where the http engine finds it.
+    expect(index.text).toContain(`<meta name="ferrata-token" content="${ui.token}">`);
     expect((await raw(ui.port, 'GET', '/app')).text).toContain('<title>ferrata</title>');
     const js = await raw(ui.port, 'GET', '/assets/app.js');
     expect(js.type).toMatch(/javascript/);
@@ -122,7 +169,7 @@ describe('ui server', () => {
   });
 
   it('says so when the web app is not built', async () => {
-    const bare = await startUi({ engine, port: 0, webDir: join(tmp(), 'no-dist') });
+    const bare = await start({ engine, port: 0, webDir: join(tmp(), 'no-dist') });
     try {
       const r = await raw(bare.port, 'GET', '/');
       expect(r.status).toBe(200);
@@ -138,7 +185,8 @@ describe('ui server --record', () => {
   it('records and confirms walks, and still refuses writes on /query', async () => {
     const w = await openFixture();
     await writeCatalog(w, await buildCatalog(w));
-    const rec = await startUi({ engine: w, record: true, port: 0, webDir: join(tmp(), 'none'), embed: async () => new Float32Array(384).fill(0.05) });
+    const rec = await start({ engine: w, record: true, port: 0, webDir: join(tmp(), 'none'), embed: async () => new Float32Array(384).fill(0.05) });
+    const auth = { token: rec.token };
     try {
       expect((await fetchMeta(rec.url)).record).toBe(true);
       for (const cypher of ['MATCH (n:Entity) DETACH DELETE n', 'MATCH (n:Entity) SET n.x = 1 RETURN n', 'CREATE (:X)']) {
@@ -149,12 +197,12 @@ describe('ui server --record', () => {
         steps: [{ i: 0, op: 'focus', args: { nodeId: 3001 }, ok: true, frontier: 1, menuSize: 3, sawNodeIds: [3001], ms: 1 }],
         pattern: { anchor: { v: 'i0', label: 'Intermediary', filters: [], nodeId: 3001 }, hops: [] },
         answerNodeIds: [3001],
-      });
+      }, auth);
       expect(walkId).toMatch(/^w_/);
       expect(routeId).toMatch(/^r_/);
       const saw = await w.query('MATCH (w:Walk {id: $id})-[:STEP]->(:Step)-[:SAW]->(n) RETURN w.method AS m, n.node_id AS id', { id: walkId });
       expect(saw.rows).toEqual([{ m: 'human', id: 3001 }]);
-      expect(await confirmWalkAt(rec.url, walkId)).toEqual({ walkId, confirmed: true });
+      expect(await confirmWalkAt(rec.url, walkId, auth)).toEqual({ walkId, confirmed: true });
       expect((await w.query('MATCH (r:Route) RETURN r.wins AS wins')).rows).toEqual([{ wins: 1 }]);
       const missing = await raw(rec.port, 'POST', '/ledger/confirm/w_nope');
       expect(missing.status).toBe(404);

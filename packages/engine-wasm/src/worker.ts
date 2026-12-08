@@ -2,9 +2,9 @@
 // Runs as a dedicated Worker (index.ts spawns it); the same functions run under Node in tests.
 import init, { RelateDb } from '@relate/relate-wasm';
 import { isWasmTrap } from '@relate/relate-wasm/trap.js';
-import { buildStore, type Engine, type QueryResult, type Row } from '@ferrata/core';
-import { isWriteStatement } from './guard';
-import { loadSeed, manifestUrl, parseSeedBytes, type SeedFile, type SeedManifest } from './seed';
+import { buildCatalog, ensureLedgerSchema, loadCatalog, writeCatalog, type Engine, type QueryResult, type Row } from '@ferrata/core';
+import { writeRefusal } from './guard';
+import { createNameIndexes, loadSeed, manifestUrl, parseSeedBytes, prepareSeeded, type BootProgress, type SeedFile, type SeedManifest } from './seed';
 
 interface Envelope {
   columns?: string[];
@@ -36,7 +36,8 @@ function run(db: RelateDb, cypher: string, params?: Record<string, unknown>): En
  */
 export function relateEngine(db: RelateDb, readOnly: boolean): Engine {
   const guard = (cypher: string) => {
-    if (readOnly && isWriteStatement(cypher)) throw new Error('write refused: the browser engine is read-only');
+    const why = readOnly ? writeRefusal(cypher) : null;
+    if (why) throw new Error(`refused: ${why}`);
   };
   return {
     kind: 'wasm',
@@ -63,7 +64,13 @@ export interface BootOptions {
   seedUrl: string;
   /** Reads a seed file; defaults to fetch. */
   readBytes?: (url: string) => Promise<Uint8Array>;
-  onProgress?: (loaded: number, total: number) => void;
+  onProgress?: (p: BootProgress) => void;
+  batch?: number;
+  /**
+   * Leave the name indexes (~0.4 s each in the browser) to `afterReady`, so the page is usable sooner: the cursor
+   * resolves names in process, and a name filter scans its label until they exist.
+   */
+  deferNameIndexes?: boolean;
 }
 
 export interface BootInfo {
@@ -71,8 +78,17 @@ export interface BootInfo {
   rels: number;
   /** Totals of the store the slice came from. */
   source: { nodes: number; rels: number } | null;
+  /** What the page shows about the data, e.g. "browser slice · story-centred N of 1,969,309 nodes". */
+  banner: string | null;
+  /** 'seed': the catalog came with the seed; 'built': the seed had none, so it was built here (slow). */
+  catalog: 'seed' | 'built';
+  /** Manifest and files fetched and parsed, nodes and relationships created. */
   loadMs: number;
-  buildMs: number;
+  /** Range indexes and ledger schema. */
+  indexMs: number;
+  catalogMs: number;
+  /** 'deferred': built by afterReady, after the page heard 'ready'. */
+  nameIndexes: 'built' | 'deferred';
 }
 
 async function fetchBytes(url: string): Promise<Uint8Array> {
@@ -82,30 +98,60 @@ async function fetchBytes(url: string): Promise<Uint8Array> {
 }
 
 /**
- * Loads the seed into a fresh in-memory store and prepares it as `ferrata build` prepares a pulled one
- * (fulltext and range indexes, catalog, ledger schema). Returns the read-only engine the page queries.
+ * Loads the seed into a fresh in-memory store, then adds only what the cursor needs that the seed does not carry:
+ * node_id and name range indexes, and the ledger schema when the seed has routes. The catalog comes with the seed (computed natively by
+ * `ferrata seed`); a seed without one gets it built here, which on the full slice costs ~11 s. No fulltext index:
+ * the cursor resolves names in process. Returns the read-only engine the page queries.
  * The WASM module must already be initialised.
  */
-export async function bootSeed(o: BootOptions): Promise<{ engine: Engine; info: BootInfo }> {
+export async function bootSeed(o: BootOptions): Promise<{ engine: Engine; info: BootInfo; afterReady: () => Promise<void> }> {
   const read = o.readBytes ?? fetchBytes;
   const mUrl = manifestUrl(o.seedUrl);
+  const t0 = performance.now();
+  o.onProgress?.({ phase: 'manifest', loaded: 0, total: 1 });
   const manifest = (await parseSeedBytes(await read(mUrl))) as SeedManifest;
   const db = new RelateDb();
   try {
     const writer = relateEngine(db, false);
-    const t0 = performance.now();
-    const { nodes, rels } = await loadSeed(
+    const { nodes, rels, named } = await loadSeed(
       writer,
       manifest,
       async (path) => (await parseSeedBytes(await read(new URL(path, mUrl).href))) as SeedFile,
-      { onProgress: o.onProgress },
+      { onProgress: o.onProgress, batch: o.batch },
     );
     const t1 = performance.now();
-    await buildStore(writer);
+    o.onProgress?.({ phase: 'indexes', loaded: 0, total: 1 });
+    // The page never writes the ledger; route recall needs the vector index only when there are routes.
+    await prepareSeeded(writer, {
+      named,
+      nameIndexes: !o.deferNameIndexes,
+      ...(manifest.labels.Route ? { ledgerSchema: ensureLedgerSchema } : {}),
+    });
     const t2 = performance.now();
+    o.onProgress?.({ phase: 'catalog', loaded: 0, total: 1 });
+    let catalog: BootInfo['catalog'] = 'seed';
+    if (!(await loadCatalog(writer))) {
+      await writeCatalog(writer, await buildCatalog(writer));
+      catalog = 'built';
+    }
+    const t3 = performance.now();
+    o.onProgress?.({ phase: 'ready', loaded: 1, total: 1 });
     return {
       engine: relateEngine(db, true),
-      info: { nodes, rels, source: manifest.source ?? null, loadMs: Math.round(t1 - t0), buildMs: Math.round(t2 - t1) },
+      afterReady: async () => {
+        if (o.deferNameIndexes) await createNameIndexes(writer, named);
+      },
+      info: {
+        nodes,
+        rels,
+        source: manifest.source ?? null,
+        banner: manifest.banner ?? null,
+        catalog,
+        loadMs: Math.round(t1 - t0),
+        indexMs: Math.round(t2 - t1),
+        catalogMs: Math.round(t3 - t2),
+        nameIndexes: o.deferNameIndexes ? 'deferred' : 'built',
+      },
     };
   } catch (e) {
     db.free();
@@ -120,7 +166,7 @@ export type ToWorker =
   | { type: 'query'; id: number; cypher: string; params?: Record<string, unknown>; profile?: boolean };
 
 export type FromWorker =
-  | { type: 'progress'; loaded: number; total: number }
+  | ({ type: 'progress' } & BootProgress)
   | { type: 'ready'; info: BootInfo }
   | { type: 'failed'; error: string }
   | { type: 'result'; id: number; columns: string[]; rows: Row[]; dbHits?: number; ms?: number }
@@ -142,20 +188,24 @@ export function createHost(post: (m: FromWorker) => void, deps: HostDeps = {}): 
     if (m.type === 'open') {
       try {
         await (deps.initWasm ?? ((u?: string) => init(u ? { module_or_path: u } : undefined)))(m.wasmUrl);
-        let last = 0;
+        let last = { phase: '', loaded: 0 };
         const booted = await bootSeed({
           seedUrl: m.seedUrl,
           readBytes: deps.readBytes,
-          onProgress: (loaded, total) => {
-            // At most ~100 progress messages per load.
-            if (loaded - last >= total / 100 || loaded === total) {
-              last = loaded;
-              post({ type: 'progress', loaded, total });
+          deferNameIndexes: true,
+          onProgress: (p) => {
+            // Every phase change, and at most ~100 messages within a phase.
+            if (p.phase !== last.phase || p.loaded - last.loaded >= p.total / 100 || p.loaded === p.total) {
+              last = { phase: p.phase, loaded: p.loaded };
+              post({ type: 'progress', ...p });
             }
           },
         });
         engine = booted.engine;
         post({ type: 'ready', info: booted.info });
+        // Before any query is handled: the first one waits for these, not the progress bar. They only speed up
+        // name filters, so a failure here leaves a working engine.
+        await booted.afterReady().catch(() => undefined);
       } catch (e) {
         post({ type: 'failed', error: message(e) });
       }
@@ -191,6 +241,13 @@ if (typeof WorkerGlobalScope !== 'undefined' && globalThis instanceof (WorkerGlo
   // Messages are handled one at a time, in order: execute() is synchronous, and boot finishes before any query.
   let chain = Promise.resolve();
   scope.onmessage = (ev) => {
-    chain = chain.then(() => handle(ev.data));
+    // handle() reports its own errors; the catch keeps one unexpected throw from stalling every later message.
+    chain = chain
+      .then(() => handle(ev.data))
+      .catch((e) => {
+        const id = (ev.data as { id?: number }).id;
+        if (ev.data.type === 'query' && id !== undefined) scope.postMessage({ type: 'error', id, error: message(e), trap: false });
+        else scope.postMessage({ type: 'failed', error: message(e) });
+      });
   };
 }

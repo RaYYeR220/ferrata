@@ -24,8 +24,10 @@ try {
   console.error(`ui: ${e instanceof Error ? e.message : e}`);
   process.exit(1);
 }
-const { mode, nodes, rels, record } = ui.meta;
-console.log(`ferrata ui: ${ui.url}  (${mode}: ${nodes} nodes, ${rels} relationships${record ? ', recording' : ''}; ready in ${((performance.now() - t0) / 1000).toFixed(1)} s)`);
+const { banner, rels, record } = ui.meta;
+console.log(`ferrata ui: ${ui.url}  (${banner}, ${rels} relationships${record ? ', recording' : ''}; ready in ${((performance.now() - t0) / 1000).toFixed(1)} s)`);
+// The page it serves carries the token; other clients send it as the x-ferrata-token header on /query and /ledger/*.
+console.log(`token: ${ui.token}`);
 const stop = async () => {
   await ui.close();
   process.exit(0);

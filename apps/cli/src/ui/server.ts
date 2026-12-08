@@ -2,21 +2,24 @@
 // The page runs the cursor; this server only runs the statements it compiles, on a read-only handle,
 // and (with --record) writes walks to the ledger through core's recordWalk/confirmWalk.
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { extname, join, resolve, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { confirmWalk, embed, ensureLedgerSchema, EXCLUDED_LABELS, loadCatalog, recordWalk, type Engine, type WalkRecord } from '@ferrata/core';
 import { openNative } from '@ferrata/engine-native';
-import { isWriteStatement, WRITE_CLASS } from '@ferrata/engine-wasm';
+import { writeRefusal } from '@ferrata/engine-wasm';
+import { repoRoot } from './repo';
 
 export const DEFAULT_UI_PORT = 4747;
+/** The header /query and /ledger/* need; the server puts its value in the page as <meta name="ferrata-token">. */
+export const TOKEN_HEADER = 'x-ferrata-token';
 /** Per-statement bound on the store the server opens itself. */
 const STATEMENT_TIMEOUT_MS = 15_000;
 const MAX_BODY = 4_000_000;
 const MAX_CYPHER = 100_000;
 
 export interface UiOptions {
-  /** The store directory; ignored when `engine` is given. Default stores/offshoreleaks. */
+  /** The store directory; ignored when `engine` is given. Default <repo>/stores/offshoreleaks. */
   store?: string;
   /** An engine the caller opened (tests). */
   engine?: Engine;
@@ -24,10 +27,12 @@ export interface UiOptions {
   record?: boolean;
   /** 0 picks a free port. Default 4747. */
   port?: number;
-  /** The built web app. Default apps/web/dist. */
+  /** The built web app. Default <repo>/apps/web/dist. */
   webDir?: string;
   /** Reported by /meta. Default: 'slice' when the store has the slice.json `ferrata seed` writes, else 'full'. */
   mode?: 'full' | 'slice';
+  /** The per-process token /query and /ledger/* require (header x-ferrata-token). Default: 24 random bytes. */
+  token?: string;
   /** Goal embedding for recorded routes. Default core's local model. */
   embed?: (text: string) => Promise<Float32Array>;
   log?: (msg: string) => void;
@@ -36,7 +41,9 @@ export interface UiOptions {
 export interface UiServer {
   url: string;
   port: number;
-  meta: { mode: 'full' | 'slice'; nodes: number; rels: number; record: boolean };
+  /** Print it at startup: a script that is not the served page needs it for /query. */
+  token: string;
+  meta: { mode: 'full' | 'slice'; nodes: number; rels: number; record: boolean; banner: string };
   close(): Promise<void>;
 }
 
@@ -101,10 +108,30 @@ async function readJson(req: IncomingMessage): Promise<unknown> {
 
 const isObject = (v: unknown): v is Record<string, unknown> => v !== null && typeof v === 'object' && !Array.isArray(v);
 
-function defaultWebDir(): string {
-  const here = (p: string) => fileURLToPath(new URL(p, import.meta.url));
-  const candidates = [here('../../../web/dist/'), here('../../web/dist/'), join(process.cwd(), 'apps', 'web', 'dist')];
-  return candidates.find((d) => existsSync(join(d, 'index.html'))) ?? candidates[0]!;
+const defaultWebDir = () => join(repoRoot(), 'apps', 'web', 'dist');
+
+/** The slice's own description, from the slice.json `ferrata seed` writes into the store it builds. */
+function sliceInfo(store: string): { banner?: string } | null {
+  try {
+    return JSON.parse(readFileSync(join(store, 'slice.json'), 'utf8')) as { banner?: string };
+  } catch {
+    return null;
+  }
+}
+
+function sameToken(given: unknown, token: string): boolean {
+  if (typeof given !== 'string') return false;
+  const a = Buffer.from(given);
+  const b = Buffer.from(token);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
+const escapeAttr = (s: string) => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;');
+
+/** The page with the token in a <meta>, where the http engine reads it. */
+function withToken(html: string, token: string): string {
+  const meta = `<meta name="ferrata-token" content="${escapeAttr(token)}">`;
+  return /<head[^>]*>/i.test(html) ? html.replace(/<head[^>]*>/i, (h) => `${h}${meta}`) : meta + html;
 }
 
 const count = async (engine: Engine, cypher: string) => Number((await engine.query(cypher)).rows[0]?.c ?? 0);
@@ -156,15 +183,19 @@ function walkFrom(body: unknown): WalkRecord {
 export async function startUi(o: UiOptions = {}): Promise<UiServer> {
   const log = o.log ?? ((m: string) => process.stderr.write(`ferrata ui: ${m}\n`));
   const record = o.record ?? false;
-  const store = o.store ?? 'stores/offshoreleaks';
+  const store = o.store ?? join(repoRoot(), 'stores', 'offshoreleaks');
+  const token = o.token ?? randomBytes(24).toString('base64url');
   const owned = !o.engine;
   const engine = o.engine ?? openNative(store, { readOnly: !record, timeoutMs: STATEMENT_TIMEOUT_MS });
   if (record) {
     if (engine.readOnly) throw new Error('--record needs a writable store; this one is open read-only');
     await ensureLedgerSchema(engine);
   }
-  const mode = o.mode ?? (!o.engine && existsSync(join(store, 'slice.json')) ? 'slice' : 'full');
-  const meta = { mode, ...(await dataSize(engine)), record };
+  const slice = o.engine ? null : sliceInfo(store);
+  const mode = o.mode ?? (slice ? 'slice' : 'full');
+  const size = await dataSize(engine);
+  const banner = mode === 'slice' && slice?.banner ? slice.banner : `${mode === 'slice' ? 'slice' : 'full graph'} · ${size.nodes.toLocaleString('en-US')} nodes`;
+  const meta = { mode, ...size, record, banner };
   const webDir = resolve(o.webDir ?? defaultWebDir());
   const embedGoal = o.embed ?? embed;
   let warnedEmbed = false;
@@ -175,10 +206,9 @@ export async function startUi(o: UiOptions = {}): Promise<UiServer> {
     if (body.cypher.length > MAX_CYPHER) throw new HttpError(413, 'statement too long');
     if (body.params !== undefined && !isObject(body.params)) throw new HttpError(400, 'params must be an object');
     const cypher = body.cypher;
-    // The handle is read-only already; the regex is a second wall, and the only one while recording.
-    if (WRITE_CLASS.test(cypher) || (!engine.readOnly && isWriteStatement(cypher))) {
-      return send(res, 403, { error: 'write statements are refused: this endpoint is read-only' });
-    }
+    // In every mode: a read-only handle still reads files with LOAD CSV, and a recording one writes.
+    const refusal = writeRefusal(cypher);
+    if (refusal) return send(res, 403, { error: refusal });
     const params = body.params as Record<string, unknown> | undefined;
     try {
       if (body.profile === true && engine.profile) {
@@ -235,7 +265,12 @@ export async function startUi(o: UiOptions = {}): Promise<UiServer> {
       file = join(webDir, 'index.html');
     }
     const type = TYPES[extname(file).toLowerCase()] ?? 'application/octet-stream';
-    res.writeHead(200, { 'content-type': type, 'cache-control': file.endsWith('index.html') ? 'no-cache' : 'public, max-age=300' });
+    if (extname(file).toLowerCase() === '.html') {
+      res.writeHead(200, { 'content-type': type, 'cache-control': 'no-store' });
+      res.end(withToken(readFileSync(file, 'utf8'), token));
+      return;
+    }
+    res.writeHead(200, { 'content-type': type, 'cache-control': 'public, max-age=300' });
     res.end(readFileSync(file));
   };
 
@@ -254,6 +289,9 @@ export async function startUi(o: UiOptions = {}): Promise<UiServer> {
     }
     const m = req.method ?? 'GET';
     if (pathname === '/meta') return m === 'GET' ? send(res, 200, meta) : send(res, 405, { error: 'method not allowed' });
+    if ((pathname === '/query' || pathname.startsWith('/ledger/')) && !sameToken(req.headers[TOKEN_HEADER], token)) {
+      return send(res, 401, { error: `missing or wrong ${TOKEN_HEADER} header; the page ferrata ui serves carries it` });
+    }
     if (pathname === '/query') return m === 'POST' ? query(req, res) : send(res, 405, { error: 'method not allowed' });
     if (pathname.startsWith('/ledger/')) {
       if (m !== 'POST') return send(res, 405, { error: 'method not allowed' });
@@ -288,6 +326,7 @@ export async function startUi(o: UiOptions = {}): Promise<UiServer> {
   return {
     url: `http://127.0.0.1:${port}`,
     port,
+    token,
     meta,
     close: async () => {
       http.closeAllConnections?.();

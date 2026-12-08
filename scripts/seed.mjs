@@ -12,7 +12,7 @@ process.env.RELATE_TELEMETRY = '0';
 const { values } = parseArgs({
   options: { store: { type: 'string' }, out: { type: 'string' }, slice: { type: 'string' }, top: { type: 'string' } },
 });
-const { exportSeed, SeedCapError } = await tsImport('../apps/cli/src/commands/seed.ts', {
+const { exportSeed, SeedCapError, SeedStoryError } = await tsImport('../apps/cli/src/commands/seed.ts', {
   parentURL: import.meta.url,
   tsconfig: fileURLToPath(new URL('../tsconfig.base.json', import.meta.url)),
 });
@@ -24,8 +24,9 @@ try {
     sliceStore: values.slice,
     top: values.top === undefined ? undefined : Number(values.top),
   });
-  console.log(JSON.stringify({ ...r, top: `${r.top.length} intermediaries, degree ${r.top[0]?.degree}..${r.top.at(-1)?.degree}` }, null, 2));
+  console.log(JSON.stringify(r, null, 2));
 } catch (e) {
-  console.error(`seed: ${e instanceof SeedCapError ? `cap exceeded: ${e.message}` : e instanceof Error ? e.stack : e}`);
+  const known = e instanceof SeedCapError ? `cap exceeded: ${e.message}` : e instanceof SeedStoryError ? `story check failed: ${e.message}` : null;
+  console.error(`seed: ${known ?? (e instanceof Error ? e.stack : e)}`);
   process.exit(1);
 }

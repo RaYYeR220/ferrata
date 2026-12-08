@@ -6,10 +6,10 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { gzipSync } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { initSync } from '@relate/relate-wasm';
-import { buildCatalog, Cursor, loadCatalog, recordWalk, type Engine } from '@ferrata/core';
+import { buildCatalog, Cursor, loadCatalog, recordWalk, writeCatalog, type Engine } from '@ferrata/core';
 import { openFixture } from '../../core/test/fixture/open';
 import { bootSeed, createHost, type FromWorker } from '../src/worker';
-import { encodeSeed, exportSeedParts, openWasm, QueryTimeoutError, type SeedManifest, type WorkerLike } from '../src/index';
+import { encodeSeed, exportSeedParts, openWasm, QueryTimeoutError, type BootProgress, type SeedManifest, type WorkerLike } from '../src/index';
 
 const require = createRequire(import.meta.url);
 const dirs: string[] = [];
@@ -66,13 +66,16 @@ const canonicalCount = async (engine: Engine) => {
 
 describe('wasm engine', () => {
   it('wasm engine loads seed and finds namesakes', async () => {
-    const progress: number[] = [];
-    const { engine, info } = await bootSeed({ seedUrl, readBytes, onProgress: (n) => progress.push(n) });
+    const progress: BootProgress[] = [];
+    const { engine, info } = await bootSeed({ seedUrl, readBytes, onProgress: (p) => progress.push(p) });
     expect(engine.kind).toBe('wasm');
     expect(engine.readOnly).toBe(true);
-    expect(info).toMatchObject({ nodes: manifest.nodes, rels: manifest.rels });
+    // A seed without a catalog gets one built in the worker.
+    expect(info).toMatchObject({ nodes: manifest.nodes, rels: manifest.rels, catalog: 'built' });
     expect(manifest.nodes).toBe(Number((await fixture.query('MATCH (n) RETURN count(n) AS c')).rows[0]!.c));
-    expect(progress.at(-1)).toBe(manifest.nodes + manifest.rels);
+    expect([...new Set(progress.map((p) => p.phase))]).toEqual(['manifest', 'nodes', 'rels', 'indexes', 'catalog', 'ready']);
+    expect(progress.filter((p) => p.phase === 'nodes').at(-1)).toEqual({ phase: 'nodes', loaded: manifest.nodes, total: manifest.nodes });
+    expect(progress.filter((p) => p.phase === 'rels').at(-1)).toEqual({ phase: 'rels', loaded: manifest.rels, total: manifest.rels });
 
     const cat = await loadCatalog(engine);
     expect(cat?.labels).toEqual((await buildCatalog(fixture)).labels);
@@ -97,6 +100,10 @@ describe('wasm engine', () => {
     const { engine } = await bootSeed({ seedUrl, readBytes });
     await expect(engine.query('CREATE (:Entity {node_id: 1})')).rejects.toThrow(/read-only/);
     await expect(engine.query("MATCH (n:Entity) WHERE n.name = 'x' DETACH DELETE n")).rejects.toThrow(/read-only/);
+    await expect(engine.query('/* c */ CREATE (:Entity)')).rejects.toThrow(/read-only/);
+    await expect(engine.query('CALL { CREATE (:Entity) } RETURN 1')).rejects.toThrow(/read-only/);
+    await expect(engine.query("LOAD CSV FROM 'file:///etc/passwd' AS r RETURN r")).rejects.toThrow(/LOAD CSV/);
+    await expect(engine.query('CALL db.create.setNodeVectorProperty')).rejects.toThrow(/read-only/);
     // A write keyword inside a string literal is only a value.
     expect((await engine.query('MATCH (n:Entity) WHERE n.name = $n RETURN count(n) AS c', { n: 'CREATE' })).rows).toEqual([{ c: 0 }]);
     await engine.close();
@@ -165,6 +172,38 @@ describe('wasm engine', () => {
     await e.close();
   });
 
+  it('a seed with its catalog boots without building one', async () => {
+    const e = await openFixture();
+    const cat = await buildCatalog(e);
+    await writeCatalog(e, cat);
+    const data = await exportSeedParts(e, await wholeFixture(e));
+    const catalog = await exportSeedParts(e, new Map(), { catalog: true });
+    expect(catalog.nodes.map((n) => n.label).sort()).toEqual(['FLabel', 'FProp', 'FRelType', 'FerrataCatalog']);
+    const { url, manifest: m } = writeSeed({ nodes: [...data.nodes, ...catalog.nodes], rels: [...data.rels, ...catalog.rels], cut: 0 });
+    expect(m.catalog).toBe(true);
+    const { engine, info } = await bootSeed({ seedUrl: url, readBytes });
+    expect(info.catalog).toBe('seed');
+    expect(await loadCatalog(engine)).toEqual(cat);
+    // The children came along: one FLabel per label, under the catalog node.
+    expect((await engine.query('MATCH (:FerrataCatalog)-[:HAS]->(l:FLabel) RETURN count(l) AS c')).rows).toEqual([{ c: cat.labels.length }]);
+    // Range indexes, no fulltext index.
+    const idx = (await engine.query('SHOW INDEXES YIELD name, type RETURN name, type')).rows;
+    expect(idx.some((r) => r.name === 'ferrata_entity_node_id')).toBe(true);
+    expect(idx.some((r) => r.name === 'ferrata_entity_name')).toBe(true);
+    expect(idx.some((r) => r.type === 'FULLTEXT')).toBe(false);
+    // The worker leaves the name indexes until after 'ready'.
+    const later = await bootSeed({ seedUrl: url, readBytes, deferNameIndexes: true });
+    const names = async () => (await later.engine.query('SHOW INDEXES YIELD name RETURN name')).rows.filter((r) => /_name$/.test(String(r.name))).length;
+    expect(later.info.nameIndexes).toBe('deferred');
+    expect(await names()).toBe(0);
+    await later.afterReady();
+    expect(await names()).toBeGreaterThan(0);
+    await later.engine.close();
+    expect(await canonicalCount(engine)).toBe(3);
+    await engine.close();
+    await e.close();
+  });
+
   it('worker host answers queries and reports errors', async () => {
     const out: FromWorker[] = [];
     const host = createHost((m) => out.push(m), { initWasm: async () => undefined, readBytes });
@@ -183,7 +222,7 @@ describe('wasm engine', () => {
 });
 
 /** A worker that boots at once and answers queries through `answer` (or never, when it returns undefined). */
-function fakeWorkers(answer: (gen: number, cypher: string) => FromWorker | undefined) {
+function fakeWorkers(answer: (gen: number, cypher: string) => FromWorker | undefined, boots: (gen: number) => boolean = () => true) {
   const made: { terminated: boolean }[] = [];
   const spawn = (): WorkerLike => {
     const gen = made.length;
@@ -198,7 +237,9 @@ function fakeWorkers(answer: (gen: number, cypher: string) => FromWorker | undef
       postMessage: (m) => {
         setTimeout(() => {
           if (state.terminated) return;
-          if (m.type === 'open') w.onmessage?.({ data: { type: 'ready', info: { nodes: 1, rels: 0, source: null, loadMs: 0, buildMs: 0 } } });
+          if (m.type === 'open') {
+            if (boots(gen)) w.onmessage?.({ data: { type: 'ready', info: { nodes: 1, rels: 0, source: null, banner: null, catalog: 'seed', loadMs: 0, indexMs: 0, catalogMs: 0, nameIndexes: 'built' } } });
+          }
           else if (m.type === 'query') {
             const r = answer(gen, m.cypher);
             if (r) w.onmessage?.({ data: { ...r, id: m.id } as FromWorker });
@@ -221,6 +262,23 @@ describe('wasm watchdog', () => {
     expect(made[0]!.terminated).toBe(true);
     expect(await engine.query('RETURN 1 AS n')).toEqual({ columns: ['n'], rows: [{ n: 1 }] });
     expect(made).toHaveLength(2);
+    await engine.close();
+  });
+
+  it('gives up on a boot that overruns, and retries a replacement once', async () => {
+    // First open never boots: openWasm rejects after the boot timeout.
+    const stuck = fakeWorkers(() => undefined, () => false);
+    await expect(openWasm({ seedUrl: 'file:///seed/', spawn: stuck.spawn, bootTimeoutMs: 30 })).rejects.toThrow(/did not load the seed/);
+    expect(stuck.made[0]!.terminated).toBe(true);
+    // Worker 0 boots and hangs on its query; replacement 1 never boots; the retry, 2, serves.
+    const { spawn, made } = fakeWorkers(
+      (gen) => (gen === 0 ? undefined : { type: 'result', id: 0, columns: ['n'], rows: [{ n: gen }] }),
+      (gen) => gen !== 1,
+    );
+    const engine = await openWasm({ seedUrl: 'file:///seed/', spawn, timeoutMs: 30, bootTimeoutMs: 30 });
+    await expect(engine.query('RETURN 1 AS n')).rejects.toBeInstanceOf(QueryTimeoutError);
+    expect((await engine.query('RETURN 1 AS n')).rows).toEqual([{ n: 2 }]);
+    expect(made.map((m) => m.terminated)).toEqual([true, true, false]);
     await engine.close();
   });
 
