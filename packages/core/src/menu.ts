@@ -1,6 +1,6 @@
 import { propOf, type Catalog, type PropInfo, type PropKind } from './catalog';
-import { compile, frontierCypher } from './compile';
-import type { Engine, Row } from './engine';
+import { compile, frontierCypher, stagedExact, stagedFrontierCypher } from './compile';
+import { isTimeoutError, isValueLimitError, type Engine, type Row } from './engine';
 import { nameTokens, type NameIndex } from './name-index';
 import { lastVar, type NodeVar, type Pattern, type Scalar } from './pattern';
 
@@ -56,6 +56,8 @@ export interface MenuOptions {
   sizeCap: number;
   /** A built name index: ranks an unfiltered label's samples by the goal's words. */
   names?: NameIndex;
+  /** The walk this one extends was read hop by hop (its paths multiply): read this one so too. */
+  staged?: boolean;
 }
 
 /**
@@ -67,11 +69,15 @@ export const DEGREE_SAMPLE = 2_000;
 /** A capped count of a 100k+ hop frontier cost ~0.9 s on the full store, 20k ~0.26 s. */
 export const SIZE_CAP = 20_000;
 
-/** `menu` is what the agent sees (fitted to maxChars); `hops` is the full list steps are checked against. */
+/**
+ * `menu` is what the agent sees (fitted to maxChars); `hops` is the full list steps are checked against.
+ * `staged`: the walk's paths multiply, so its frontier is read hop by hop (`frontierBase(p, true)`).
+ */
 export interface BuiltMenu {
   menu: Menu;
   hops: HopOption[];
   size: number;
+  staged?: true;
 }
 
 export const MAX_PROPS = 12;
@@ -113,10 +119,27 @@ export function isWholeLabel(p: Pattern): boolean {
   return p.hops.length === 0 && p.anchor.filters.length === 0 && p.anchor.nodeId === undefined;
 }
 
-/** The compiled MATCH/WHERE of the pattern without its RETURN, plus its params (named p0, p1, ...). */
-export function frontierBase(p: Pattern): { base: string; params: Record<string, unknown> } {
-  const { cypher, params } = frontierCypher(p);
+/**
+ * The compiled MATCH/WHERE of the pattern without its RETURN, plus its params (named p0, p1, ...).
+ * `staged`: the same frontier deduplicated hop by hop (`stagedFrontierCypher`, for a walk whose paths
+ * multiply); then only the last node and the last hop's relationship are bound, and the text ends in a WHERE.
+ */
+export function frontierBase(p: Pattern, staged = false): { base: string; params: Record<string, unknown> } {
+  const { cypher, params } = staged ? stagedFrontierCypher(p) : frontierCypher(p);
   return { base: cypher.slice(0, cypher.lastIndexOf('\nRETURN ')), params };
+}
+
+/**
+ * Multi-hop walks: the menu's first pass reads at most this many paths. Fewer distinct frontier nodes than
+ * the sample in them, with paths left over, means the paths multiply (hubs): the frontier is then built hop
+ * by hop. 50,000 paths take ~0.4-0.5 s on the full store (Relate's LIMIT reads its rows in full).
+ */
+export const PATH_ROWS = 50_000;
+
+/** More than `n` rows match the MATCH/WHERE `base` (reads at most n + 1 of them, no DISTINCT). */
+export async function morePaths(engine: Engine, base: string, params: Record<string, unknown>, n: number): Promise<boolean> {
+  const r = await engine.query(`${base}\nWITH 1 AS x LIMIT ${n + 1}\nRETURN count(*) AS c`, params);
+  return num(r.rows[0]?.c ?? 0) > n;
 }
 
 /**
@@ -130,8 +153,9 @@ export function frontierScope(
   cond?: string,
   limit?: number,
   hint = '',
+  staged = false,
 ): { text: string; params: Record<string, unknown> } {
-  const { base: plain, params } = frontierBase(p);
+  const { base: plain, params } = frontierBase(p, staged);
   const base = withHint(plain, hint);
   const where = !cond ? base : base.includes('\nWHERE ') ? `${base} AND (${cond})` : `${base}\nWHERE ${cond}`;
   return { text: `${where}\nWITH ${p.hops.length ? 'DISTINCT ' : ''}${v} AS x${limit ? ` LIMIT ${limit}` : ''}`, params };
@@ -319,11 +343,8 @@ export function catalogSize(cat: Catalog, p: Pattern): number | undefined {
  */
 async function filteredMenu(engine: Engine, cat: Catalog, p: Pattern, o: MenuOptions): Promise<BuiltMenu> {
   const at = lastVar(p);
-  const { base: plain, params } = frontierBase(p);
-  const hint = scanHint(cat, p, o.sampleAbove);
-  const base = withHint(plain, hint);
+  const multi = p.hops.length >= 2;
   const distinct = p.hops.length ? 'DISTINCT ' : '';
-  const sample = `${base}\nWITH ${distinct}${at.v} AS n LIMIT ${o.sampleAbove}`;
   const keys = facetKeys(cat, at.label);
   const col = (k: PropInfo) => `n.${ident(k.key)}`;
   const ranged = (k: PropInfo) => k.kind === 'number' || k.kind === 'date-string';
@@ -339,13 +360,43 @@ async function filteredMenu(engine: Engine, cat: Catalog, p: Pattern, o: MenuOpt
   // gs[0] is a sentinel so the row survives when there are no enum values at all; it alone carries the
   // sample's node ids, so the later passes seek them by node_id instead of re-running the pattern (a
   // frontier only a scan can find, e.g. name CONTAINS, would otherwise be scanned three times).
-  const q1 = await engine.query(
-    `${sample}\nWITH ${aggs.join(', ')}\n` +
-      `WITH ${scalars.join(', ')}, ids, [[true]${lists.map((i) => `, g${i}`).join('')}] AS gs\n` +
-      `UNWIND range(0, size(gs) - 1) AS gi\nUNWIND gs[gi] AS v\n` +
-      `RETURN ${scalars.join(', ')}, gi, v, count(*) AS c, CASE WHEN gi = 0 THEN ids END AS ids`,
-    params,
-  );
+  // A multi-hop walk's single MATCH is read for at most PATH_ROWS paths.
+  const pass = async (staged: boolean, whole = false) => {
+    const { base: plain, params } = frontierBase(p, staged);
+    const base = withHint(plain, staged ? '' : scanHint(cat, p, o.sampleAbove));
+    const paths = multi && !staged && !whole ? `\nWITH ${at.v} LIMIT ${PATH_ROWS}` : '';
+    const q1 = await engine.query(
+      `${base}${paths}\nWITH ${distinct}${at.v} AS n LIMIT ${o.sampleAbove}\nWITH ${aggs.join(', ')}\n` +
+        `WITH ${scalars.join(', ')}, ids, [[true]${lists.map((i) => `, g${i}`).join('')}] AS gs\n` +
+        `UNWIND range(0, size(gs) - 1) AS gi\nUNWIND gs[gi] AS v\n` +
+        `RETURN ${scalars.join(', ')}, gi, v, count(*) AS c, CASE WHEN gi = 0 THEN ids END AS ids`,
+      params,
+    );
+    return { base, params, q1 };
+  };
+  // Hop by hop. A stage that groups more nodes than the engine allows in one value (a whole label's first
+  // hop, ~700k officers) falls back to the single MATCH read in full, as before.
+  const hopByHop = async () => {
+    try {
+      return { staged: true, ...(await pass(true)) };
+    } catch (e) {
+      if (!isValueLimitError(e)) throw e;
+      return { staged: false, ...(await pass(false, true)) };
+    }
+  };
+  // The walk this one extends was read hop by hop: so is this one.
+  const inherit = multi && !!o.staged && stagedExact(p);
+  let { staged, base, params, q1 } = inherit ? await hopByHop() : { staged: false, ...(await pass(false)) };
+  // Fewer frontier nodes than the sample among the first PATH_ROWS paths: either every path was read (exact),
+  // or the paths multiply through hubs and DISTINCT over them would time out or hit the 256 MB value limit.
+  // Then the frontier is built hop by hop, the same nodes (`stagedExact`); a walk that could reuse one edge
+  // at two hops apart keeps the first PATH_ROWS paths' nodes as a lower bound.
+  let partial = false;
+  const first = num(q1.rows[0]?.size ?? 0);
+  if (multi && !inherit && first > 0 && first < o.sampleAbove && (await morePaths(engine, base, params, PATH_ROWS))) {
+    if (stagedExact(p)) ({ staged, base, params, q1 } = await hopByHop());
+    else partial = true;
+  }
   const head = q1.rows[0] ?? {};
   const seen = num(head.size ?? 0);
   const idCol = q1.rows.find((r) => num(r.gi) === 0)?.ids;
@@ -358,7 +409,7 @@ async function filteredMenu(engine: Engine, cat: Catalog, p: Pattern, o: MenuOpt
   }
 
   let size = seen;
-  let capped = false;
+  let capped = partial;
   const known = seen >= o.sampleAbove ? catalogSize(cat, p) : undefined;
   if (known !== undefined) size = known;
   else if (seen >= o.sampleAbove && !pushedDown(p)) {
@@ -366,10 +417,18 @@ async function filteredMenu(engine: Engine, cat: Catalog, p: Pattern, o: MenuOpt
     // size is the honest lower bound.
     capped = true;
   } else if (seen >= o.sampleAbove) {
-    const r = await engine.query(`${base}\nWITH ${distinct}${at.v} AS n LIMIT ${o.sizeCap + 1}\nRETURN count(*) AS c`, params);
-    const n = num(r.rows[0]?.c ?? 0);
-    capped = n > o.sizeCap;
-    size = capped ? o.sizeCap : n;
+    // The sample filled within PATH_ROWS paths, so counting on usually stops early too (a LIMIT ahead of the
+    // DISTINCT would cost more: Relate's LIMIT reads its rows in full). Should the paths multiply past the
+    // sample after all, the engine's refusal leaves the sample's size as the lower bound.
+    try {
+      const r = await engine.query(`${base}\nWITH ${distinct}${at.v} AS n LIMIT ${o.sizeCap + 1}\nRETURN count(*) AS c`, params);
+      const n = num(r.rows[0]?.c ?? 0);
+      capped = n > o.sizeCap;
+      size = capped ? o.sizeCap : n;
+    } catch (e) {
+      if (!multi || (!isTimeoutError(e) && !isValueLimitError(e))) throw e;
+      capped = true;
+    }
   }
   const sampled = capped || size > seen;
 
@@ -392,7 +451,7 @@ async function filteredMenu(engine: Engine, cat: Catalog, p: Pattern, o: MenuOpt
   }
 
   // Once the sample is full the size query took the second slot, so hops come from the catalog (approx).
-  const hops = seen >= o.sampleAbove ? catalogHops(cat, at.label) : await exactHops(engine, cat, p, base, params, ids);
+  const hops = seen >= o.sampleAbove || partial ? catalogHops(cat, at.label) : await exactHops(engine, cat, p, base, params, ids);
 
   let samples: Menu['samples'] = [];
   if (o.samples > 0) {
@@ -411,7 +470,7 @@ async function filteredMenu(engine: Engine, cat: Catalog, p: Pattern, o: MenuOpt
   const menu: Menu = { at: { v: at.v, label: at.label, size }, hops, props, samples, cypher };
   if (capped) menu.at.sizeCapped = true;
   if (sampled) menu.sampled = { of: size, used: seen };
-  return { menu: fitMenu(menu, o.maxChars), hops, size };
+  return { menu: fitMenu(menu, o.maxChars), hops, size, ...(staged ? { staged: true as const } : {}) };
 }
 
 /** Type x direction x target label with frontier-node and edge counts, plus enum rel facets. Small frontiers only. */

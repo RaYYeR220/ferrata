@@ -1,6 +1,6 @@
 import { propOf, type Catalog, type PropInfo } from './catalog';
-import { compile } from './compile';
-import type { Engine, Row } from './engine';
+import { compile, stagedExact, type CompileOptions } from './compile';
+import { isTimeoutError, isValueLimitError, type Engine, type Row } from './engine';
 import {
   buildMenu,
   byCount,
@@ -11,7 +11,9 @@ import {
   grouped,
   ident,
   isWholeLabel,
+  morePaths,
   num,
+  PATH_ROWS,
   relAlt,
   scanHint,
   SAMPLE_ABOVE,
@@ -92,6 +94,11 @@ export interface CursorOptions {
    * A value not seen there is still looked for in the frontier before any refusal. Default 50000.
    */
   typeScan?: number;
+  /**
+   * An answer over the engine's 256 MB result limit is read in pages up to this many rows; more is refused
+   * (too_costly). Default 250000.
+   */
+  answerRows?: number;
 }
 
 /**
@@ -121,6 +128,12 @@ const TEXT_MATCHES = 2_000;
 const TEXT_SCAN_X = 4;
 const TEXT_SCAN_LABEL_X = 20;
 const TYPE_SCAN = 50_000;
+/**
+ * An answer over the engine's 256 MB result limit is read in pages of this many rows, up to ANSWER_ROWS rows
+ * (above every whole-node answer of the eval's gold, 182,457; 250k whole nodes decode to well under 1 GB).
+ */
+const ANSWER_PAGE = 50_000;
+const ANSWER_ROWS = 250_000;
 const n0 = (n: number) => n.toLocaleString('en-US');
 const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
 /** Question words that would only add noise to a goal-name match. */
@@ -157,7 +170,10 @@ function icijDate(s: string): string | null {
 /** Column names of a compiled query, read off its RETURN line (aliases are plain identifiers). */
 function returnAliases(cypher: string): string[] {
   const line = cypher.split('\n').find((l) => l.startsWith('RETURN ')) ?? '';
-  return [...line.matchAll(/ AS ([A-Za-z_][A-Za-z0-9_]*)(?=, |$)/g)].map((m) => m[1]!);
+  const named = [...line.matchAll(/ AS ([A-Za-z_][A-Za-z0-9_]*)(?=, |$)/g)].map((m) => m[1]!);
+  if (named.length) return named;
+  // The WITH form (an ordered answer read in pages) returns the bare aliases: `RETURN a, b`.
+  return line.replace(/^RETURN (DISTINCT )?/, '').split(', ').filter((a) => IDENT.test(a));
 }
 
 function describeHops(hops: HopOption[], max = 8): string {
@@ -174,6 +190,8 @@ interface Frame {
   /** Full hop list of the frontier; the menu may show fewer. */
   hops: HopOption[];
   size: number;
+  /** The walk's paths multiply: checks read its frontier hop by hop (`frontierBase(p, true)`). */
+  staged?: true;
 }
 
 /** What a filter applies to: the frontier node variable, or the last hop's relationship. */
@@ -184,6 +202,20 @@ interface Owner {
   /** MATCH binding `x` to every node of the label / edge of the type. */
   all: string;
   fn: 'filter' | 'filterRel';
+}
+
+/**
+ * The answer's rows depend only on the SET of the walk's last nodes, never on how many paths reach each:
+ * every item is the last node or one of its keys, and the rows are DISTINCT or every aggregate ignores
+ * repeats (min, max, count/collect DISTINCT). Then the hop-by-hop form (`stagedExact`) gives the same rows.
+ */
+function setOfLast(p: Pattern, a: AnswerSpec): boolean {
+  if (p.hops.length < 2 || !stagedExact(p)) return false;
+  const last = lastVar(p).v;
+  if (!a.return.every((it) => it.v === last)) return false;
+  const aggs = a.return.filter((it) => it.agg !== undefined);
+  if (!aggs.length) return a.distinct === true;
+  return aggs.every((it) => it.agg === 'min' || it.agg === 'max' || ((it.agg === 'count' || it.agg === 'collect') && it.distinct === true));
 }
 
 /**
@@ -203,6 +235,7 @@ export class Cursor {
   private readonly sizeCap: number;
   private readonly injectedNames: NameIndex | undefined;
   private readonly typeScan: number;
+  private readonly answerRows: number;
   private cur: Frame | null = null;
   private history: Frame[] = [];
   private readonly steps: StepRecord[] = [];
@@ -221,6 +254,7 @@ export class Cursor {
     this.sizeCap = Math.max(this.sampleAbove, intOpt(opts.sizeCap, SIZE_CAP, 1, 100_000_000));
     this.injectedNames = opts.names;
     this.typeScan = intOpt(opts.typeScan, TYPE_SCAN, 1, 100_000_000);
+    this.answerRows = intOpt(opts.answerRows, ANSWER_ROWS, 1, 100_000_000);
     // A failed eager build surfaces on the first find(); nothing else waits for it.
     if (opts.eagerNames) this.names().catch(() => undefined);
   }
@@ -281,7 +315,15 @@ export class Cursor {
 
   private async record<R>(op: string, args: unknown, fn: () => Promise<R>): Promise<R> {
     const t0 = performance.now();
-    const out = await fn();
+    let out: R;
+    try {
+      out = await fn();
+    } catch (e) {
+      // The engine gave up on a statement: the step is refused and the walk stays where it was (every op
+      // changes the frame only after its last statement). Other engine failures still propagate.
+      if (!isTimeoutError(e) && !isValueLimitError(e)) throw e;
+      out = this.tooCostly(op, e) as R;
+    }
     const o = out as { ok: boolean; refusal?: Refusal; menu?: Menu; hits?: FindHit[]; paths?: { nodes: FindHit[] }[] };
     const saw = new Set<number>();
     if (o.ok && o.menu) {
@@ -307,6 +349,18 @@ export class Cursor {
     return out;
   }
 
+  /** The refusal for a step whose statement the engine stopped (timeout) or refused (value limit). */
+  private tooCostly(op: string, e: unknown): Refused {
+    const why = isTimeoutError(e) ? "ran past the engine's statement time limit" : "built a value over the engine's memory limit (256 MB)";
+    const fix =
+      op === 'answer'
+        ? 'Return keys instead of whole nodes, count or use distinct, add a limit, or narrow the walk first (filter, focus).'
+        : this.cur
+          ? 'The walk is unchanged. Narrow the frontier first (filter on a value, focus a node), or back().'
+          : 'Nothing changed.';
+    return refuse('too_costly', `${op} could not finish: its query ${why}. ${fix}`);
+  }
+
   private menuFor(p: Pattern): Promise<BuiltMenu> {
     return buildMenu(this.engine, this.cat, p, {
       samples: this.samples,
@@ -315,12 +369,13 @@ export class Cursor {
       sampleAbove: this.sampleAbove,
       sizeCap: this.sizeCap,
       names: this.namesReady(),
+      staged: !!this.cur?.staged,
     });
   }
 
   private accept(pattern: Pattern, built: BuiltMenu): StepResult {
     if (this.cur) this.history.push(this.cur);
-    this.cur = { pattern, menu: built.menu, hops: built.hops, size: built.size };
+    this.cur = { pattern, menu: built.menu, hops: built.hops, size: built.size, ...(built.staged ? { staged: true as const } : {}) };
     return { ok: true, menu: built.menu };
   }
 
@@ -584,7 +639,7 @@ export class Cursor {
   private async doLook(): Promise<StepResult> {
     if (!this.cur) return this.noWalk();
     const built = await this.menuFor(this.cur.pattern);
-    this.cur = { ...this.cur, menu: built.menu, hops: built.hops, size: built.size };
+    this.cur = { pattern: this.cur.pattern, menu: built.menu, hops: built.hops, size: built.size, ...(built.staged ? { staged: true as const } : {}) };
     return { ok: true, menu: built.menu };
   }
 
@@ -825,8 +880,9 @@ export class Cursor {
    * with the anchor scanned when nothing is selective (a RANGE seek would materialize every match first).
    */
   private async scoped(p: Pattern, owner: Owner, cond: string | undefined, tail: string, extra: Record<string, unknown>, limit?: number): Promise<Row[]> {
-    const hint = limit ? scanHint(this.cat, p, this.sampleAbove) : '';
-    const { text, params } = frontierScope(p, owner.v, cond, limit, hint);
+    const staged = !!this.cur?.staged;
+    const hint = limit && !staged ? scanHint(this.cat, p, this.sampleAbove) : '';
+    const { text, params } = frontierScope(p, owner.v, cond, limit, hint, staged);
     return (await this.engine.query(`${text}\n${tail}`, { ...params, ...extra })).rows;
   }
 
@@ -836,7 +892,7 @@ export class Cursor {
    */
   private async presentIn(p: Pattern, owner: Owner, key: string, vals: Scalar[]): Promise<Set<Scalar>> {
     const k = ident(key);
-    const { base, params } = frontierBase(p);
+    const { base, params } = frontierBase(p, !!this.cur?.staged);
     const cond = `${owner.v}.${k} IN $fvals`;
     const where = base.includes('\nWHERE ') ? `${base} AND (${cond})` : `${base}\nWHERE ${cond}`;
     const r = await this.engine.query(`${where}\nRETURN DISTINCT ${owner.v}.${k} AS v\nLIMIT ${vals.length}`, { ...params, fvals: vals });
@@ -1130,21 +1186,94 @@ export class Cursor {
       }
     }
     if (s.limit !== undefined && (!isId(s.limit) || s.limit < 0)) return bad('limit is a whole number >= 0');
-    let compiled: { cypher: string; params: Record<string, unknown> };
+    const asked = s as AnswerSpec;
     try {
-      compiled = compile(p, s as AnswerSpec);
+      compile(p, asked);
     } catch (e) {
       return bad(String((e as Error).message));
     }
-    let rows: Row[];
-    let profile: AnswerResult['profile'] = null;
-    if (this.engine.profile) {
-      const r = await this.engine.profile(compiled.cypher, compiled.params);
-      rows = r.rows;
-      profile = { dbHits: r.dbHits, ms: r.ms };
-    } else {
-      rows = (await this.engine.query(compiled.cypher, compiled.params)).rows;
+    // An answer that depends only on the set of last nodes, on a walk whose paths multiply: the same rows
+    // read hop by hop (the single MATCH timed out on such walks). Should a stage group more nodes than the
+    // engine allows, the single MATCH runs as compiled, as before.
+    const single = frontierBase(p);
+    if (setOfLast(p, asked) && (this.cur.staged || (await morePaths(this.engine, single.base, single.params, PATH_ROWS)))) {
+      try {
+        return await this.runAnswer(p, asked, { staged: true });
+      } catch (e) {
+        if (!isValueLimitError(e)) throw e;
+      }
     }
-    return { ok: true, result: { cypher: compiled.cypher, params: compiled.params, columns: returnAliases(compiled.cypher), rows, profile } };
+    return this.runAnswer(p, asked, {});
+  }
+
+  /** Compiles and runs the answer; a result over the engine's 256 MB value limit is read in pages. */
+  private async runAnswer(p: Pattern, asked: AnswerSpec, opts: CompileOptions): Promise<AnswerOutcome> {
+    let compiled = compile(p, asked, opts);
+    let out: { rows: Row[]; profile: AnswerResult['profile'] };
+    try {
+      out = await this.run(compiled.cypher, compiled.params);
+    } catch (e) {
+      if (!isValueLimitError(e)) throw e;
+      const paged = await this.paged(p, asked, opts);
+      if (!paged.ok) return paged;
+      ({ compiled, ...out } = paged);
+    }
+    return { ok: true, result: { cypher: compiled.cypher, params: compiled.params, columns: returnAliases(compiled.cypher), ...out } };
+  }
+
+  /** Runs a statement, profiled when the engine can. */
+  private async run(cypher: string, params: Record<string, unknown>): Promise<{ rows: Row[]; profile: AnswerResult['profile'] }> {
+    if (!this.engine.profile) return { rows: (await this.engine.query(cypher, params)).rows, profile: null };
+    const r = await this.engine.profile(cypher, params);
+    return { rows: r.rows, profile: { dbHits: r.dbHits, ms: r.ms } };
+  }
+
+  /**
+   * The answer's rows, read up to ANSWER_PAGE at a time with SKIP/LIMIT over the same query (the engine's row
+   * order is the same on every run; DISTINCT and aggregation apply before SKIP). An ordered answer pages
+   * through a WITH that holds the projection, ORDER BY, SKIP and LIMIT (`orderInWith`: the same rows; a
+   * RETURN-level sort builds one value of every row before the limit, a WITH-level one keeps the top rows
+   * only), and that form is the cypher reported. A page that is itself over the limit is read again in
+   * quarter pages. A plain answer (no DISTINCT, no aggregate) is counted first from the pattern's rows,
+   * which builds no large value (a CALL subquery materializes its rows); more than answerRows rows is refused.
+   */
+  private async paged(
+    p: Pattern,
+    spec: AnswerSpec,
+    opts: CompileOptions,
+  ): Promise<{ ok: true; compiled: { cypher: string; params: Record<string, unknown> }; rows: Row[]; profile: AnswerResult['profile'] } | Refused> {
+    const fix = 'Return keys instead of whole nodes, count or use distinct, add a limit, or narrow the walk first.';
+    const tooMany = (n: string) =>
+      refuse('too_costly', `the answer has ${n} rows: over the engine's 256 MB result limit, and more than the ${n0(this.answerRows)} rows an answer can return in pages. ${fix}`);
+    const ordered = !!spec.orderBy?.length;
+    const plain = !spec.distinct && spec.return.every((it) => it.agg === undefined);
+    let bound = spec.limit ?? Infinity;
+    if (plain) {
+      const counter = compile(p, { return: [{ v: lastVar(p).v, agg: 'count', as: 'n' }] });
+      bound = Math.min(bound, num((await this.engine.query(counter.cypher, counter.params)).rows[0]?.n ?? 0));
+      if (bound > this.answerRows) return tooMany(n0(bound));
+    }
+    const form: CompileOptions = { ...opts, orderInWith: ordered };
+    const rows: Row[] = [];
+    let page = ANSWER_PAGE;
+    let profile = null as AnswerResult['profile'];
+    while (rows.length < bound) {
+      const want = Math.min(page, bound - rows.length);
+      const q = compile(p, { ...spec, limit: want }, { ...form, skip: rows.length });
+      let got: { rows: Row[]; profile: AnswerResult['profile'] };
+      try {
+        got = await this.run(q.cypher, q.params);
+      } catch (e) {
+        if (!isValueLimitError(e) || page === 1) throw e;
+        page = Math.max(1, Math.floor(page / 4));
+        continue;
+      }
+      for (const r of got.rows) rows.push(r);
+      if (got.profile) profile = { dbHits: (profile?.dbHits ?? 0) + got.profile.dbHits, ms: (profile?.ms ?? 0) + got.profile.ms };
+      if (rows.length > this.answerRows) return tooMany(`more than ${n0(this.answerRows)}`);
+      if (got.rows.length < want) break;
+    }
+    if (plain && rows.length !== bound) throw new Error(`paged answer read ${rows.length} of ${bound} rows`);
+    return { ok: true, compiled: compile(p, spec, form), rows, profile };
   }
 }

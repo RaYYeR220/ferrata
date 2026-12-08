@@ -10,7 +10,9 @@ export type RefusalCode =
   | 'no_walk'
   | 'not_in_frontier'
   | 'bad_answer'
-  | 'bad_args';
+  | 'bad_args'
+  /** The engine could not finish the step's query (statement timeout, or one value over its memory limit); nothing changed. */
+  | 'too_costly';
 
 /** A step the cursor will not take, with a fix-it message and real alternatives. */
 export interface Refusal {

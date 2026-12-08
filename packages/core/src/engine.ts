@@ -15,6 +15,24 @@ export interface Engine {
   close(): Promise<void>;
 }
 
+const text = (e: unknown): string => {
+  const x = e as { code?: unknown; message?: unknown } | null;
+  return `${typeof x?.code === 'string' ? x.code : ''} ${typeof x?.message === 'string' ? x.message : String(e)}`;
+};
+
+/** The statement ran past the engine's statement timeout (Relate: TransactionTimedOutClientConfiguration). */
+export function isTimeoutError(e: unknown): boolean {
+  return /TransactionTimedOut|timed out/i.test(text(e));
+}
+
+/**
+ * The statement built one value over Relate's expression memory limit (256 MB by default): a result set,
+ * a collect() or a DISTINCT over too many rows. Code TransactionOutOfMemoryError.
+ */
+export function isValueLimitError(e: unknown): boolean {
+  return /TransactionOutOfMemory|tried to build a single value/i.test(text(e));
+}
+
 export const STORE_LOCKED_HINT =
   'store is held by another writer; rerun with --read-only or stop the other process';
 

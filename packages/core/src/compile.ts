@@ -1,4 +1,4 @@
-import { lastVar, type AnswerSpec, type Filter, type NodeVar, type Pattern, type ReturnItem } from './pattern';
+import { lastVar, type AnswerSpec, type Filter, type Hop, type NodeVar, type Pattern, type ReturnItem } from './pattern';
 
 const IDENT = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
@@ -80,16 +80,24 @@ function itemExpr(it: ReturnItem): { expr: string; as: string } {
   return { expr, as: alias((it.agg ? `${it.agg}_${baseName}` : baseName).replace(/[^A-Za-z0-9_]/g, '_')) };
 }
 
-function assemble(match: string, where: string, tail: string[]): string {
-  return [match, where, ...tail].filter((l) => l.length > 0).join('\n');
+/**
+ * How an answer is compiled. `staged`: the walk's MATCH is deduplicated hop by hop (`stagedMatch`); only for
+ * answers whose rows depend on the set of last nodes, never on how many paths reach them. `orderInWith`: the
+ * projection, ORDER BY, SKIP and LIMIT go in a WITH and the RETURN only names the columns (the same rows: Relate
+ * then sorts in a bounded top-k instead of one value holding every row). `skip`: rows to skip before the limit.
+ */
+export interface CompileOptions {
+  staged?: boolean;
+  orderInWith?: boolean;
+  skip?: number;
 }
 
 /** Without an AnswerSpec the query ends `RETURN <last>.node_id AS <last>_node_id`. */
-export function compile(p: Pattern, a?: AnswerSpec): { cypher: string; params: Record<string, unknown> } {
+export function compile(p: Pattern, a?: AnswerSpec, opts: CompileOptions = {}): { cypher: string; params: Record<string, unknown> } {
   checkPattern(p);
   if (a && a.return.length === 0) throw new Error('answer needs at least one return item');
   const params = new Params();
-  const { match, where } = matchWhere(p, params);
+  const head = opts.staged && p.hops.length >= 2 && stagedExact(p) ? stagedMatch(p, params) : assembleHead(p, params);
   const last = lastVar(p).v;
   const items = a ? a.return : [{ v: last, key: 'node_id' } as ReturnItem];
   const rendered = items.map(itemExpr);
@@ -98,7 +106,8 @@ export function compile(p: Pattern, a?: AnswerSpec): { cypher: string; params: R
     if (aliases.has(r.as)) throw new Error(`duplicate return alias: ${r.as}`);
     aliases.add(r.as);
   }
-  const tail = [`RETURN ${a?.distinct ? 'DISTINCT ' : ''}${rendered.map((r) => `${r.expr} AS ${r.as}`).join(', ')}`];
+  const project = `${a?.distinct ? 'DISTINCT ' : ''}${rendered.map((r) => `${r.expr} AS ${r.as}`).join(', ')}`;
+  const tail = [`${opts.orderInWith ? 'WITH' : 'RETURN'} ${project}`];
   if (a?.orderBy?.length) {
     const parts = a.orderBy.map((o) => {
       const r = rendered[o.item];
@@ -107,17 +116,91 @@ export function compile(p: Pattern, a?: AnswerSpec): { cypher: string; params: R
     });
     tail.push(`ORDER BY ${parts.join(', ')}`);
   }
+  if (opts.skip !== undefined) {
+    if (!Number.isInteger(opts.skip) || opts.skip < 0) throw new Error('skip must be a non-negative integer');
+    tail.push(`SKIP ${opts.skip}`);
+  }
   if (a?.limit !== undefined) {
     if (!Number.isInteger(a.limit) || a.limit < 0) throw new Error('limit must be a non-negative integer');
     tail.push(`LIMIT ${a.limit}`);
   }
-  return { cypher: assemble(match, where, tail), params: params.values };
+  if (opts.orderInWith) tail.push(`RETURN ${rendered.map((r) => r.as).join(', ')}`);
+  return { cypher: [...head, ...tail].join('\n'), params: params.values };
+}
+
+/** The single MATCH and its WHERE (if any), as lines. */
+function assembleHead(p: Pattern, params: Params): string[] {
+  const { match, where } = matchWhere(p, params);
+  return [match, where].filter((l) => l.length > 0);
 }
 
 export function frontierCypher(p: Pattern): { cypher: string; params: Record<string, unknown> } {
   checkPattern(p);
   const params = new Params();
-  const { match, where } = matchWhere(p, params);
   const last = lastVar(p).v;
-  return { cypher: assemble(match, where, [`RETURN count(DISTINCT ${last}) AS frontier`]), params: params.values };
+  return { cypher: [...assembleHead(p, params), `RETURN count(DISTINCT ${last}) AS frontier`].join('\n'), params: params.values };
+}
+
+/** The (start label, end label) an edge of hop `i` must have. */
+function edgeEnds(p: Pattern, i: number): [string, string] {
+  const h = p.hops[i]!;
+  const from = i === 0 ? p.anchor.label : p.hops[i - 1]!.target.label;
+  return h.dir === 'out' ? [from, h.target.label] : [h.target.label, from];
+}
+
+/**
+ * No two hops at least two apart can be the same edge (same type, same end labels). One MATCH never uses an
+ * edge twice; the hop-by-hop form enforces that only between neighbouring hops, so it is the same frontier
+ * exactly when this holds.
+ */
+export function stagedExact(p: Pattern): boolean {
+  for (let i = 0; i < p.hops.length; i++) {
+    for (let j = i + 2; j < p.hops.length; j++) {
+      if (p.hops[i]!.type !== p.hops[j]!.type) continue;
+      const [a, b] = edgeEnds(p, i);
+      const [c, d] = edgeEnds(p, j);
+      if (a === c && b === d) return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * The walk's MATCH deduplicated hop by hop: each MATCH after the first starts from the DISTINCT nodes the
+ * previous hop reached, so the work grows with the edges walked, not with the paths (e0 <- i1 -> e2 through a
+ * hub intermediary has |e0| x |e2| paths but |e0| + |e2| edges; the single MATCH with DISTINCT timed out or hit
+ * Relate's 256 MB value limit on those). Rows are (previous node, last edge, last node), each edge once.
+ *
+ * The same last nodes as the single MATCH when `stagedExact`: one MATCH never uses an edge twice, and two
+ * neighbouring hops of one type could (there and straight back), so the previous hop's edges are carried as
+ * min/max id and a next edge is excluded only when it is the one and only edge that reached its node. The
+ * last MATCH always has a WHERE line, so callers can AND to it.
+ */
+function stagedMatch(p: Pattern, params: Params): string[] {
+  const rel = (h: Hop) => `[${h.r}:${ident(h.type)}]`;
+  const step = (h: Hop, from: string) => `(${from})${h.dir === 'out' ? `-${rel(h)}->` : `<-${rel(h)}-`}(${h.target.v}:${ident(h.target.label)})`;
+  const first = p.hops[0]!;
+  const lines = [`MATCH ${step(first, `${p.anchor.v}:${ident(p.anchor.label)}`)}`];
+  let conds = [...nodeConds(p.anchor, params), ...first.relFilters.map((f) => filterSql(first.r, f, params)), ...nodeConds(first.target, params)];
+  for (let i = 1; i < p.hops.length; i++) {
+    const prev = p.hops[i - 1]!;
+    const h = p.hops[i]!;
+    if (conds.length) lines.push(`WHERE ${conds.join(' AND ')}`);
+    const n = prev.target.v;
+    const back = prev.type === h.type;
+    lines.push(back ? `WITH ${n}, min(id(${prev.r})) AS lo_${prev.r}, max(id(${prev.r})) AS hi_${prev.r}` : `WITH DISTINCT ${n}`);
+    lines.push(`MATCH ${step(h, n)}`);
+    conds = [...h.relFilters.map((f) => filterSql(h.r, f, params)), ...nodeConds(h.target, params)];
+    if (back) conds.push(`NOT (lo_${prev.r} = hi_${prev.r} AND id(${h.r}) = lo_${prev.r})`);
+  }
+  lines.push(`WHERE ${conds.length ? conds.join(' AND ') : 'true'}`);
+  return lines;
+}
+
+/** The frontier of `frontierCypher`, deduplicated hop by hop (see `stagedMatch`); the single MATCH when not `stagedExact`. */
+export function stagedFrontierCypher(p: Pattern): { cypher: string; params: Record<string, unknown> } {
+  if (p.hops.length < 2 || !stagedExact(p)) return frontierCypher(p);
+  checkPattern(p);
+  const params = new Params();
+  return { cypher: [...stagedMatch(p, params), `RETURN count(DISTINCT ${lastVar(p).v}) AS frontier`].join('\n'), params: params.values };
 }
