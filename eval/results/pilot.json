@@ -1,0 +1,142 @@
+{
+ "at": "2026-12-08T12:23:46.041Z",
+ "method": "F",
+ "questions": [
+  "instance_id_21124",
+  "instance_id_21134",
+  "instance_id_21146",
+  "instance_id_21158",
+  "instance_id_21178"
+ ],
+ "rule": "more answered (runFerrata outcome) wins; a tie goes to the cheaper by pilot spend, then by list price",
+ "models": [
+  {
+   "model": "llama-3.2-3b",
+   "questions": 5,
+   "answered": 0,
+   "correct": 0,
+   "errors": 0,
+   "calls": 100,
+   "tokensIn": 267585,
+   "tokensOut": 7020,
+   "usd": 0.04434974999999999,
+   "ms": 133816,
+   "perQuestion": [
+    {
+     "qid": "instance_id_21124",
+     "outcome": "step_cap",
+     "correct": false,
+     "reason": "no_candidate",
+     "calls": 20,
+     "usd": 0.011244449999999998,
+     "ms": 28169,
+     "cypher": null
+    },
+    {
+     "qid": "instance_id_21134",
+     "outcome": "step_cap",
+     "correct": false,
+     "reason": "no_candidate",
+     "calls": 20,
+     "usd": 0.008968949999999998,
+     "ms": 23217,
+     "cypher": null
+    },
+    {
+     "qid": "instance_id_21146",
+     "outcome": "step_cap",
+     "correct": false,
+     "reason": "no_candidate",
+     "calls": 20,
+     "usd": 0.007748400000000001,
+     "ms": 25413,
+     "cypher": null
+    },
+    {
+     "qid": "instance_id_21158",
+     "outcome": "gave_up",
+     "correct": false,
+     "reason": "no_candidate",
+     "calls": 20,
+     "usd": 0.008382149999999998,
+     "ms": 31152,
+     "cypher": null
+    },
+    {
+     "qid": "instance_id_21178",
+     "outcome": "step_cap",
+     "correct": false,
+     "reason": "no_candidate",
+     "calls": 20,
+     "usd": 0.0080058,
+     "ms": 25865,
+     "cypher": null
+    }
+   ]
+  },
+  {
+   "model": "qwen-4-35b-a3b",
+   "questions": 5,
+   "answered": 4,
+   "correct": 0,
+   "errors": 0,
+   "calls": 48,
+   "tokensIn": 110857,
+   "tokensOut": 2278,
+   "usd": 0.00511768,
+   "ms": 45481,
+   "perQuestion": [
+    {
+     "qid": "instance_id_21124",
+     "outcome": "answered",
+     "correct": false,
+     "reason": "mismatch",
+     "calls": 15,
+     "usd": 0.0016553,
+     "ms": 15021,
+     "cypher": "MATCH (e0:Entity)\nWHERE e0.jurisdiction = $p0\nRETURN e0.name AS name, e0.incorporation_date AS incorporation_date"
+    },
+    {
+     "qid": "instance_id_21134",
+     "outcome": "answered",
+     "correct": false,
+     "reason": "mismatch",
+     "calls": 4,
+     "usd": 0.00043206000000000006,
+     "ms": 5299,
+     "cypher": "MATCH (e0:Entity)-[r1:same_name_as]->(e1:Entity)\nRETURN DISTINCT e1.name AS name"
+    },
+    {
+     "qid": "instance_id_21146",
+     "outcome": "step_cap",
+     "correct": false,
+     "reason": "no_candidate",
+     "calls": 20,
+     "usd": 0.0019362800000000003,
+     "ms": 14580,
+     "cypher": null
+    },
+    {
+     "qid": "instance_id_21158",
+     "outcome": "answered",
+     "correct": false,
+     "reason": "mismatch",
+     "calls": 5,
+     "usd": 0.00061688,
+     "ms": 6279,
+     "cypher": "MATCH (e0:Entity)<-[r1:officer_of]-(o1:Officer)\nWHERE e0.incorporation_date = $p0\nRETURN DISTINCT o1.name AS officer_name"
+    },
+    {
+     "qid": "instance_id_21178",
+     "outcome": "answered",
+     "correct": false,
+     "reason": "mismatch",
+     "calls": 4,
+     "usd": 0.00047716,
+     "ms": 4302,
+     "cypher": "MATCH (e0:Entity)<-[r1:intermediary_of]-(i1:Intermediary)\nRETURN collect(DISTINCT i1.countries) AS collect_i1_countries"
+    }
+   ]
+  }
+ ]
+}

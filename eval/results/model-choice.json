@@ -1,0 +1,32 @@
+{
+ "tier": "small",
+ "model": "qwen-4-35b-a3b",
+ "decidedAt": "2026-12-08T12:23:46.041Z",
+ "rule": "more answered (runFerrata outcome) wins; a tie goes to the cheaper by pilot spend, then by list price",
+ "pilot": [
+  {
+   "model": "llama-3.2-3b",
+   "questions": 5,
+   "answered": 0,
+   "correct": 0,
+   "errors": 0,
+   "calls": 100,
+   "tokensIn": 267585,
+   "tokensOut": 7020,
+   "usd": 0.04434974999999999,
+   "ms": 133816
+  },
+  {
+   "model": "qwen-4-35b-a3b",
+   "questions": 5,
+   "answered": 4,
+   "correct": 0,
+   "errors": 0,
+   "calls": 48,
+   "tokensIn": 110857,
+   "tokensOut": 2278,
+   "usd": 0.00511768,
+   "ms": 45481
+  }
+ ]
+}
