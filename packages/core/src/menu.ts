@@ -1,0 +1,362 @@
+import type { Catalog, PropInfo, PropKind } from './catalog';
+import { compile, frontierCypher } from './compile';
+import type { Engine, Row } from './engine';
+import { lastVar, type Pattern, type Scalar } from './pattern';
+
+export interface ValueCount {
+  value: Scalar;
+  count: number;
+}
+
+/**
+ * One way out of the frontier. `nodes` = frontier nodes that have this hop, `edges` = edges taken.
+ * `approx` marks an unfiltered whole label, where both come from the catalog's edge count (an upper bound).
+ */
+export interface HopOption {
+  type: string;
+  dir: 'out' | 'in';
+  label: string;
+  nodes: number;
+  edges: number;
+  relProps: { key: string; top: ValueCount[] }[];
+  approx?: true;
+}
+
+export interface PropFacet {
+  key: string;
+  fill: number;
+  kind: PropKind;
+  top?: ValueCount[];
+  examples?: Scalar[];
+}
+
+export interface Menu {
+  at: { v: string; label: string; size: number };
+  hops: HopOption[];
+  props: PropFacet[];
+  samples: { nodeId: number; name: string | null; degree: number }[];
+  cypher: string;
+}
+
+export interface MenuOptions {
+  samples: number;
+  maxChars: number;
+  /** Lower-case goal words; rank samples by name match. */
+  goalTerms: string[];
+}
+
+/** `menu` is what the agent sees (fitted to maxChars); `hops` is the full list steps are checked against. */
+export interface BuiltMenu {
+  menu: Menu;
+  hops: HopOption[];
+  size: number;
+}
+
+export const FULLTEXT_INDEX = 'ferrata_names';
+export const MAX_PROPS = 12;
+export const MAX_TOP = 8;
+const MAX_REL_KEYS = 3;
+const GOAL_FETCH = 200;
+
+const IDENT = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/** Labels, types and keys come from the catalog only; quote anything that is not a plain identifier. */
+export function ident(name: string): string {
+  return IDENT.test(name) ? name : '`' + name.replace(/`/g, '``') + '`';
+}
+
+export const num = (v: unknown): number => (typeof v === 'bigint' ? Number(v) : typeof v === 'number' ? v : Number(v ?? 0));
+export const scalar = (v: unknown): Scalar => (typeof v === 'bigint' ? Number(v) : (v as Scalar));
+const round = (x: number) => Math.round(x * 100) / 100;
+export const grouped = (k: PropKind) => k === 'enum' || k === 'bool';
+
+function cmpValue(a: Scalar, b: Scalar): number {
+  return String(a) < String(b) ? -1 : String(a) > String(b) ? 1 : 0;
+}
+
+export const byCount = (a: ValueCount, b: ValueCount) => b.count - a.count || cmpValue(a.value, b.value);
+
+/** `:a|b|c` over the catalog's data relationship types, so ledger and catalog edges never match. */
+export function relAlt(cat: Catalog): string {
+  const types = [...new Set(cat.relTypes.map((t) => t.type))].sort();
+  return types.length ? ':' + types.map(ident).join('|') : '';
+}
+
+/** Data-edge degree of node variable `v`. */
+export function degreeExpr(cat: Catalog, v: string): string {
+  const alt = relAlt(cat);
+  return alt ? `COUNT { (${v})-[${alt}]-() }` : '0';
+}
+
+/** The walk stands on a whole label: no filter, no focus, no hop. Menus for it never scan. */
+export function isWholeLabel(p: Pattern): boolean {
+  return p.hops.length === 0 && p.anchor.filters.length === 0 && p.anchor.nodeId === undefined;
+}
+
+/** The compiled MATCH/WHERE of the pattern without its RETURN, plus its params (named p0, p1, ...). */
+export function frontierBase(p: Pattern): { base: string; params: Record<string, unknown> } {
+  const { cypher, params } = frontierCypher(p);
+  return { base: cypher.slice(0, cypher.lastIndexOf('\nRETURN ')), params };
+}
+
+/** Node keys worth a facet: by fill, node_id excluded (samples carry it). */
+export function facetKeys(cat: Catalog, label: string): PropInfo[] {
+  return cat.props
+    .filter((p) => p.ownerKind === 'node' && p.owner === label && p.key !== 'node_id')
+    .sort((a, b) => b.fill - a.fill || a.key.localeCompare(b.key))
+    .slice(0, MAX_PROPS);
+}
+
+function relFacetKeys(cat: Catalog, type: string): PropInfo[] {
+  return cat.props
+    .filter((p) => p.ownerKind === 'rel' && p.owner === type && grouped(p.kind))
+    // A key with one value everywhere (sourceID on a single-leak slice) tells the agent nothing.
+    .sort((a, b) => Number(b.distinct > 1) - Number(a.distinct > 1) || b.fill - a.fill || a.key.localeCompare(b.key))
+    .slice(0, MAX_REL_KEYS);
+}
+
+export function tripleExists(cat: Catalog, type: string, dir: 'out' | 'in', from: string, to: string): boolean {
+  return cat.relTypes.some((t) => t.type === type && (dir === 'out' ? t.from === from && t.to === to : t.from === to && t.to === from));
+}
+
+function sortHops(hops: HopOption[]): HopOption[] {
+  return hops.sort(
+    (a, b) => b.nodes - a.nodes || b.edges - a.edges || a.type.localeCompare(b.type) || a.dir.localeCompare(b.dir) || a.label.localeCompare(b.label),
+  );
+}
+
+function catalogFacet(pi: PropInfo): PropFacet {
+  const f: PropFacet = { key: pi.key, fill: round(pi.fill), kind: pi.kind };
+  if (grouped(pi.kind)) f.top = pi.top.slice(0, MAX_TOP).map((t) => ({ value: t.value, count: t.count }));
+  else f.examples = pi.top.slice(0, 3).map((t) => t.value);
+  return f;
+}
+
+function catalogHops(cat: Catalog, label: string): HopOption[] {
+  const relProps = (type: string) =>
+    relFacetKeys(cat, type).map((pi) => ({ key: pi.key, top: pi.top.slice(0, MAX_TOP).map((t) => ({ value: t.value, count: t.count })) }));
+  const out: HopOption[] = [];
+  for (const t of cat.relTypes) {
+    if (t.from === label) out.push({ type: t.type, dir: 'out', label: t.to, nodes: t.count, edges: t.count, relProps: relProps(t.type), approx: true });
+    if (t.to === label) out.push({ type: t.type, dir: 'in', label: t.from, nodes: t.count, edges: t.count, relProps: relProps(t.type), approx: true });
+  }
+  return sortHops(out);
+}
+
+/** Lucene query syntax characters (and `&`, `|` singly). */
+const LUCENE_SPECIAL = /[+\-!(){}[\]^"~*?:\\/&|]/g;
+
+export function escapeLucene(term: string): string {
+  return term.replace(LUCENE_SPECIAL, (c) => '\\' + c);
+}
+
+const NO_SPACE_SCRIPTS = '\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}';
+const TERM = new RegExp(`[${NO_SPACE_SCRIPTS}]|(?:(?![${NO_SPACE_SCRIPTS}])[\\p{L}\\p{N}\\p{M}])+`, 'gu');
+
+/**
+ * Lower-case search terms of `text`: runs of letters and digits (CJK one character each).
+ * Relate 1.5.0 rejects any term its analyzer reads as several tokens ("a phrase"), escaped or not,
+ * so terms are cut where the analyzer cuts, at every non-alphanumeric. Lower case also keeps the
+ * words AND / OR / NOT from being read as operators.
+ */
+export function searchTerms(text: string, max = 16): string[] {
+  return [...new Set((text.match(TERM) ?? []).map((t) => t.toLowerCase()))].slice(0, max);
+}
+
+export const luceneAll = (terms: string[]) => terms.map(escapeLucene).join(' AND ');
+export const luceneAny = (terms: string[]) => terms.map(escapeLucene).join(' OR ');
+
+const sampleRow = (r: Row) => ({ nodeId: num(r.id), name: r.name == null ? null : String(r.name), degree: num(r.d) });
+
+/** Relate 1.5.0's errors for a missing fulltext index or a query its parser rejects; nothing else. */
+export const isFulltextError = (e: unknown) => /IndexDoesNotExist|Invalid fulltext query/.test(String((e as Error)?.message ?? e));
+
+/** Unfiltered label: hops and facets from the catalog, samples by goal fulltext or a plain LIMIT. Never scans. */
+async function wholeLabelMenu(engine: Engine, cat: Catalog, p: Pattern, o: MenuOptions): Promise<BuiltMenu> {
+  const at = lastVar(p);
+  const size = cat.labels.find((l) => l.name === at.label)?.count ?? 0;
+  const hops = catalogHops(cat, at.label);
+  const props = facetKeys(cat, at.label).map(catalogFacet);
+  const label = ident(at.label);
+  const deg = degreeExpr(cat, 'n');
+  let samples: Menu['samples'] = [];
+  if (o.samples > 0) {
+    if (o.goalTerms.length) {
+      try {
+        const r = await engine.query(
+          `CALL db.index.fulltext.queryNodes('${FULLTEXT_INDEX}', $gq, {limit: ${GOAL_FETCH}}) YIELD node AS n, score\n` +
+            `WHERE n:${label}\n` +
+            `RETURN n.node_id AS id, coalesce(n.name, n.address) AS name, ${deg} AS d, score\n` +
+            `ORDER BY score DESC, d DESC, id ASC\nLIMIT ${o.samples}`,
+          { gq: luceneAny(o.goalTerms) },
+        );
+        samples = r.rows.map(sampleRow);
+      } catch (e) {
+        if (!isFulltextError(e)) throw e; // a store without the index still gets plain samples
+      }
+    }
+    if (!samples.length) {
+      const r = await engine.query(`MATCH (n:${label})\nRETURN n.node_id AS id, coalesce(n.name, n.address) AS name, ${deg} AS d\nLIMIT ${o.samples}`);
+      samples = r.rows.map(sampleRow);
+    }
+  }
+  const menu: Menu = { at: { v: at.v, label: at.label, size }, hops, props, samples, cypher: compile(p).cypher };
+  return { menu: fitMenu(menu, o.maxChars), hops, size };
+}
+
+/** Filtered frontier: size + facets, hops + rel facets, samples. Three queries. */
+async function filteredMenu(engine: Engine, cat: Catalog, p: Pattern, o: MenuOptions): Promise<BuiltMenu> {
+  const at = lastVar(p);
+  const { base, params } = frontierBase(p);
+  const head = `${base}\nWITH DISTINCT ${at.v} AS n`;
+  const keys = facetKeys(cat, at.label);
+
+  // 1. Size (the '' row) and node facets in one pass: enum/bool keys grouped by value, others counted with min/max examples.
+  const q1 = await engine.query(
+    `${head}\nUNWIND [''] + $fkeys AS k\n` +
+      `WITH k, CASE WHEN k = '' THEN 1 ELSE n[k] END AS v\nWHERE v IS NOT NULL\n` +
+      `WITH k, v, CASE WHEN k IN $fgroup THEN v ELSE null END AS g\n` +
+      `RETURN k, g, count(*) AS c, min(v) AS lo, max(v) AS hi`,
+    { ...params, fkeys: keys.map((k) => k.key), fgroup: keys.filter((k) => grouped(k.kind)).map((k) => k.key) },
+  );
+  const size = num(q1.rows.find((r) => r.k === '')?.c ?? 0);
+  const cypher = compile(p).cypher;
+  if (size === 0) {
+    return { menu: { at: { v: at.v, label: at.label, size: 0 }, hops: [], props: [], samples: [], cypher }, hops: [], size: 0 };
+  }
+  const props: PropFacet[] = [];
+  for (const pi of keys) {
+    const rows = q1.rows.filter((r) => r.k === pi.key);
+    const filled = rows.reduce((s, r) => s + num(r.c), 0);
+    if (!filled) continue;
+    const f: PropFacet = { key: pi.key, fill: round(filled / size), kind: pi.kind };
+    if (grouped(pi.kind)) f.top = rows.map((r) => ({ value: scalar(r.g), count: num(r.c) })).sort(byCount).slice(0, MAX_TOP);
+    else f.examples = [...new Set(rows.flatMap((r) => [scalar(r.lo), scalar(r.hi)]))];
+    props.push(f);
+  }
+
+  // 2. Hops: type x direction x target label, with frontier-node and edge counts, plus enum rel facets.
+  const alt = relAlt(cat);
+  let hops: HopOption[] = [];
+  if (alt) {
+    const rkeys: Record<string, string[]> = {};
+    for (const t of new Set(cat.relTypes.map((x) => x.type))) {
+      const ks = relFacetKeys(cat, t).map((k) => k.key);
+      if (ks.length) rkeys[t] = ks;
+    }
+    // One MATCH never reuses a relationship, so the edge a node was reached by cannot be its next hop
+    // unless another row reached it by a different edge. Excluding it per node (not per row) stays
+    // linear on hub nodes.
+    const lastHop = p.hops.at(-1);
+    const expand = lastHop
+      ? `${base}\nWITH ${at.v} AS n, ${lastHop.r} AS came\nWITH n, collect(DISTINCT came) AS via\n` +
+        `MATCH (n)-[r${alt}]-(t)\nWHERE NOT (size(via) = 1 AND r = via[0])\n`
+      : `${head}\nMATCH (n)-[r${alt}]-(t)\n`;
+    const q2 = await engine.query(
+      expand +
+        `WITH n, r, type(r) AS ty, startNode(r) = n AS o, labels(t)[0] AS tl\n` +
+        `UNWIND [''] + coalesce($rkeys[ty], []) AS k\n` +
+        `WITH n, r, ty, o, tl, k, CASE WHEN k = '' THEN '' ELSE r[k] END AS v\nWHERE v IS NOT NULL\n` +
+        `RETURN ty, o, tl, k, v, count(DISTINCT n) AS nodes, count(r) AS edges`,
+      { ...params, rkeys },
+    );
+    const byId = new Map<string, HopOption>();
+    for (const r of q2.rows) {
+      const type = String(r.ty);
+      const dir = r.o === true ? 'out' : 'in';
+      const label = String(r.tl);
+      if (!tripleExists(cat, type, dir, at.label, label)) continue;
+      const id = `${type}\u0000${dir}\u0000${label}`;
+      let h = byId.get(id);
+      if (!h) byId.set(id, (h = { type, dir, label, nodes: 0, edges: 0, relProps: [] }));
+      if (r.k === '') {
+        h.nodes = num(r.nodes);
+        h.edges = num(r.edges);
+      } else {
+        const key = String(r.k);
+        let rp = h.relProps.find((x) => x.key === key);
+        if (!rp) h.relProps.push((rp = { key, top: [] }));
+        rp.top.push({ value: scalar(r.v), count: num(r.edges) });
+      }
+    }
+    hops = sortHops([...byId.values()]);
+    for (const h of hops) {
+      const order = rkeys[h.type] ?? [];
+      h.relProps.sort((a, b) => order.indexOf(a.key) - order.indexOf(b.key));
+      for (const rp of h.relProps) rp.top = rp.top.sort(byCount).slice(0, MAX_TOP);
+    }
+  }
+
+  // 3. Samples: goal-name matches first, then by degree.
+  let samples: Menu['samples'] = [];
+  if (o.samples > 0) {
+    const q3 = await engine.query(
+      `${head}\nWITH n, ${degreeExpr(cat, 'n')} AS d, ` +
+        `size([t IN $gterms WHERE toUpper(toString(coalesce(n.name, n.address, ''))) CONTAINS t]) AS m\n` +
+        `RETURN n.node_id AS id, coalesce(n.name, n.address) AS name, d, m\n` +
+        `ORDER BY m DESC, d DESC, id ASC\nLIMIT ${o.samples}`,
+      { ...params, gterms: o.goalTerms.map((t) => t.toUpperCase()) },
+    );
+    samples = q3.rows.map(sampleRow);
+  }
+  const menu: Menu = { at: { v: at.v, label: at.label, size }, hops, props, samples, cypher };
+  return { menu: fitMenu(menu, o.maxChars), hops, size };
+}
+
+/** The menu at the walk's frontier. A whole label never scans (a goal fulltext and/or a LIMIT sample query); a filtered frontier takes three queries. */
+export function buildMenu(engine: Engine, cat: Catalog, p: Pattern, o: MenuOptions): Promise<BuiltMenu> {
+  return isWholeLabel(p) ? wholeLabelMenu(engine, cat, p, o) : filteredMenu(engine, cat, p, o);
+}
+
+const clip = (v: Scalar, n: number): Scalar => (typeof v === 'string' && v.length > n ? v.slice(0, n - 1) + '…' : v);
+
+/**
+ * Shrinks a menu until its JSON fits `maxChars`. Enum values offered as filter choices are never
+ * clipped (they must stay usable verbatim); lists get shorter, examples and sample names get clipped,
+ * and only as a last resort are tail hops, props and samples dropped.
+ */
+export function fitMenu(full: Menu, maxChars: number): Menu {
+  const len = (m: Menu) => JSON.stringify(m).length;
+  const m = structuredClone(full);
+  if (len(m) <= maxChars) return m;
+  const stages: ((m: Menu) => void)[] = [
+    (m) => {
+      for (const h of m.hops) for (const rp of h.relProps) rp.top = rp.top.slice(0, 5);
+      for (const f of m.props) {
+        if (f.top) f.top = f.top.slice(0, 5);
+        if (f.examples) f.examples = f.examples.slice(0, 2);
+      }
+    },
+    (m) => {
+      for (const f of m.props) if (f.examples) f.examples = f.examples.map((v) => clip(v, 40));
+      for (const s of m.samples) if (s.name) s.name = String(clip(s.name, 40));
+    },
+    (m) => {
+      for (const h of m.hops) h.relProps = h.relProps.slice(0, 2).map((rp) => ({ key: rp.key, top: rp.top.slice(0, 3) }));
+      for (const f of m.props) if (f.top) f.top = f.top.slice(0, 3);
+      m.samples = m.samples.slice(0, 3);
+    },
+    (m) => {
+      m.props = m.props.slice(0, 8);
+      for (const h of m.hops.slice(6)) h.relProps = [];
+    },
+    (m) => {
+      for (const h of m.hops) h.relProps = [];
+      for (const f of m.props) delete f.examples;
+    },
+    (m) => {
+      m.props = m.props.slice(0, 5);
+      for (const f of m.props) if (f.top) f.top = f.top.slice(0, 2);
+      m.samples = m.samples.slice(0, 1);
+    },
+  ];
+  for (const stage of stages) {
+    stage(m);
+    if (len(m) <= maxChars) return m;
+  }
+  while (len(m) > maxChars && m.hops.length) m.hops.pop();
+  while (len(m) > maxChars && m.props.length) m.props.pop();
+  while (len(m) > maxChars && m.samples.length) m.samples.pop();
+  while (len(m) > maxChars && m.cypher.length) m.cypher = m.cypher.slice(0, Math.max(0, m.cypher.length - 64));
+  return m;
+}
