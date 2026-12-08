@@ -73,6 +73,10 @@ describe('ui server', () => {
       'MATCH (n:Entity) WITH n LIMIT 1 SET n.x = 1',
       'CALL db.create.setNodeVectorProperty',
       'CALL/**/db.create.setNodeVectorProperty',
+      'MATCH (`n`) DELETE`n`',
+      'MATCH (`n`) SET`n`.x = 1',
+      'MATCH (`n`) REMOVE`n`.x',
+      'MATCH (`n`) DETACH DELETE`n`',
       "CALL/*x*/db.create.setNodeVectorProperty(n, 'k', [1.0])",
       'call\n// c\n db.create.x',
     ]) {
@@ -119,6 +123,10 @@ describe('ui server', () => {
     });
     expect(r.status).toBe(200);
     expect(JSON.parse(r.text)).toEqual({ columns: ['id'], rows: [{ id: 3001 }, { id: 3002 }] });
+    // Quoted keys that are write words are properties, not clauses.
+    const keys = await raw(ui.port, 'POST', '/query', { cypher: 'MATCH (n:Entity {node_id: 1001}) RETURN n.`settings` AS a, n.`set` AS b, n.`delete` AS c' });
+    expect(keys.status).toBe(200);
+    expect(JSON.parse(keys.text).rows).toEqual([{ a: null, b: null, c: null }]);
     const bad = await raw(ui.port, 'POST', '/query', { cypher: 'MATCH (n RETURN n' });
     expect(bad.status).toBe(400);
     expect((await raw(ui.port, 'POST', '/query', { params: {} })).status).toBe(400);

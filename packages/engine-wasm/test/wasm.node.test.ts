@@ -77,6 +77,11 @@ describe('write guard', () => {
       'MATCH (n) WITH n RETURN db.create.x(n)',
       'CALL dbms.setConfigValue',
       'CALL db.index.fulltext.createNodeIndex',
+      'MATCH (`n`) DELETE`n`',
+      'MATCH (`n`) SET`n`.x = 1',
+      'MATCH (`n`) REMOVE`n`.x',
+      'MATCH (`n`) DETACH DELETE`n`',
+      'MATCH (n)SET n.x = 1',
     ]) {
       expect(writeRefusal(cypher), cypher).not.toBeNull();
     }
@@ -90,6 +95,9 @@ describe('write guard', () => {
       'CALL db.labels() YIELD label RETURN label',
       'CALL db.schema.nodeTypeProperties() YIELD nodeType RETURN nodeType',
       'MATCH (a:Address) RETURN a.address AS address, count(*) AS settings',
+      'MATCH (n) RETURN n.`settings` AS s, n.`set` AS t, n.`delete` AS d',
+      'MATCH (n:`Set`) RETURN n AS `delete`',
+      'MATCH (n)-[r:`CREATE`]->(m) RETURN m.`merge` AS x',
       "MATCH (n) WHERE n.name STARTS WITH \"LOAD CSV\" RETURN n",
     ]) {
       expect(writeRefusal(cypher), cypher).toBeNull();
@@ -138,6 +146,10 @@ describe('wasm engine', () => {
     await expect(engine.query("LOAD CSV FROM 'file:///etc/passwd' AS r RETURN r")).rejects.toThrow(/LOAD CSV/);
     await expect(engine.query('CALL db.create.setNodeVectorProperty')).rejects.toThrow(/read-only/);
     await expect(engine.query('CALL/**/db.create.setNodeVectorProperty')).rejects.toThrow(/read-only/);
+    await expect(engine.query('MATCH (`n`:Entity) DETACH DELETE`n`')).rejects.toThrow(/read-only/);
+    await expect(engine.query('MATCH (`n`:Entity) SET`n`.x = 1')).rejects.toThrow(/read-only/);
+    // A quoted key that is a write word is a property.
+    expect((await engine.query('MATCH (n:Entity {node_id: 1001}) RETURN n.`set` AS s, n.`name` AS name')).rows).toHaveLength(1);
     // A write keyword inside a string literal is only a value.
     expect((await engine.query('MATCH (n:Entity) WHERE n.name = $n RETURN count(n) AS c', { n: 'CREATE' })).rows).toEqual([{ c: 0 }]);
     await engine.close();

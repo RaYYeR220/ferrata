@@ -18,30 +18,38 @@ function writeWord(segment: string): boolean {
 const writesByName = (bare: string) =>
   [...bare.matchAll(CALL_NAME), ...bare.matchAll(DOTTED_CALL)].some((m) => m[1]!.split('.').some(writeWord));
 
+const WORD_CHAR = /[\w$]/;
+
 /**
- * The statement with what is never a clause neutralised: a string literal becomes '', a comment a space (it
- * separates tokens: CALL, an empty block comment, then db.create.x is still a call), and a quoted name its bare
- * text (so CALL `db`.`create`.x still reads as a call to db.create.x).
+ * The statement with what is never a clause neutralised. A string literal becomes '' and a comment a space (it
+ * separates tokens: CALL, an empty block comment, then db.create.x is still a call). A quoted name becomes, for
+ * `names`, its bare text, so CALL `db`.`create`.x still reads as a call to db.create.x; otherwise a placeholder, so
+ * a quoted label, key or alias that is a write word (n:`Set`, n.`delete`, AS `set`) is never read as a clause.
+ * Either way it is padded with a space where it touches a word character, because Cypher reads DELETE`n` as two
+ * tokens: the keyword keeps its word boundary.
  */
-function bareText(cypher: string): string {
-  return cypher.replace(TOKENS, (t) => {
-    if (t.startsWith('`')) return t.slice(1, -1).replace(/``/g, '`').replace(/[^\w$]/g, '_');
+function normalise(cypher: string, names: boolean): string {
+  return cypher.replace(TOKENS, (t, at: number, all: string) => {
     if (t.startsWith('/')) return ' ';
-    return "''";
+    if (!t.startsWith('`')) return "''";
+    const text = names ? t.slice(1, -1).replace(/``/g, '`').replace(/[^\w$]/g, '_') : '_q_';
+    const before = WORD_CHAR.test(all.charAt(at - 1)) ? ' ' : '';
+    const after = WORD_CHAR.test(all.charAt(at + t.length)) ? ' ' : '';
+    return before + text + after;
   });
 }
 
 /**
  * Why a statement is refused, or null when its text shows no write: LOAD CSV (it reads local files), a write
- * clause anywhere outside literals and comments, or a write-named procedure or function.
+ * clause anywhere outside literals, quoted names and comments, or a write-named procedure or function.
  * The only guard for handles that are not read-only themselves (the browser engine, a recording UI server)
  * and a second one for those that are.
  */
 export function writeRefusal(cypher: string): string | null {
-  const bare = bareText(cypher);
-  if (LOAD_CSV.test(bare)) return 'LOAD CSV is refused: it reads files';
-  if (WRITE_CLASS.test(bare) || WRITE_CLAUSE.test(bare)) return 'write statements are refused: this engine is read-only';
-  if (writesByName(bare)) return 'write procedures are refused: this engine is read-only';
+  const clauses = normalise(cypher, false);
+  if (LOAD_CSV.test(clauses)) return 'LOAD CSV is refused: it reads files';
+  if (WRITE_CLASS.test(clauses) || WRITE_CLAUSE.test(clauses)) return 'write statements are refused: this engine is read-only';
+  if (writesByName(normalise(cypher, true))) return 'write procedures are refused: this engine is read-only';
   return null;
 }
 
