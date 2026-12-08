@@ -1,0 +1,849 @@
+{
+  "format_version": 5,
+  "next_node_id": 1969485,
+  "next_rel_id": 3273699,
+  "checkpoint_lsn": 5213,
+  "commit_ts": 5218,
+  "node_parts": [
+    {
+      "path": "nodes/0-262144-b4fa6ea1423ae34e21f6cdc7208e3706.parquet",
+      "id_lo": 0,
+      "id_hi": 262144,
+      "rows": 262144,
+      "bytes": 24566145
+    },
+    {
+      "path": "nodes/262144-778451-c73633c654b1aae0869e2336d69b2749.parquet",
+      "id_lo": 262144,
+      "id_hi": 778451,
+      "rows": 516307,
+      "bytes": 30311096
+    },
+    {
+      "path": "nodes/778451-1000000-72fb489e35e47412763a4dcba1978f76.parquet",
+      "id_lo": 778451,
+      "id_hi": 1000000,
+      "rows": 221549,
+      "bytes": 12907690
+    },
+    {
+      "path": "nodes/1000000-1573915-a924345bec76b31b343488d391cb1f35.parquet",
+      "id_lo": 1000000,
+      "id_hi": 1573915,
+      "rows": 573915,
+      "bytes": 24276141
+    },
+    {
+      "path": "nodes/1573915-2000000-99d86c6a6a7b3afa63b60e7541094fee.parquet",
+      "id_lo": 1573915,
+      "id_hi": 2000000,
+      "rows": 395570,
+      "bytes": 24434927
+    }
+  ],
+  "rel_parts": [
+    {
+      "path": "relationships/0-262144-9901a42b75ce310f950774c18206b2ab.parquet",
+      "id_lo": 0,
+      "id_hi": 262144,
+      "rows": 262144,
+      "bytes": 3906752
+    },
+    {
+      "path": "relationships/262144-1000000-34af9b552fdbfc11cb1683cb01730859.parquet",
+      "id_lo": 262144,
+      "id_hi": 1000000,
+      "rows": 737856,
+      "bytes": 11218833
+    },
+    {
+      "path": "relationships/1000000-1906240-63703ab98139b75e687842c19e6d66eb.parquet",
+      "id_lo": 1000000,
+      "id_hi": 1906240,
+      "rows": 906240,
+      "bytes": 15942176
+    },
+    {
+      "path": "relationships/1906240-2000000-e05ddda0bb23f7b9c976afaae60fb638.parquet",
+      "id_lo": 1906240,
+      "id_hi": 2000000,
+      "rows": 93760,
+      "bytes": 1648712
+    },
+    {
+      "path": "relationships/2000000-2906240-856692d6cfd09bdfcfa47f45533b0752.parquet",
+      "id_lo": 2000000,
+      "id_hi": 2906240,
+      "rows": 906240,
+      "bytes": 15610449
+    },
+    {
+      "path": "relationships/2906240-3000000-64cf31ed69a95e1faf2a939b7865d6e2.parquet",
+      "id_lo": 2906240,
+      "id_hi": 3000000,
+      "rows": 93760,
+      "bytes": 1681742
+    },
+    {
+      "path": "relationships/3000000-4000000-ec1c7ceb1c1ffc98f77fdc1c02512e3b.parquet",
+      "id_lo": 3000000,
+      "id_hi": 4000000,
+      "rows": 273699,
+      "bytes": 3783833
+    }
+  ],
+  "bytes_per_node": 59.03610840805217,
+  "bytes_per_rel": 16.49192116428792,
+  "codec": "parquet",
+  "indexes": [
+    {
+      "name": "ferrata_address_name",
+      "label": "Address",
+      "property": "name"
+    },
+    {
+      "name": "ferrata_address_node_id",
+      "label": "Address",
+      "property": "node_id"
+    },
+    {
+      "name": "ferrata_entity_node_id",
+      "label": "Entity",
+      "property": "node_id"
+    },
+    {
+      "name": "ferrata_intermediary_node_id",
+      "label": "Intermediary",
+      "property": "node_id"
+    },
+    {
+      "name": "ferrata_names",
+      "label": "Entity",
+      "property": "name,address#FULLTEXT#ferrata_names"
+    },
+    {
+      "name": "ferrata_officer_node_id",
+      "label": "Officer",
+      "property": "node_id"
+    },
+    {
+      "name": "ferrata_other_name",
+      "label": "Other",
+      "property": "name"
+    },
+    {
+      "name": "ferrata_other_node_id",
+      "label": "Other",
+      "property": "node_id"
+    },
+    {
+      "name": "index_147513b7",
+      "label": "Entity",
+      "property": "jurisdiction"
+    },
+    {
+      "name": "index_1f2768f9",
+      "label": "Officer",
+      "property": "countries"
+    },
+    {
+      "name": "index_26155e35",
+      "label": "Entity",
+      "property": "inactivation_date"
+    },
+    {
+      "name": "index_289c35e4",
+      "label": "Other",
+      "property": "lastEditTimestamp"
+    },
+    {
+      "name": "index_29d3207b",
+      "label": "Entity",
+      "property": "country_codes"
+    },
+    {
+      "name": "index_3a79336d",
+      "label": "Officer",
+      "property": "country_codes"
+    },
+    {
+      "name": "index_47b95af8",
+      "label": "Officer",
+      "property": "lastEditTimestamp"
+    },
+    {
+      "name": "index_62049bbd",
+      "label": "Entity",
+      "property": "service_provider"
+    },
+    {
+      "name": "index_625ada71",
+      "label": "Entity",
+      "property": "name"
+    },
+    {
+      "name": "index_67cbdd93",
+      "label": "Entity",
+      "property": "countries"
+    },
+    {
+      "name": "index_68d915b5",
+      "label": "Officer",
+      "property": "name"
+    },
+    {
+      "name": "index_6b54902f",
+      "label": "Address",
+      "property": "lastEditTimestamp"
+    },
+    {
+      "name": "index_71cc5b62",
+      "label": "Entity",
+      "property": "lastEditTimestamp"
+    },
+    {
+      "name": "index_75a0bb6a",
+      "label": "Entity",
+      "property": "incorporation_date"
+    },
+    {
+      "name": "index_8b99249d",
+      "label": "Intermediary",
+      "property": "lastEditTimestamp"
+    },
+    {
+      "name": "index_906e4a02",
+      "label": "Intermediary",
+      "property": "name"
+    },
+    {
+      "name": "index_a0613b7b",
+      "label": "Intermediary",
+      "property": "countries"
+    },
+    {
+      "name": "index_ace9c78d",
+      "label": "Intermediary",
+      "property": "status"
+    },
+    {
+      "name": "index_b64d1b31",
+      "label": "Intermediary",
+      "property": "sourceID"
+    },
+    {
+      "name": "index_bae7f573",
+      "label": "Intermediary",
+      "property": "country_codes"
+    },
+    {
+      "name": "index_bb8f2aa1",
+      "label": "Entity",
+      "property": "status"
+    },
+    {
+      "name": "index_d57832ae",
+      "label": "Address",
+      "property": "countries"
+    },
+    {
+      "name": "index_d697639d",
+      "label": "Entity",
+      "property": "struck_off_date"
+    },
+    {
+      "name": "index_efab475f",
+      "label": "Address",
+      "property": "country_codes"
+    },
+    {
+      "name": "index_f881eaf3",
+      "label": "Address",
+      "property": "sourceID"
+    },
+    {
+      "name": "index_fce950bc",
+      "label": "Officer",
+      "property": "sourceID"
+    },
+    {
+      "name": "index_ff57a372",
+      "label": "Entity",
+      "property": "sourceID"
+    },
+    {
+      "name": "route_goal",
+      "label": "Route",
+      "property": "goalEmbedding#VECTOR#route_goal"
+    },
+    {
+      "name": "route_signature",
+      "label": "Route",
+      "property": "signature#RANGE#route_signature"
+    },
+    {
+      "name": "walk_id",
+      "label": "Walk",
+      "property": "id#RANGE#walk_id"
+    }
+  ],
+  "constraints": [
+    {
+      "name": "route_signature",
+      "relationship": false,
+      "label": "Route",
+      "properties": [
+        "signature"
+      ],
+      "kind": "unique",
+      "property_type": null
+    },
+    {
+      "name": "walk_id",
+      "relationship": false,
+      "label": "Walk",
+      "properties": [
+        "id"
+      ],
+      "kind": "unique",
+      "property_type": null
+    }
+  ],
+  "theater": {
+    "databases": {
+      "neo4j": [
+        25,
+        false
+      ],
+      "system": [
+        25,
+        false
+      ],
+      "system_ontologies": [
+        25,
+        false
+      ]
+    },
+    "index_details": {
+      "ferrata_address_name": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Address"
+        ],
+        "properties": [
+          "name"
+        ],
+        "with_properties": []
+      },
+      "ferrata_address_node_id": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Address"
+        ],
+        "properties": [
+          "node_id"
+        ],
+        "with_properties": []
+      },
+      "ferrata_entity_node_id": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Entity"
+        ],
+        "properties": [
+          "node_id"
+        ],
+        "with_properties": []
+      },
+      "ferrata_intermediary_node_id": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Intermediary"
+        ],
+        "properties": [
+          "node_id"
+        ],
+        "with_properties": []
+      },
+      "ferrata_names": {
+        "kind": "Fulltext",
+        "relationship": false,
+        "labels": [
+          "Entity",
+          "Officer",
+          "Intermediary",
+          "Other",
+          "Address"
+        ],
+        "properties": [
+          "name",
+          "address"
+        ],
+        "with_properties": []
+      },
+      "ferrata_officer_node_id": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Officer"
+        ],
+        "properties": [
+          "node_id"
+        ],
+        "with_properties": []
+      },
+      "ferrata_other_name": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Other"
+        ],
+        "properties": [
+          "name"
+        ],
+        "with_properties": []
+      },
+      "ferrata_other_node_id": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Other"
+        ],
+        "properties": [
+          "node_id"
+        ],
+        "with_properties": []
+      },
+      "index_147513b7": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Entity"
+        ],
+        "properties": [
+          "jurisdiction"
+        ],
+        "with_properties": []
+      },
+      "index_1f2768f9": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Officer"
+        ],
+        "properties": [
+          "countries"
+        ],
+        "with_properties": []
+      },
+      "index_26155e35": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Entity"
+        ],
+        "properties": [
+          "inactivation_date"
+        ],
+        "with_properties": []
+      },
+      "index_289c35e4": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Other"
+        ],
+        "properties": [
+          "lastEditTimestamp"
+        ],
+        "with_properties": []
+      },
+      "index_29d3207b": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Entity"
+        ],
+        "properties": [
+          "country_codes"
+        ],
+        "with_properties": []
+      },
+      "index_3a79336d": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Officer"
+        ],
+        "properties": [
+          "country_codes"
+        ],
+        "with_properties": []
+      },
+      "index_47b95af8": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Officer"
+        ],
+        "properties": [
+          "lastEditTimestamp"
+        ],
+        "with_properties": []
+      },
+      "index_62049bbd": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Entity"
+        ],
+        "properties": [
+          "service_provider"
+        ],
+        "with_properties": []
+      },
+      "index_625ada71": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Entity"
+        ],
+        "properties": [
+          "name"
+        ],
+        "with_properties": []
+      },
+      "index_67cbdd93": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Entity"
+        ],
+        "properties": [
+          "countries"
+        ],
+        "with_properties": []
+      },
+      "index_68d915b5": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Officer"
+        ],
+        "properties": [
+          "name"
+        ],
+        "with_properties": []
+      },
+      "index_6b54902f": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Address"
+        ],
+        "properties": [
+          "lastEditTimestamp"
+        ],
+        "with_properties": []
+      },
+      "index_71cc5b62": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Entity"
+        ],
+        "properties": [
+          "lastEditTimestamp"
+        ],
+        "with_properties": []
+      },
+      "index_75a0bb6a": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Entity"
+        ],
+        "properties": [
+          "incorporation_date"
+        ],
+        "with_properties": []
+      },
+      "index_8b99249d": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Intermediary"
+        ],
+        "properties": [
+          "lastEditTimestamp"
+        ],
+        "with_properties": []
+      },
+      "index_906e4a02": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Intermediary"
+        ],
+        "properties": [
+          "name"
+        ],
+        "with_properties": []
+      },
+      "index_a0613b7b": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Intermediary"
+        ],
+        "properties": [
+          "countries"
+        ],
+        "with_properties": []
+      },
+      "index_ace9c78d": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Intermediary"
+        ],
+        "properties": [
+          "status"
+        ],
+        "with_properties": []
+      },
+      "index_b64d1b31": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Intermediary"
+        ],
+        "properties": [
+          "sourceID"
+        ],
+        "with_properties": []
+      },
+      "index_bae7f573": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Intermediary"
+        ],
+        "properties": [
+          "country_codes"
+        ],
+        "with_properties": []
+      },
+      "index_bb8f2aa1": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Entity"
+        ],
+        "properties": [
+          "status"
+        ],
+        "with_properties": []
+      },
+      "index_d57832ae": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Address"
+        ],
+        "properties": [
+          "countries"
+        ],
+        "with_properties": []
+      },
+      "index_d697639d": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Entity"
+        ],
+        "properties": [
+          "struck_off_date"
+        ],
+        "with_properties": []
+      },
+      "index_efab475f": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Address"
+        ],
+        "properties": [
+          "country_codes"
+        ],
+        "with_properties": []
+      },
+      "index_f881eaf3": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Address"
+        ],
+        "properties": [
+          "sourceID"
+        ],
+        "with_properties": []
+      },
+      "index_fce950bc": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Officer"
+        ],
+        "properties": [
+          "sourceID"
+        ],
+        "with_properties": []
+      },
+      "index_ff57a372": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Entity"
+        ],
+        "properties": [
+          "sourceID"
+        ],
+        "with_properties": []
+      },
+      "route_goal": {
+        "kind": "Vector",
+        "relationship": false,
+        "labels": [
+          "Route"
+        ],
+        "properties": [
+          "goalEmbedding"
+        ],
+        "with_properties": [
+          "wins"
+        ]
+      },
+      "route_signature": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Route"
+        ],
+        "properties": [
+          "signature"
+        ],
+        "with_properties": []
+      },
+      "walk_id": {
+        "kind": "Range",
+        "relationship": false,
+        "labels": [
+          "Walk"
+        ],
+        "properties": [
+          "id"
+        ],
+        "with_properties": []
+      }
+    },
+    "index_options": {
+      "ferrata_address_name": {},
+      "ferrata_address_node_id": {},
+      "ferrata_entity_node_id": {},
+      "ferrata_intermediary_node_id": {},
+      "ferrata_names": {
+        "indexConfig": {
+          "t": "map",
+          "v": {
+            "fulltext.analyzer": {
+              "t": "string",
+              "v": "standard-no-stop-words"
+            },
+            "fulltext.eventually_consistent": {
+              "t": "bool",
+              "v": false
+            }
+          }
+        }
+      },
+      "ferrata_officer_node_id": {},
+      "ferrata_other_name": {},
+      "ferrata_other_node_id": {},
+      "index_147513b7": {},
+      "index_1f2768f9": {},
+      "index_26155e35": {},
+      "index_289c35e4": {},
+      "index_29d3207b": {},
+      "index_3a79336d": {},
+      "index_47b95af8": {},
+      "index_62049bbd": {},
+      "index_625ada71": {},
+      "index_67cbdd93": {},
+      "index_68d915b5": {},
+      "index_6b54902f": {},
+      "index_71cc5b62": {},
+      "index_75a0bb6a": {},
+      "index_8b99249d": {},
+      "index_906e4a02": {},
+      "index_a0613b7b": {},
+      "index_ace9c78d": {},
+      "index_b64d1b31": {},
+      "index_bae7f573": {},
+      "index_bb8f2aa1": {},
+      "index_d57832ae": {},
+      "index_d697639d": {},
+      "index_efab475f": {},
+      "index_f881eaf3": {},
+      "index_fce950bc": {},
+      "index_ff57a372": {},
+      "route_goal": {
+        "indexConfig": {
+          "t": "map",
+          "v": {
+            "vector.default_search_expansion_factor": {
+              "t": "float",
+              "v": 3.0
+            },
+            "vector.dimensions": {
+              "t": "int",
+              "v": 384
+            },
+            "vector.hnsw.ef_construction": {
+              "t": "int",
+              "v": 100
+            },
+            "vector.hnsw.m": {
+              "t": "int",
+              "v": 16
+            },
+            "vector.quantization.type": {
+              "t": "string",
+              "v": "BINARY"
+            },
+            "vector.similarity_function": {
+              "t": "string",
+              "v": "COSINE"
+            }
+          }
+        }
+      },
+      "route_signature": {},
+      "walk_id": {}
+    },
+    "graph_types": {},
+    "current_graph_type": {
+      "node_types": [],
+      "edge_types": [],
+      "constraints": [],
+      "drop_constraint_names": []
+    },
+    "derived_constraints": {}
+  },
+  "query_engine": "in-memory",
+  "write_engine": "local"
+}
