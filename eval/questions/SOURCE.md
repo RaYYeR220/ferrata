@@ -38,3 +38,29 @@ It exists for ties at equal sort keys, which two engines may order differently, 
 sort direction, so `eval/results/summary.json` counts `match_tie_order` separately for every method. Ties that swap
 different rows in or out at a LIMIT cut-off stay `mismatch` (documented limitation). The rule lives in `score()` and
 applies to every method alike.
+
+# Pre-registered rulings (2026-12-08T12:29Z, before any full test run)
+
+Recorded after the 5-question model pilot (`eval/results/pilot.json`) and before any T1, T2, F or FR run on the
+test questions. They apply identically to every method and tier.
+
+**R1. Set semantics.** Rows are compared as sets: duplicate rows are ignored on both sides. Duplicates come from path
+multiplicity and parallel edges, not from meaning. Without ORDER BY, the candidate's distinct rows must equal the gold's
+distinct rows. With ORDER BY, both sides are de-duplicated keeping first occurrences and compared as sequences; the
+reordering rule (`match_tie_order`) is unchanged. LIMIT without ORDER BY: the candidate's distinct rows must be a
+subset of the unlimited gold pool and as many as the gold's distinct rows. Gold answers stored as digests carry
+set digests too (`rowsDigest.set`, `rowsDigest.orderedSet`, `distinctCount`), refreshed from the same Neo4j server
+and checked against the stored multiset digest. Parity and the headline set are recomputed with this scorer.
+
+**R2. One answer-shape instruction.** The same sentence is appended to the T1 prompt, the T2 system prompt and the
+Ferrata agent's system prompt:
+"Return whole nodes when the question asks for entities, officers, intermediaries or addresses; return a property
+only when the question names that property; keep every matching row unless the question asks for distinct/unique
+values or a count."
+
+**R3. Tuning on train only.** Ferrata's system prompt and tool descriptions may be tuned on a fixed 30-question
+subset of `offshoreleaks-train-sample.json`, in at most 3 iterations, and are then frozen (committed) before any test
+run. Subset: the train-sample questions whose gold status is `ok`, sorted by id, Fisher-Yates shuffled with
+mulberry32 seeded with `20261209` (`seededSample` in `eval/scripts/extract-questions.ts`), first 30. Test questions
+are never looked at while tuning. Train accuracy per iteration (F) and T1 once on the same 30 are reported in
+`eval/results/tuning/`.
