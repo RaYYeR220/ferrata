@@ -284,6 +284,8 @@ describe('writeSummary', () => {
       cand(ids[2]!, { violations: [{ kind: 'label', token: 'Company', detail: 'x' }], error: 'exec: boom' }),
     ];
     writeFileSync(join(res, 'small-T1.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
+    writeFileSync(join(res, 'small-T1.v2.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
+    writeFileSync(join(res, 'small-T1.v2.r2.jsonl'), [rows[0]!].map((r) => JSON.stringify(r)).join('\n') + '\n');
     writeFileSync(join(res, 'small-T1-repeat.jsonl'), [rows[0]!, { ...rows[1]!, correct: false, reason: 'mismatch' }].map((r) => JSON.stringify(r)).join('\n') + '\n');
     await writeSummary(res);
     expect(existsSync(join(res, 'summary.json'))).toBe(true);
@@ -298,6 +300,9 @@ describe('writeSummary', () => {
     expect(h.missing).toBe(head.size - 3);
     expect(s.results['small-T1'].goldOk.n).toBe(3);
     expect(s.variance['small-T1'].agreement).toBeCloseTo(0.5);
+    // a `.v2` run is its own entry, and its `.r2` repeat is compared with it
+    expect(s.results['small-T1.v2'].headline.correct).toBe(2);
+    expect(s.variance['small-T1.v2.r2'].agreement).toBe(1);
   });
 
   it('is byte-identical when regenerated from the same results, dated by the newest result line', async () => {

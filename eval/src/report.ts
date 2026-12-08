@@ -94,8 +94,9 @@ function latest(cands: Candidate[]): Candidate[] {
   return [...m.values()];
 }
 
-const RUN_FILE = /^(small|strong)-(T1|T2|F|FR)(-train)?\.jsonl$/;
-const REPEAT_FILE = /^(small|strong)-(T1|T2|F|FR)-repeat\.jsonl$/;
+// `.v2` marks a run on the engine-fix cursor (`small-F.v2.jsonl`); `.r2`/`.r3` are its unrecorded repeats.
+const RUN_FILE = /^(small|strong)-(T1|T2|F|FR)(\.v2)?(-train)?\.jsonl$/;
+const REPEAT_FILE = /^(small|strong)-(T1|T2|F|FR)(\.v2)?(-repeat|\.r\d+)\.jsonl$/;
 
 export const DEFINITIONS = {
   sets:
@@ -139,7 +140,7 @@ export async function writeSummary(resultsDir: string): Promise<void> {
     const m = RUN_FILE.exec(f);
     if (!m) continue;
     const name = f.replace(/\.jsonl$/, '');
-    const split: Split = m[3] ? 'train-sample' : 'test';
+    const split: Split = m[4] ? 'train-sample' : 'test';
     const cands = latest(seen(readCandidates(join(resultsDir, f))));
     runs.set(name, cands);
     const s = setsFor(split);
@@ -158,12 +159,12 @@ export async function writeSummary(resultsDir: string): Promise<void> {
   for (const f of files) {
     const m = REPEAT_FILE.exec(f);
     if (!m) continue;
-    const name = `${m[1]}-${m[2]}`;
+    const name = `${m[1]}-${m[2]}${m[3] ?? ''}`;
     const main = new Map((runs.get(name) ?? []).map((c) => [c.qid, c]));
     const rep = latest(seen(readCandidates(join(resultsDir, f)))).filter((c) => c.error !== 'budget' && main.has(c.qid));
     const same = rep.filter((c) => !!c.correct === !!main.get(c.qid)!.correct).length;
     const sameCypher = rep.filter((c) => (c.cypher ?? '').trim() === (main.get(c.qid)!.cypher ?? '').trim()).length;
-    variance[name] = { common: rep.length, agreement: ratio(same, rep.length), sameCypher: ratio(sameCypher, rep.length) };
+    variance[m[4] === '-repeat' ? name : `${name}${m[4]}`] = { common: rep.length, agreement: ratio(same, rep.length), sameCypher: ratio(sameCypher, rep.length) };
   }
 
   const summary = {
