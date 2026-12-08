@@ -13,7 +13,7 @@ import {
   type Scalar,
   type WalkState,
 } from '@ferrata/core';
-import { cursorTools, OPS } from '@ferrata/agent';
+import { capAnswer, checkArgs, cursorTools } from '@ferrata/agent';
 
 type Json = Record<string, unknown>;
 
@@ -25,42 +25,18 @@ export interface SessionOptions {
   log?: (msg: string) => void;
 }
 
-const AGGS = ['count', 'collect', 'min', 'max', 'sum', 'avg'];
 const isObj = (x: unknown): x is Json => typeof x === 'object' && x !== null && !Array.isArray(x);
-const isInt = (x: unknown): x is number => typeof x === 'number' && Number.isInteger(x);
-const isScalar = (x: unknown) => ['string', 'number', 'boolean'].includes(typeof x);
-const isStr = (x: unknown): x is string => typeof x === 'string' && x.length > 0;
-const opt = (x: unknown, t: string) => x === undefined || typeof x === t;
 
 const refusal = (tool: string, message: string) => ({ ok: false as const, refusal: { code: 'bad_args', message: `${tool}: ${message}`, suggestions: [] as unknown[] } });
 
-/** Returns a problem description, or null when the arguments are well formed. */
+/** Shared argument checks, plus the MCP-only extras (goal, confirm, reset). */
 function problem(tool: string, a: Json): string | null {
-  const must = (k: string, ok: boolean, what: string) => (ok ? null : `"${k}" must be ${what}`);
-  const filter = () =>
-    must('key', isStr(a.key), 'a non-empty string') ??
-    must('op', typeof a.op === 'string' && OPS.includes(a.op), `one of ${OPS.join(', ')}`) ??
-    (a.op === 'IS NULL' || a.op === 'IS NOT NULL'
-      ? null
-      : must('value', isScalar(a.value) || (Array.isArray(a.value) && a.value.length > 0 && a.value.every(isScalar)), 'a string, number, boolean or list of them'));
-  const goal = must('goal', opt(a.goal, 'string'), 'a string');
-  switch (tool) {
-    case 'find': return must('text', isStr(a.text), 'a non-empty string') ?? must('label', opt(a.label, 'string'), 'a string') ?? goal;
-    case 'start': return must('label', isStr(a.label), 'a non-empty string') ?? goal;
-    case 'focus': return must('nodeId', isInt(a.nodeId), 'an integer');
-    case 'filter': case 'filter_rel': return filter();
-    case 'hop': return must('type', isStr(a.type), 'a non-empty string') ?? must('dir', a.dir === 'out' || a.dir === 'in', '"out" or "in"') ?? must('label', opt(a.label, 'string'), 'a string');
-    case 'connect': return must('from', isInt(a.from), 'an integer') ?? must('to', isInt(a.to), 'an integer') ?? must('maxHops', a.maxHops === undefined || isInt(a.maxHops), 'an integer');
-    case 'confirm': return must('walkId', isStr(a.walkId), 'a non-empty string');
-    case 'answer':
-      return (
-        must('return', Array.isArray(a.return) && a.return.length > 0 && a.return.every((i) => isObj(i) && typeof i.v === 'string' && opt(i.key, 'string') && opt(i.as, 'string') && opt(i.distinct, 'boolean') && (i.agg === undefined || AGGS.includes(i.agg as string))), 'a non-empty list of {v, key?, agg?, distinct?, as?}') ??
-        must('distinct', opt(a.distinct, 'boolean'), 'a boolean') ??
-        must('limit', a.limit === undefined || (isInt(a.limit) && a.limit > 0), 'a positive integer') ??
-        must('orderBy', a.orderBy === undefined || (Array.isArray(a.orderBy) && a.orderBy.every((i) => isObj(i) && isInt(i.item) && opt(i.desc, 'boolean'))), 'a list of {item, desc?}')
-      );
-    default: return null;
-  }
+  if (tool === 'confirm') return typeof a.walkId === 'string' && a.walkId ? null : '"walkId" must be a non-empty string';
+  if (tool === 'reset') return null;
+  const bad = checkArgs(tool, a);
+  if (bad) return bad;
+  if ((tool === 'find' || tool === 'start') && a.goal !== undefined && typeof a.goal !== 'string') return '"goal" must be a string';
+  return null;
 }
 
 const DESCRIPTIONS: Record<string, string> = {
@@ -100,6 +76,10 @@ export function toolDefs(): ToolDef[] {
   return defs;
 }
 
+const ANSWER_ROWS = 50;
+const ANSWER_CHARS = 20_000;
+export type CappedRows = ReturnType<typeof capAnswer<AnswerResult>>;
+
 const EMPTY = (goal: string): WalkState => ({ goal, steps: [], pattern: null, cypher: null, frontier: null });
 
 /** Node ids found in answer rows: a node_id column, or nodes carrying a node_id property. */
@@ -119,7 +99,8 @@ export class WalkSession {
   readonly runId: string | undefined;
   private cursor: Cursor | null = null;
   private goal: string | null = null;
-  private lastAnswer: AnswerResult | undefined;
+  private lastAnswer: CappedRows | undefined;
+  private chain: Promise<unknown> = Promise.resolve();
   private lastWalkId: string | undefined;
   private t0 = Date.now();
   private warnedEmbed = false;
@@ -132,15 +113,33 @@ export class WalkSession {
     return this.cursor ? this.cursor.state() : EMPTY(this.goal ?? '');
   }
 
-  get answer(): AnswerResult | undefined {
+  get answer(): CappedRows | undefined {
     return this.lastAnswer;
+  }
+
+  /** What /runs keeps once the session is over. */
+  snapshot(): { state: WalkState; answer?: CappedRows } {
+    return { state: this.state(), ...(this.lastAnswer ? { answer: this.lastAnswer } : {}) };
+  }
+
+  /** Drops the cursor and the answer; the session is finished. */
+  dispose(): void {
+    this.cursor = null;
+    this.lastAnswer = undefined;
   }
 
   private cur(goal?: string): Cursor {
     return (this.cursor ??= new Cursor(this.o.engine, this.o.catalog, goal ? { goal } : null));
   }
 
-  async call(tool: string, raw: unknown): Promise<unknown> {
+  /** Calls run one at a time, in arrival order. */
+  call(tool: string, raw: unknown): Promise<unknown> {
+    const run = this.chain.then(() => this.dispatch(tool, raw));
+    this.chain = run.catch(() => undefined);
+    return run;
+  }
+
+  private async dispatch(tool: string, raw: unknown): Promise<unknown> {
     const a: Json = isObj(raw) ? raw : {};
     if (raw !== undefined && raw !== null && !isObj(raw)) return refusal(tool, 'arguments must be an object');
     const bad = problem(tool, a);
@@ -176,7 +175,8 @@ export class WalkSession {
     const cursor = this.cur();
     const r = await cursor.answer(a as unknown as AnswerSpec);
     if (!r.ok) return r;
-    this.lastAnswer = r.result;
+    const capped = capAnswer(r.result, { rows: ANSWER_ROWS, chars: ANSWER_CHARS });
+    this.lastAnswer = capped;
     let walkId: string | undefined;
     if (this.o.record) {
       try {
@@ -186,7 +186,7 @@ export class WalkSession {
         this.o.log?.(`could not record walk: ${e instanceof Error ? e.message : String(e)}`);
       }
     }
-    return walkId ? { ...r, walkId } : r;
+    return { ok: true as const, result: capped, ...(walkId ? { walkId } : {}) };
   }
 
   private async recordAnswer(cursor: Cursor, result: AnswerResult): Promise<string> {

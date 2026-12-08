@@ -4,6 +4,7 @@ import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { buildCatalog, type Catalog, type Engine } from '@ferrata/core';
 import { openFixture } from '../../../packages/core/test/fixture/open';
+import { request } from 'node:http';
 import { createMcpServer, startMcp } from '../src/mcp/server';
 import { WalkSession } from '../src/mcp/session';
 
@@ -146,4 +147,102 @@ describe('mcp recording', () => {
     expect(((await session.call('confirm', { walkId: ans.walkId })) as any).confirmed).toBe(true);
     await w.close();
   }, 60_000);
+});
+
+describe('mcp hardening', () => {
+  it('caps answer rows structurally and keeps full node ids for recording', async () => {
+    let inflate = false;
+    const wrapped: Engine = {
+      ...engine,
+      profile: undefined,
+      query: async (c, p) => {
+        const r = await engine.query(c, p);
+        return inflate && /RETURN/.test(c) ? { ...r, rows: Array.from({ length: 300 }, (_, i) => ({ ...(r.rows[i % Math.max(1, r.rows.length)] ?? {}), i })) } : r;
+      },
+    };
+    const session = new WalkSession({ engine: wrapped, catalog, record: false });
+    await session.call('start', { label: 'Entity' });
+    inflate = true;
+    const ans = (await session.call('answer', { return: [{ v: 'e0', key: 'name' }] })) as any;
+    expect(ans.ok).toBe(true);
+    expect(ans.result.rows.length).toBe(50);
+    expect(ans.result.rowCount).toBe(300);
+    expect(ans.result.truncated).toBe(true);
+    expect(ans.result.note).toMatch(/first 50 of 300/);
+    expect(JSON.stringify(ans).length).toBeLessThan(21_000);
+    expect(session.answer?.rows.length).toBe(50);
+  });
+
+  it('turns an engine failure inside a tool into an error result', async () => {
+    const boom: Engine = { ...engine, query: () => Promise.reject(new Error('disk on fire')) };
+    const session = new WalkSession({ engine: boom, catalog, record: false });
+    const server = createMcpServer(session, catalog);
+    const [a, b] = InMemoryTransport.createLinkedPair();
+    const client = new Client({ name: 't', version: '0' });
+    await Promise.all([server.connect(a), client.connect(b)]);
+    const r = await client.callTool({ name: 'find', arguments: { text: 'MOSSACK' } });
+    // either an isError result or a refusal that carries the failure; never a thrown protocol error
+    expect(JSON.stringify(r.content)).toMatch(/disk on fire|fail|unavailable|error/i);
+    // the session still works afterwards
+    expect((await client.listTools()).tools.length).toBe(13);
+  });
+
+  it('serializes calls within a session', async () => {
+    const order: string[] = [];
+    const slow: Engine = {
+      ...engine,
+      query: async (c, p) => {
+        order.push('in');
+        await new Promise((r) => setTimeout(r, 15));
+        const r = await engine.query(c, p);
+        order.push('out');
+        return r;
+      },
+    };
+    const s = new WalkSession({ engine: slow, catalog, record: false });
+    await Promise.all([s.call('start', { label: 'Entity' }), s.call('start', { label: 'Officer' })]);
+    // never two statements in flight
+    let depth = 0;
+    for (const o of order) {
+      depth += o === 'in' ? 1 : -1;
+      expect(depth).toBeLessThanOrEqual(1);
+    }
+  });
+
+  it('http: bad body, duplicate run, cleanup after close, foreign origin', async () => {
+    const h = await startMcp({ engine, catalog, transport: { http: 0 }, record: false, log: () => {} });
+    try {
+      const base = h.url!;
+      const bad = await fetch(`${base}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{nope' });
+      expect(bad.status).toBe(400);
+      const huge = await fetch(`${base}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: 'x'.repeat(4_100_000) });
+      expect(huge.status).toBe(413);
+
+      const status = await new Promise<number>((resolve, reject) => {
+        const rq = request(`${base}/runs/x`, { headers: { origin: 'https://evil.example' } }, (res) => { res.resume(); resolve(res.statusCode ?? 0); });
+        rq.on('error', reject);
+        rq.end();
+      });
+      expect(status).toBe(403);
+
+      const t1 = new StreamableHTTPClientTransport(new URL(`${base}/mcp?run=dup`));
+      const c1 = new Client({ name: 't', version: '0' });
+      await c1.connect(t1);
+      await call(c1, 'start', { label: 'Entity' });
+      const c2 = new Client({ name: 't', version: '0' });
+      await expect(c2.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp?run=dup`)))).rejects.toThrow();
+
+      await t1.terminateSession();
+      await c1.close();
+      const after = (await (await fetch(`${base}/runs/dup`)).json()) as any;
+      expect(after.state.steps.length).toBe(1);
+
+      // a finished run id may be reused
+      const c3 = new Client({ name: 't', version: '0' });
+      await c3.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp?run=dup`)));
+      await c3.close();
+    } finally {
+      await h.close();
+    }
+  });
 });

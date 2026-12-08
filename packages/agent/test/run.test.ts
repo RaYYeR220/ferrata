@@ -217,3 +217,30 @@ describe.skipIf(process.env.FERRATA_LIVE !== '1' || !process.env.VENICE_API_KEY)
     expect(['answered', 'step_cap', 'gave_up']).toContain(r.outcome);
   });
 });
+
+import { capAnswer, capLists, checkArgs } from '../src/args';
+
+describe('shared args and caps', () => {
+  it('checkArgs flags bad calls and accepts good ones', () => {
+    expect(checkArgs('focus', { nodeId: 'x' })).toMatch(/nodeId/);
+    expect(checkArgs('focus', { nodeId: 3 })).toBeNull();
+    expect(checkArgs('filter', { key: 'a', op: 'LIKE', value: 1 })).toMatch(/op/);
+    expect(checkArgs('connect', { from: 1, to: 2, maxHops: 'x' })).toMatch(/maxHops/);
+    expect(checkArgs('nope', {})).toBe('unknown tool');
+  });
+  it('capAnswer keeps valid JSON and reports the total', () => {
+    const rows = Array.from({ length: 200 }, (_, i) => ({ i, s: 'x'.repeat(500) }));
+    const c = capAnswer({ cypher: 'MATCH', params: {}, columns: ['i'], rows }, { rows: 50, chars: 5000 });
+    expect(c.rowCount).toBe(200);
+    expect(c.rows.length).toBeLessThan(50);
+    expect(JSON.stringify(c).length).toBeLessThanOrEqual(5000);
+    expect(c.truncated).toBe(true);
+    const small = capAnswer({ rows: [{ a: 1 }] });
+    expect(small.truncated).toBeUndefined();
+  });
+  it('capLists shortens lists and stays parseable', () => {
+    const out = capLists({ ok: true, hits: Array.from({ length: 400 }, (_, i) => ({ i, n: 'name' + i })) }, 3000) as any;
+    expect(JSON.stringify(out).length).toBeLessThanOrEqual(3000);
+    expect(out.truncated).toBe(true);
+  });
+});

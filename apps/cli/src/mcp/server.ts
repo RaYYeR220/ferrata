@@ -63,17 +63,33 @@ export function createMcpServer(session: WalkSession, catalog?: Catalog): Server
   return server;
 }
 
+class HttpError extends Error {
+  constructor(readonly status: number, message: string) {
+    super(message);
+  }
+}
+
+const MAX_BODY = 4_000_000;
+const MAX_RUNS = 1000;
+
 async function readBody(req: IncomingMessage): Promise<unknown> {
   const chunks: Buffer[] = [];
   let n = 0;
   for await (const c of req) {
     n += (c as Buffer).length;
-    if (n > 4_000_000) throw new Error('request too large');
+    if (n > MAX_BODY) throw new HttpError(413, 'request body too large');
     chunks.push(c as Buffer);
   }
-  const s = Buffer.concat(chunks).toString('utf8');
-  return s ? JSON.parse(s) : undefined;
+  const text = Buffer.concat(chunks).toString('utf8');
+  try {
+    return text ? JSON.parse(text) : undefined;
+  } catch {
+    throw new HttpError(400, 'request body is not valid JSON');
+  }
 }
+
+const LOCAL_HOST = /^(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i;
+const LOCAL_ORIGIN = /^https?:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$/i;
 
 const send = (res: ServerResponse, status: number, body: unknown) => {
   res.writeHead(status, { 'content-type': 'application/json' });
@@ -96,15 +112,30 @@ export async function startMcp(o: McpOptions): Promise<{ close(): Promise<void>;
   }
 
   const live = new Map<string, { transport: StreamableHTTPServerTransport; server: Server }>();
-  const runs = new Map<string, WalkSession>();
+  /** Live runs hold their session; finished runs keep only a capped snapshot. Oldest are dropped first. */
+  const runs = new Map<string, { session?: WalkSession; done?: ReturnType<WalkSession['snapshot']> }>();
+  const remember = (id: string, entry: { session?: WalkSession; done?: ReturnType<WalkSession['snapshot']> }) => {
+    runs.delete(id);
+    runs.set(id, entry);
+    while (runs.size > MAX_RUNS) runs.delete(runs.keys().next().value as string);
+  };
 
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
+    // DNS-rebinding guard: only loopback names, and no foreign browser origins.
+    const origin = req.headers.origin;
+    if (!LOCAL_HOST.test(req.headers.host ?? '') || (origin !== undefined && !LOCAL_ORIGIN.test(origin))) return send(res, 403, { error: 'forbidden host or origin' });
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
     const run = /^\/runs\/([^/]+)$/.exec(url.pathname);
     if (run && req.method === 'GET') {
-      const s = runs.get(decodeURIComponent(run[1]!));
-      if (!s) return send(res, 404, { error: 'unknown run' });
-      return send(res, 200, { state: s.state(), ...(s.answer ? { answer: s.answer } : {}) });
+      let id: string;
+      try {
+        id = decodeURIComponent(run[1]!);
+      } catch {
+        return send(res, 400, { error: 'bad run id' });
+      }
+      const r = runs.get(id);
+      if (!r) return send(res, 404, { error: 'unknown run' });
+      return send(res, 200, r.session ? r.session.snapshot() : r.done);
     }
     if (url.pathname !== '/mcp') return send(res, 404, { error: 'not found' });
 
@@ -114,17 +145,21 @@ export async function startMcp(o: McpOptions): Promise<{ close(): Promise<void>;
       const body = await readBody(req);
       if (existing) return existing.transport.handleRequest(req, res, body);
       if (sid || !isInitializeRequest(body)) return rpcError(res, 400, sid ? 'unknown session' : 'no session id; send initialize first');
-      const session = mk(url.searchParams.get('run') ?? undefined);
+      const runId = url.searchParams.get('run') ?? undefined;
+      if (runId && runs.get(runId)?.session) return rpcError(res, 409, `run ${runId} is already live`);
+      const session = mk(runId);
       const server = createMcpServer(session, o.catalog);
       const transport = new StreamableHTTPServerTransport({
         sessionIdGenerator: randomUUID,
         onsessioninitialized: (id) => {
           live.set(id, { transport, server });
-          if (session.runId) runs.set(session.runId, session);
+          if (session.runId) remember(session.runId, { session });
         },
       });
       transport.onclose = () => {
         if (transport.sessionId) live.delete(transport.sessionId);
+        if (session.runId && runs.get(session.runId)?.session === session) remember(session.runId, { done: session.snapshot() });
+        session.dispose();
       };
       await server.connect(transport);
       return transport.handleRequest(req, res, body);
@@ -139,7 +174,8 @@ export async function startMcp(o: McpOptions): Promise<{ close(): Promise<void>;
   const http: HttpServer = createServer((req, res) => {
     handle(req, res).catch((e) => {
       log(`request failed: ${e instanceof Error ? e.message : String(e)}`);
-      if (!res.headersSent) rpcError(res, 500, 'internal error');
+      const status = e instanceof HttpError ? e.status : 500;
+      if (!res.headersSent) rpcError(res, status, e instanceof HttpError ? e.message : 'internal error');
       else res.end();
     });
   });

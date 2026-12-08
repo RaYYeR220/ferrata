@@ -11,7 +11,8 @@ import {
 } from '@ferrata/core';
 import { Budget, BudgetExceeded } from './budget';
 import type { LlmClient } from './llm';
-import { cursorTools, OPS } from './tools';
+import { checkArgs, capLists } from './args';
+import { cursorTools } from './tools';
 
 export interface AgentResult {
   outcome: 'answered' | 'gave_up' | 'step_cap' | 'error';
@@ -39,10 +40,6 @@ const MAX_TOKENS = 800;
 type Json = Record<string, unknown>;
 
 const isObj = (x: unknown): x is Json => typeof x === 'object' && x !== null && !Array.isArray(x);
-const isScalar = (x: unknown): x is Scalar => ['string', 'number', 'boolean'].includes(typeof x);
-const opt = (x: unknown, t: string) => x === undefined || typeof x === t;
-const AGGS = ['count', 'collect', 'min', 'max', 'sum', 'avg'];
-const isInt = (x: unknown): x is number => typeof x === 'number' && Number.isInteger(x);
 
 const badArgs = (tool: string, why: string) => ({
   ok: false as const,
@@ -76,38 +73,8 @@ function parseArgs(name: string, raw: string): { args: Json } | { refusal: Retur
     return { refusal: badArgs(name, 'arguments are not valid JSON') };
   }
   if (!isObj(parsed)) return { refusal: badArgs(name, 'arguments must be a JSON object') };
-  const v: Json = parsed;
-  const need = (k: string, ok: (x: unknown) => boolean, what: string) =>
-    ok(v[k]) ? null : { refusal: badArgs(name, `"${k}" must be ${what}`) };
-  const optStr = (k: string) => (v[k] === undefined || typeof v[k] === 'string' ? null : { refusal: badArgs(name, `"${k}" must be a string`) });
-  const checks: Record<string, () => { refusal: ReturnType<typeof badArgs> } | null> = {
-    find: () => need('text', (x) => typeof x === 'string' && x.length > 0, 'a non-empty string') ?? optStr('label'),
-    start: () => need('label', (x) => typeof x === 'string' && x.length > 0, 'a non-empty string'),
-    focus: () => need('nodeId', isInt, 'an integer'),
-    look: () => null,
-    back: () => null,
-    routes: () => null,
-    filter: filterCheck,
-    filter_rel: filterCheck,
-    hop: () => need('type', (x) => typeof x === 'string' && x.length > 0, 'a non-empty string') ?? need('dir', (x) => x === 'out' || x === 'in', '"out" or "in"') ?? optStr('label'),
-    connect: () => need('from', isInt, 'an integer') ?? need('to', isInt, 'an integer'),
-    answer: () =>
-      need('return', (x) => Array.isArray(x) && x.length > 0 && x.every((i) => isObj(i) && typeof i.v === 'string' && opt(i.key, 'string') && opt(i.as, 'string') && opt(i.distinct, 'boolean') && (i.agg === undefined || AGGS.includes(i.agg as string))), 'a non-empty list of {v, key?, agg?, distinct?, as?}') ??
-      need('distinct', (x) => opt(x, 'boolean'), 'a boolean') ??
-      need('limit', (x) => x === undefined || (isInt(x) && x > 0), 'a positive integer') ??
-      need('orderBy', (x) => x === undefined || (Array.isArray(x) && x.every((i) => isObj(i) && isInt(i.item) && opt(i.desc, 'boolean'))), 'a list of {item, desc?}'),
-  };
-  function filterCheck() {
-    const bad = need('key', (x) => typeof x === 'string' && x.length > 0, 'a non-empty string') ?? need('op', (x) => typeof x === 'string' && OPS.includes(x), `one of ${OPS.join(', ')}`);
-    if (bad) return bad;
-    const nullary = v.op === 'IS NULL' || v.op === 'IS NOT NULL';
-    if (nullary) return null;
-    return need('value', (x) => isScalar(x) || (Array.isArray(x) && x.length > 0 && x.every(isScalar)), 'a string, number, boolean or list of them');
-  }
-  const check = Object.hasOwn(checks, name) ? checks[name] : undefined;
-  if (!check) return { refusal: badArgs(name, 'unknown tool') };
-  const bad = check();
-  return bad ?? { args: v };
+  const bad = checkArgs(name, parsed);
+  return bad ? { refusal: badArgs(name, bad) } : { args: parsed };
 }
 
 export async function runFerrata(o: {
