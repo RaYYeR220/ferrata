@@ -60,7 +60,7 @@ function wrap(conn: Conn, readOnly: boolean, close: () => void): Engine {
  *
  * Relate 1.5.0 reports a second writable open of a held store only as a generic
  * `internal error` (code Neo.DatabaseError.General.UnknownError, GQLSTATUS 42000),
- * so a failed writable open of an existing directory is mapped to StoreLockedError.
+ * so a failed writable open is mapped to StoreLockedError only when a read-only open of the same path succeeds.
  */
 export function openNative(path: string, opts: OpenNativeOptions = {}): Engine {
   const readOnly = opts.readOnly ?? false;
@@ -68,7 +68,9 @@ export function openNative(path: string, opts: OpenNativeOptions = {}): Engine {
   try {
     db = Database.open(path, { readOnly });
   } catch (e) {
-    if (!readOnly && path !== ':memory:' && isGenericInternal(e)) throw new StoreLockedError(path, { cause: e });
+    if (!readOnly && path !== ':memory:' && isGenericInternal(e) && isHeldByWriter(path)) {
+      throw new StoreLockedError(path, { cause: e });
+    }
     throw e;
   }
   const conn = db.connect();
@@ -84,6 +86,19 @@ export function openNative(path: string, opts: OpenNativeOptions = {}): Engine {
 }
 
 function isGenericInternal(e: unknown): boolean {
-  const err = e as { code?: string | null; gqlStatus?: string | null; message?: string };
-  return err?.message === 'internal error' || err?.code === 'Neo.DatabaseError.General.UnknownError';
+  const err = e as { code?: string | null; message?: string };
+  return err?.code === 'Neo.DatabaseError.General.UnknownError' && err?.message === 'internal error';
+}
+
+/**
+ * The generic open failure is identical for a held store and a junk directory. A read-only open
+ * succeeds while a writer holds a healthy store and fails on a junk one, so use it to tell them apart.
+ */
+function isHeldByWriter(path: string): boolean {
+  try {
+    Database.open(path, { readOnly: true });
+    return true; // the 1.5.0 client has no close; the probe handle is released when collected
+  } catch {
+    return false;
+  }
 }

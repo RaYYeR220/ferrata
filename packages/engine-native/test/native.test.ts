@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -67,6 +67,20 @@ describe('native engine', () => {
     }
     expect(err).toBeInstanceOf(StoreLockedError);
     expect((err as StoreLockedError).hint).toContain('--read-only');
+  });
+
+  it('junk directory is not reported as locked', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ferrata-junk-'));
+    dirs.push(dir);
+    writeFileSync(join(dir, 'junk.bin'), 'not a store');
+    let err: unknown;
+    try {
+      openNative(dir);
+    } catch (e) {
+      err = e;
+    }
+    expect(err).toBeDefined();
+    expect(err).not.toBeInstanceOf(StoreLockedError);
   });
 
   it('profile returns dbHits', async () => {
