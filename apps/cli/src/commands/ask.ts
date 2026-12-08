@@ -17,10 +17,10 @@ const DEFAULT_MODEL = 'qwen-4-35b-a3b';
 /** `ferrata ask "<question>"`: an LLM walks the graph with the cursor tools; prints steps, Cypher, rows, cost. */
 export async function ask(question: string, o: AskOptions): Promise<number> {
   if (!question.trim()) throw new UsageError('give a question: ferrata ask "who owns Wintris Inc.?"');
-  const baseURL = process.env.FERRATA_BASE_URL ?? VENICE_BASE_URL;
+  const baseURL = process.env.FERRATA_BASE_URL || VENICE_BASE_URL;
   const apiKey = process.env.FERRATA_API_KEY || process.env.VENICE_API_KEY;
   if (!apiKey) throw new UsageError('no API key: set FERRATA_API_KEY (or VENICE_API_KEY for Venice); FERRATA_BASE_URL / FERRATA_MODEL are optional');
-  const model = o.model ?? process.env.FERRATA_MODEL ?? DEFAULT_MODEL;
+  const model = o.model ?? (process.env.FERRATA_MODEL || DEFAULT_MODEL);
   const llm = openAiCompatible({ baseURL, apiKey, model, timeoutMs: 60_000 });
   const store = await openStore({ store: o.store, readOnly: !o.record, names: true });
   try {

@@ -131,3 +131,23 @@ describe('ferrata cli', () => {
     held = null;
   });
 });
+
+describe('.env', () => {
+  it('loads <repo>/.env without overriding what is already set, and is a no-op without one', async () => {
+    const { loadDotEnv } = await import('../src/env');
+    const root = mkdtempSync(join(tmpdir(), 'ferrata-env-'));
+    try {
+      expect(loadDotEnv(root)).toBeNull();
+      expect(loadDotEnv(null)).toBeNull();
+      writeFileSync(join(root, '.env'), '# comment\nFERRATA_TEST_FROM_FILE=file\nFERRATA_TEST_PRESET=file\n');
+      process.env.FERRATA_TEST_PRESET = 'shell';
+      expect(loadDotEnv(root)).toBe(join(root, '.env'));
+      expect(process.env.FERRATA_TEST_FROM_FILE).toBe('file');
+      expect(process.env.FERRATA_TEST_PRESET).toBe('shell');
+    } finally {
+      delete process.env.FERRATA_TEST_FROM_FILE;
+      delete process.env.FERRATA_TEST_PRESET;
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});

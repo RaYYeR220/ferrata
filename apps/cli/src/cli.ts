@@ -1,5 +1,6 @@
 import { Command, CommanderError } from 'commander';
 import { describeError, err, UsageError } from './commands/common';
+import { loadDotEnv } from './env';
 
 const FULL_NOTE = 'Default store: <repo>/stores/offshoreleaks (open takes ~30 s and ~7 GB RAM). stores/offshoreleaks-slice is the low-RAM fallback.';
 const storeOpt = '--store <dir>';
@@ -61,7 +62,7 @@ export function buildProgram(run: (code: number) => void): Command {
     .command('eval')
     .description('run the eval: fetch-gold | pilot | run | report | tune | balance (spawns eval/src/cli.ts under tsx)')
     .argument('<subcommand>', 'fetch-gold | pilot | run | report | tune | balance')
-    .argument('[args...]', 'passed through: --tier small --method T1|T2|F|FR --model --store --record --fresh --resume --limit')
+    .argument('[args...]', 'passed through: --tier small --method T1|T2|F|FR --model --store --record --fresh --resume --limit --out <file>')
     .allowUnknownOption()
     .helpOption('-h, --help')
     .action(act(async (sub: string, rest: string[]) => (await import('./commands/eval')).evalCommand([sub, ...rest])));
@@ -109,6 +110,12 @@ export function buildProgram(run: (code: number) => void): Command {
 /** Runs the CLI; returns the process exit code. */
 export async function main(argv: string[]): Promise<number> {
   let code = 0;
+  try {
+    loadDotEnv();
+  } catch (e) {
+    err(`ferrata: could not read .env: ${e instanceof Error ? e.message.split(/\r?\n/)[0] : String(e)}`);
+    return 2;
+  }
   const program = buildProgram((c) => (code = c));
   try {
     await program.parseAsync(argv, { from: 'user' });
