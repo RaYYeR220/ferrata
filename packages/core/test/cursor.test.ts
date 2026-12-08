@@ -298,6 +298,22 @@ describe('cursor refusals carry fix-its', () => {
     expect(cs.suggestions).toContainEqual({ key: 'name', value: 'SAMOA PACIFIC VENTURES LIMITED', count: 1 });
   });
 
+  it('text keys (as on the full store) are grounded by case, substring and fulltext', async () => {
+    const textCat = await buildCatalog(engine, { enumMaxDistinct: 4 });
+    expect(textCat.props.find((p) => p.owner === 'Entity' && p.key === 'name')?.kind).toBe('text');
+    const c = new Cursor(engine, textCat);
+    const m = menuOf(await c.start('Entity'));
+    expect(m.props.find((p) => p.key === 'name')?.examples?.length).toBeGreaterThan(0);
+    const ci = refusalOf(await c.filter('name', '=', 'golden harbour ltd.'));
+    expect(ci.code).toBe('unknown_value');
+    expect(ci.suggestions[0]).toEqual({ key: 'name', value: 'GOLDEN HARBOUR LTD.', count: 1 });
+    const words = refusalOf(await c.filter('name', '=', 'HARBOUR GOLDEN'));
+    expect(words.suggestions).toContainEqual({ key: 'name', value: 'GOLDEN HARBOUR LTD.', count: 1 });
+    menuOf(await c.filter('jurisdiction', '=', 'SAM'));
+    expect(refusalOf(await c.filter('name', '=', 'GOLDEN HARBOUR LTD.')).code).toBe('empty_frontier');
+    expect(menuOf(await c.filter('name', '=', 'CORAL SEA MANAGEMENT LIMITED')).at.size).toBe(1);
+  });
+
   it('hop must be in the menu and names its target when ambiguous', async () => {
     const c = cursor();
     menuOf(await c.start('Officer'));
