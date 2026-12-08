@@ -1,0 +1,20 @@
+{
+  "name": "ferrata",
+  "version": "0.1.0",
+  "type": "module",
+  "license": "MIT",
+  "description": "A graph-walking cursor for AI agents over Relate.",
+  "bin": { "ferrata": "./dist/bin.js" },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsup src/index.ts --format esm --dts --clean",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@ferrata/agent": "*",
+    "@ferrata/core": "*",
+    "@modelcontextprotocol/sdk": "^1.32.2"
+  }
+}
