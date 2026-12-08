@@ -8,7 +8,7 @@
   "workspaces": ["packages/*", "apps/*", "eval"],
   "scripts": {
     "build": "npm run build --workspaces --if-present",
-    "setup": "npm ci && npm run build && node scripts/fetch-relate.mjs",
+    "setup": "npm ci && npm run build && npm rebuild ferrata && node scripts/fetch-relate.mjs",
     "test": "vitest run",
     "lint": "tsc --noEmit -p tsconfig.base.json && npm run lint --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present"
