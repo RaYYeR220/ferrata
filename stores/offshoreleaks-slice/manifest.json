@@ -1,41 +1,31 @@
 {
   "format_version": 5,
-  "next_node_id": 118868,
-  "next_rel_id": 89797,
-  "checkpoint_lsn": 71,
-  "commit_ts": 76,
+  "next_node_id": 111133,
+  "next_rel_id": 94546,
+  "checkpoint_lsn": 127,
+  "commit_ts": 127,
   "node_parts": [
     {
-      "path": "nodes/0-262144-08f8311b0ea192cb67396b066bd1991f.parquet",
+      "path": "nodes/0-262144-d655794af7d1fa03115cf42606a46e73.parquet",
       "id_lo": 0,
       "id_hi": 262144,
-      "rows": 118868,
-      "bytes": 6366732
+      "rows": 111133,
+      "bytes": 5933511
     }
   ],
   "rel_parts": [
     {
-      "path": "relationships/0-262144-8ba03b19e3d4643d4d770995d822d0ad.parquet",
+      "path": "relationships/0-262144-e9af64f9ff58438ee84505febe506b52.parquet",
       "id_lo": 0,
       "id_hi": 262144,
-      "rows": 89797,
-      "bytes": 1047427
+      "rows": 94546,
+      "bytes": 1252913
     }
   ],
-  "bytes_per_node": 55.85954790341958,
-  "bytes_per_rel": 11.664387451696605,
+  "bytes_per_node": 54.587061482073864,
+  "bytes_per_rel": 13.251887969877098,
   "codec": "parquet",
   "indexes": [
-    {
-      "name": "ferrata_address_name",
-      "label": "Address",
-      "property": "name"
-    },
-    {
-      "name": "ferrata_address_node_id",
-      "label": "Address",
-      "property": "node_id"
-    },
     {
       "name": "ferrata_entity_name",
       "label": "Entity",
@@ -135,28 +125,6 @@
       ]
     },
     "index_details": {
-      "ferrata_address_name": {
-        "kind": "Range",
-        "relationship": false,
-        "labels": [
-          "Address"
-        ],
-        "properties": [
-          "name"
-        ],
-        "with_properties": []
-      },
-      "ferrata_address_node_id": {
-        "kind": "Range",
-        "relationship": false,
-        "labels": [
-          "Address"
-        ],
-        "properties": [
-          "node_id"
-        ],
-        "with_properties": []
-      },
       "ferrata_entity_name": {
         "kind": "Range",
         "relationship": false,
@@ -298,8 +266,6 @@
       }
     },
     "index_options": {
-      "ferrata_address_name": {},
-      "ferrata_address_node_id": {},
       "ferrata_entity_name": {},
       "ferrata_entity_node_id": {},
       "ferrata_intermediary_name": {},

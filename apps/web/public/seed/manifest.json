@@ -1,81 +1,143 @@
 {
   "format": "ferrata-seed/1",
-  "nodes": 118767,
-  "rels": 89697,
+  "nodes": 111133,
+  "rels": 94546,
   "labels": {
-    "Address": 6,
-    "Entity": 89074,
+    "Entity": 72644,
     "Intermediary": 26768,
-    "Officer": 1139,
-    "Other": 2919
+    "Officer": 9845,
+    "Other": 2919,
+    "FLabel": 4,
+    "FProp": 80,
+    "FRelType": 11,
+    "FerrataCatalog": 1
   },
   "relTypes": {
-    "intermediary_of": 89074,
-    "registered_address": 7,
+    "intermediary_of": 72644,
+    "officer_of": 13602,
     "same_as": 1,
     "same_company_as": 562,
     "same_intermediary_as": 4,
-    "same_name_as": 24,
-    "similar": 21,
-    "similar_company_as": 4
+    "same_name_as": 7612,
+    "similar": 22,
+    "similar_company_as": 4,
+    "HAS": 95
   },
-  "bytes": 3367558,
+  "bytes": 3112919,
+  "catalog": true,
   "source": {
     "nodes": 1969309,
     "rels": 3273524
   },
+  "banner": "browser slice · story-centred 111,037 of 1,969,309 nodes",
   "slice": {
-    "rule": "every Intermediary and Other; the walk ledger and the nodes its walks saw or answered with; the 1-hop neighbourhoods of the pinned intermediaries, then of the top intermediaries by intermediary_of degree in rank order while the node cap holds",
+    "rule": "S = (a) every Intermediary and Other; (b) every ledger node (Walk, Step, Route) and the data nodes their SAW/ANSWERED_WITH edges point at; (c) story pins: each pinned intermediary with all its intermediary_of Entities and those Entities' officer_of Officers and registered_address Addresses, and each story-named node with its 1-hop neighbourhood; (d) then the top intermediaries by intermediary_of degree, each with its Entities and their Officers and Addresses, in rank order, stopping at the first that does not fit the node cap. Relationships: the induced subgraph (both ends in S).",
     "maxNodes": 120000,
+    "counts": {
+      "base": 29687,
+      "ledger": 0,
+      "story": 4758,
+      "top": 76592,
+      "total": 111037,
+      "ledgerNodes": 0,
+      "catalogNodes": 96
+    },
+    "story": {
+      "intermediaries": [
+        {
+          "nodeId": 11011863,
+          "label": "Intermediary",
+          "name": "MOSSACK FONSECA & CO."
+        }
+      ],
+      "named": [
+        {
+          "nodeId": 10206223,
+          "label": "Entity",
+          "name": "WINTRIS INC."
+        },
+        {
+          "nodeId": 11005663,
+          "label": "Intermediary",
+          "name": "LUXEMBOURG INTERNATIONAL CONSULTING S.A. (INTERCONSULT)"
+        },
+        {
+          "nodeId": 10085204,
+          "label": "Entity",
+          "name": "NORTHERN LIGHT FINANCE LTD."
+        },
+        {
+          "nodeId": 12037279,
+          "label": "Officer",
+          "name": "MOSSACK FONSECA &CO. (B.V.I.) LTD."
+        }
+      ]
+    },
     "topConsidered": 300,
-    "top": 6,
-    "topMinDegree": 8149,
-    "pinned": [
-      11011863
+    "top": [
+      {
+        "nodeId": 230000018,
+        "degree": 35358
+      },
+      {
+        "nodeId": 23000136,
+        "degree": 14901
+      },
+      {
+        "nodeId": 23000147,
+        "degree": 9717
+      },
+      {
+        "nodeId": 23000330,
+        "degree": 8299
+      }
     ],
     "stoppedAt": {
-      "rank": 7,
-      "nodeId": 11001746,
-      "degree": 7016,
-      "wouldBe": 125783
+      "rank": 5,
+      "nodeId": 23000156,
+      "degree": 8286,
+      "wouldBe": 122811
     },
-    "cut": 597527
+    "cut": 619129,
+    "storyWalk": {
+      "canonical": 612,
+      "officers": [
+        {
+          "name": "FIRST SHAREHOLDERS LIMITED",
+          "companies": 363
+        },
+        {
+          "name": "CUSTODIAN LTD.",
+          "companies": 5
+        },
+        {
+          "name": "CONSTANT LTD.",
+          "companies": 1
+        }
+      ]
+    }
   },
   "files": [
-    {
-      "path": "nodes-address-000.json.gz",
-      "kind": "nodes",
-      "name": "Address",
-      "count": 6,
-      "bytes": 753
-    },
     {
       "path": "nodes-entity-000.json.gz",
       "kind": "nodes",
       "name": "Entity",
       "count": 25000,
-      "bytes": 677441
+      "bytes": 673088
     },
     {
       "path": "nodes-entity-001.json.gz",
       "kind": "nodes",
       "name": "Entity",
       "count": 25000,
-      "bytes": 628002
+      "bytes": 576051
     },
     {
       "path": "nodes-entity-002.json.gz",
       "kind": "nodes",
       "name": "Entity",
-      "count": 25000,
-      "bytes": 553069
-    },
-    {
-      "path": "nodes-entity-003.json.gz",
-      "kind": "nodes",
-      "name": "Entity",
-      "count": 14074,
-      "bytes": 293954
+      "count": 22644,
+      "bytes": 483442
     },
     {
       "path": "nodes-intermediary-000.json.gz",
@@ -99,6 +161,13 @@
       "bytes": 21290
     },
     {
+      "path": "nodes-officer-000.json.gz",
+      "kind": "nodes",
+      "name": "Officer",
+      "count": 8706,
+      "bytes": 53548
+    },
+    {
       "path": "nodes-other-000.json.gz",
       "kind": "nodes",
       "name": "Other",
@@ -106,39 +175,60 @@
       "bytes": 50737
     },
     {
+      "path": "nodes-flabel-000.json.gz",
+      "kind": "nodes",
+      "name": "FLabel",
+      "count": 4,
+      "bytes": 145
+    },
+    {
+      "path": "nodes-fprop-000.json.gz",
+      "kind": "nodes",
+      "name": "FProp",
+      "count": 80,
+      "bytes": 8011
+    },
+    {
+      "path": "nodes-freltype-000.json.gz",
+      "kind": "nodes",
+      "name": "FRelType",
+      "count": 11,
+      "bytes": 257
+    },
+    {
+      "path": "nodes-ferratacatalog-000.json.gz",
+      "kind": "nodes",
+      "name": "FerrataCatalog",
+      "count": 1,
+      "bytes": 8435
+    },
+    {
       "path": "rels-intermediary_of-intermediary-entity-000.json.gz",
       "kind": "rels",
       "name": "intermediary_of",
       "count": 25000,
-      "bytes": 81082
+      "bytes": 80756
     },
     {
       "path": "rels-intermediary_of-intermediary-entity-001.json.gz",
       "kind": "rels",
       "name": "intermediary_of",
       "count": 25000,
-      "bytes": 80944
+      "bytes": 76006
     },
     {
       "path": "rels-intermediary_of-intermediary-entity-002.json.gz",
       "kind": "rels",
       "name": "intermediary_of",
-      "count": 25000,
-      "bytes": 72722
+      "count": 22644,
+      "bytes": 63407
     },
     {
-      "path": "rels-intermediary_of-intermediary-entity-003.json.gz",
+      "path": "rels-officer_of-officer-entity-000.json.gz",
       "kind": "rels",
-      "name": "intermediary_of",
-      "count": 14074,
-      "bytes": 39307
-    },
-    {
-      "path": "rels-registered_address-intermediary-address-000.json.gz",
-      "kind": "rels",
-      "name": "registered_address",
-      "count": 7,
-      "bytes": 249
+      "name": "officer_of",
+      "count": 13602,
+      "bytes": 124828
     },
     {
       "path": "rels-same_as-entity-entity-000.json.gz",
@@ -169,6 +259,13 @@
       "bytes": 365
     },
     {
+      "path": "rels-same_name_as-officer-officer-000.json.gz",
+      "kind": "rels",
+      "name": "same_name_as",
+      "count": 7588,
+      "bytes": 24283
+    },
+    {
       "path": "rels-same_name_as-other-other-000.json.gz",
       "kind": "rels",
       "name": "same_name_as",
@@ -183,11 +280,39 @@
       "bytes": 304
     },
     {
+      "path": "rels-similar-officer-officer-000.json.gz",
+      "kind": "rels",
+      "name": "similar",
+      "count": 1,
+      "bytes": 132
+    },
+    {
       "path": "rels-similar_company_as-entity-entity-000.json.gz",
       "kind": "rels",
       "name": "similar_company_as",
       "count": 4,
       "bytes": 235
+    },
+    {
+      "path": "rels-has-ferratacatalog-flabel-000.json.gz",
+      "kind": "rels",
+      "name": "HAS",
+      "count": 4,
+      "bytes": 109
+    },
+    {
+      "path": "rels-has-ferratacatalog-fprop-000.json.gz",
+      "kind": "rels",
+      "name": "HAS",
+      "count": 80,
+      "bytes": 258
+    },
+    {
+      "path": "rels-has-ferratacatalog-freltype-000.json.gz",
+      "kind": "rels",
+      "name": "HAS",
+      "count": 11,
+      "bytes": 128
     }
   ]
 }
