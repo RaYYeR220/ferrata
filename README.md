@@ -337,7 +337,7 @@ Every claim, its evidence tier and the command that checks it: [CLAIMS.md](CLAIM
 
 ## Security
 
-- `ferrata ui` binds 127.0.0.1, puts a per-process token in the page it serves and requires it on `/query`, `/names/search` and `/ledger/*`; `/query` runs a statement only if Relate's own plan of it (`EXPLAIN`, which runs nothing) classes it as a read and every procedure it calls is on a read-only allow-list (14 of Relate's 35 procedures); a statement Relate cannot plan is refused, and a text guard for write clauses and `LOAD CSV` runs first. The in-browser workbench has the text guard only: its data is the visitor's own copy in the tab.
+- `ferrata ui` binds 127.0.0.1, puts a per-process token in the page it serves and requires it on `/query`, `/names/search` and `/ledger/*`; `/query` runs a statement only if Relate's own plan of it (`EXPLAIN`, which runs nothing) classes it as a read of the store's own graph, and every procedure in that plan and every `CALL name` in the statement text is on a 14-procedure read-only allow-list. SHOW, TERMINATE and `USE` of another graph are refused, so is a statement Relate cannot plan, and a text guard for write clauses and `LOAD CSV` runs first. The in-browser workbench has the text guard only (it checks `CALL` names too): its data is the visitor's own copy in the tab.
 - `ferrata mcp --http` binds 127.0.0.1 and rejects requests whose `Host` or `Origin` is not loopback.
 - Scripts that start the relate CLI set `RELATE_TELEMETRY=0`.
 
