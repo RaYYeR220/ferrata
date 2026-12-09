@@ -20,7 +20,7 @@ Every public claim Ferrata makes, with how strong the evidence is and the comman
 | D5 | A fresh clone opens read-only with no rebuild. | REPRODUCIBLE | In a fresh clone: `npx ferrata ui --store stores/offshoreleaks-slice` (or `npx ferrata ui` for the full graph). The WAL segment and lock files are committed (`.gitignore` keeps `stores/**/wal/*.log`). |
 | D6 | Read-only openers work beside the one writer. | REPRODUCIBLE | [JUDGES.md, step 4](JUDGES.md#4-where-the-ledger-is): `ferrata ui --record` on a copy of the slice, and `.tools/relate query --read-only=live` on the same directory. |
 | D7 | Ferrata never changes the ICIJ data; it writes only its catalog nodes (at build) and ledger nodes (when recording). | MODELED | The only write statements are in `packages/core/src/build.ts`, `catalog.ts` and `ledger.ts`; `ferrata ui`'s `/query` refuses writes (`npx vitest run apps/cli/test/ui.test.ts`). |
-| D8 | The slice store and the browser seed are a story-centred cut of <!-- num:slice.nodes -->111,037<!-- /num --> data nodes (store <!-- num:slice.mb -->7.2 MB<!-- /num -->, seed <!-- num:seed.mb -->3.1 MB<!-- /num --> gzipped). | REPRODUCIBLE | `stores/offshoreleaks-slice/slice.json` records the rule and counts; `npx ferrata seed` re-cuts both from the full store. |
+| D8 | The slice store and the browser seed are a story-centred cut of <!-- num:slice.nodes -->111,069<!-- /num --> data nodes (store <!-- num:slice.mb -->7.2 MB<!-- /num -->, seed <!-- num:seed.mb -->3.1 MB<!-- /num --> gzipped). | REPRODUCIBLE | `stores/offshoreleaks-slice/slice.json` records the rule and counts; `npx ferrata seed` re-cuts both from the full store. |
 
 ## The story
 

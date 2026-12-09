@@ -4,7 +4,7 @@ Ferrata lets an agent answer questions over a Relate graph by walking it: the st
 
 ## 0. No install (1 minute)
 
-Open <!-- num:links.pagesApp.link -->[https://rayyer220.github.io/ferrata/app/](https://rayyer220.github.io/ferrata/app/)<!-- /num -->. The workbench boots Relate WASM in your tab over the story-centred slice (<!-- num:slice.nodes -->111,037<!-- /num --> nodes; boot <!-- num:measured.wasmBoot -->≈12–18 s<!-- /num -->) and the banner says so. Then follow the clicks in step 2; the Eval tab shows the committed results.
+Open <!-- num:links.pagesApp.link -->[https://rayyer220.github.io/ferrata/app/](https://rayyer220.github.io/ferrata/app/)<!-- /num -->. The workbench boots Relate WASM in your tab over the story-centred slice (<!-- num:slice.nodes -->111,069<!-- /num --> nodes; boot <!-- num:measured.wasmBoot -->≈12–18 s<!-- /num -->) and the banner says so. Then follow the clicks in step 2; the Eval tab shows the committed results.
 
 ## 1. Set up (a few minutes)
 
