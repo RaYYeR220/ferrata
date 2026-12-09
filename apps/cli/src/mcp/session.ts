@@ -45,17 +45,24 @@ const EXTRA_DESCRIPTIONS = {
   reset: 'Drop the current walk and start over.',
 };
 
-/**
- * The agent's system prompt line that describes its own loop (one rendered message per turn, one tool call per turn).
- * An MCP client runs its own loop, so the server's instructions leave that line out; every other line is served
- * verbatim.
- */
-const LOOP_ONLY = (line: string) => line.startsWith('Every turn you see the goal, the steps taken so far');
+const NO_TEXT_REPLY = 'Never reply with plain text.';
 
-/** The server's `instructions` (MCP initialize): the frozen agent SYSTEM_PROMPT without its loop-only line. */
+/**
+ * What the server's instructions leave out of the agent's system prompt, deleted and never reworded. Both belong to
+ * the agent's own loop: `line` describes it (one rendered message per turn, one tool call per turn), and `sentence`
+ * keeps that loop from ending without a tool call. An MCP client runs its own loop and answers a person, so it must
+ * be free to present rows or explain a refusal in text.
+ */
+export const MCP_DROPPED: { readonly line: string; readonly sentence: string } = {
+  line: SYSTEM_PROMPT.split('\n').find((l) => l.startsWith('Every turn you see the goal, the steps taken so far')) ?? '',
+  sentence: SYSTEM_PROMPT.includes(NO_TEXT_REPLY) ? NO_TEXT_REPLY : '',
+};
+
+/** The server's `instructions` (MCP initialize): the frozen agent SYSTEM_PROMPT minus MCP_DROPPED, otherwise verbatim. */
 export function mcpInstructions(): string {
   return SYSTEM_PROMPT.split('\n')
-    .filter((l) => !LOOP_ONLY(l))
+    .filter((l) => l !== MCP_DROPPED.line)
+    .map((l) => (MCP_DROPPED.sentence ? l.replace(` ${MCP_DROPPED.sentence}`, '') : l))
     .join('\n')
     .replace(/\n{3,}/g, '\n\n');
 }

@@ -6,7 +6,7 @@ import { buildCatalog, type Catalog, type Engine } from '@ferrata/core';
 import { openFixture } from '../../../packages/core/test/fixture/open';
 import { request } from 'node:http';
 import { createMcpServer, startMcp } from '../src/mcp/server';
-import { mcpInstructions, WalkSession } from '../src/mcp/session';
+import { MCP_DROPPED, mcpInstructions, WalkSession } from '../src/mcp/session';
 import { ANSWER_SHAPE, cursorTools, SYSTEM_PROMPT } from '@ferrata/agent';
 
 const TOOLS = ['find', 'start', 'focus', 'look', 'filter', 'hop', 'filter_rel', 'back', 'connect', 'answer', 'routes', 'confirm', 'reset'];
@@ -59,15 +59,21 @@ describe('mcp (in-memory)', () => {
     expect(extras).toEqual(['confirm', 'reset']);
   });
 
-  it("initialize carries the evaluated agent's system prompt as the server instructions, minus its loop-only line", async () => {
+  it("initialize carries the evaluated agent's system prompt as the server instructions, minus its loop-only text", async () => {
     const { client } = await inMemoryClient();
-    const text = client.getInstructions();
+    const text = client.getInstructions()!;
     expect(text).toBe(mcpInstructions());
-    const lines = SYSTEM_PROMPT.split('\n');
-    const dropped = lines.filter((l) => !text!.split('\n').includes(l));
-    expect(dropped).toEqual(['Every turn you see the goal, the steps taken so far, the current walk and the result of your last step. Call exactly one tool.']);
-    // reuse only: every other line, in order, verbatim
-    expect(text).toBe(SYSTEM_PROMPT.replace(`\n\n${dropped[0]}\n`, '\n'));
+    // exactly two deletions, nothing reworded: the loop line, and the sentence that forbids a text reply
+    expect(MCP_DROPPED).toEqual({
+      line: 'Every turn you see the goal, the steps taken so far, the current walk and the result of your last step. Call exactly one tool.',
+      sentence: 'Never reply with plain text.',
+    });
+    expect(text).toBe(SYSTEM_PROMPT.replace(`\n\n${MCP_DROPPED.line}\n`, '\n').replace(` ${MCP_DROPPED.sentence}`, ''));
+    expect(text).not.toContain(MCP_DROPPED.sentence);
+    expect(text).toContain('Variables are named in the walk, for example e1. Always finish with answer.\n');
+    // every other line of the prompt is served verbatim, in order
+    const kept = SYSTEM_PROMPT.split('\n').filter((l) => l !== MCP_DROPPED.line && !l.includes(MCP_DROPPED.sentence));
+    expect(kept.every((l) => text.split('\n').includes(l))).toBe(true);
     expect(text).toContain(ANSWER_SHAPE);
   });
 
@@ -257,6 +263,8 @@ describe('mcp hardening', () => {
       const t1 = new StreamableHTTPClientTransport(new URL(`${base}/mcp?run=dup`));
       const c1 = new Client({ name: 't', version: '0' });
       await c1.connect(t1);
+      // the HTTP transport's initialize carries the same instructions
+      expect(c1.getInstructions()).toBe(mcpInstructions());
       await call(c1, 'start', { label: 'Entity' });
       const c2 = new Client({ name: 't', version: '0' });
       await expect(c2.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp?run=dup`)))).rejects.toThrow();

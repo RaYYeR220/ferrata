@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { buildCatalog, type Catalog, type Engine } from '@ferrata/core';
 import { renderState, SYSTEM_PROMPT } from '@ferrata/agent';
 import { openFixture } from '../../packages/core/test/fixture/open';
-import { mcpInstructions, toolDefs } from '../../apps/cli/src/mcp/session';
+import { MCP_DROPPED, mcpInstructions, toolDefs } from '../../apps/cli/src/mcp/session';
 import { evalRoot } from '../src/questions';
 import { loadT1Prompt, t1Prompt } from '../src/methods/t1';
 import { LIMIT_REACHED, T2_SYSTEM } from '../src/methods/t2';
@@ -191,7 +191,7 @@ describe('prompts', () => {
     // F's guidance is the agent's SYSTEM_PROMPT served by Ferrata's MCP server as its instructions (mcpInstructions),
     // as any client gets it; the arm adds no system prompt of its own
     expect(f.system).toBe('');
-    expect(mcpInstructions()).toBe(SYSTEM_PROMPT.replace(/\n\nEvery turn you see[^\n]*\n/, '\n'));
+    expect(mcpInstructions()).toBe(SYSTEM_PROMPT.replace(`\n\n${MCP_DROPPED.line}\n`, '\n').replace(` ${MCP_DROPPED.sentence}`, ''));
     expect(f.user).toBe(`Goal: Q?\n\n${renderState({ goal: 'Q?', steps: [], pattern: null, cypher: null, frontier: null })}\n\nLast result:\nNothing yet. Make your first step.`);
   });
 
