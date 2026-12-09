@@ -5,7 +5,7 @@ import type { FindHit } from '@ferrata/core';
 import { confirmWalkAt, postWalk } from '@ferrata/engine-http';
 import type { BootProgress } from '@ferrata/engine-wasm';
 import { BASE, openEngine, probeServer, seedSummary, type OpenedEngine } from '../engine';
-import type { ReplayItem } from '../replay';
+import { evalRunOf, type ReplayItem } from '../replay';
 import { specFor, WalkSession, type Shape, type WalkContext } from '../walk';
 import { n0 } from '../format';
 import { Scoreboard, type ResultsIndex } from '../eval/Scoreboard';
@@ -208,6 +208,20 @@ export function Workbench() {
       )
       .catch(() => setEvalWalks([]));
   }, []);
+
+  /** A run's label as the README's columns name it ("Small · v2", "Strong · v2"); FR is the first FR run, on the v2 engine. */
+  const evalRunLabel = (run: string) => {
+    const col = results?.columns?.find((c) => Object.values(c.runs).includes(run));
+    return run.startsWith('small-FR') ? 'FR (v2 engine)' : (col?.label ?? run);
+  };
+  /** The eval's verdict for a replay item (from the results, not from the ledger's `confirmed`). */
+  const evalInfo = (it: ReplayItem) => {
+    const ev = it.source === 'eval' ? { run: it.id.split(':')[1]!, qid: it.questionId } : evalRunOf(it.runId);
+    if (!ev) return null;
+    const qid = ev.qid ?? it.questionId;
+    const v = results?.runs.find((r) => r.name === ev.run)?.byQ[qid ?? ''];
+    return { label: evalRunLabel(ev.run), correct: it.source === 'eval' ? it.correct : v ? v.c : null };
+  };
 
   /** Runs one action at a time; refusals it causes count toward the session tally. */
   const act = async (fn: () => Promise<void>, session?: () => WalkSession | null) => {
@@ -491,8 +505,8 @@ export function Workbench() {
             <Scoreboard
               data={results}
               error={resultsError}
-              onOpenWalk={(qid) => {
-                const it = evalWalks?.find((w) => w.questionId === qid && w.method === 'F');
+              onOpenWalk={(qid, run) => {
+                const it = evalWalks?.find((w) => w.questionId === qid && w.id === `eval:${run}:${qid}`);
                 if (it) {
                   replay.current.selected = it;
                   replay.current.session = null;
@@ -562,7 +576,7 @@ export function Workbench() {
                 remount('replays');
               }}
             >
-              <Replays ctx={ctx} catalog={catalog} evalWalks={evalWalks} state={replay.current} onChange={bump} />
+              <Replays ctx={ctx} catalog={catalog} evalWalks={evalWalks} evalInfo={evalInfo} state={replay.current} onChange={bump} />
             </ErrorBoundary>
           )}
           {tab === 'connect' && (

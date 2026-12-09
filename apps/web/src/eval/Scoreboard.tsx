@@ -40,12 +40,20 @@ export interface Run {
   byQ: Record<string, Verdict>;
 }
 
+/** A README column: its label and the run each method uses (the strong v2 column reuses the first run's baselines). */
+export interface RunColumn {
+  key: string;
+  label: string;
+  runs: Partial<Record<Run['method'], string>>;
+}
+
 export interface ResultsIndex {
   generatedAt: string;
   summaryAt: string | null;
   sets: { headline: number; goldOk: number } | null;
   questions: { id: string; q: string; hops: number; gold: string | null; headline: boolean }[];
   runs: Run[];
+  columns?: RunColumn[];
 }
 
 /** The three marks per tile, in this order. */
@@ -57,16 +65,28 @@ const MARKS: { method: Run['method']; label: string; title: string }[] = [
 
 const pct = (x: number | null | undefined) => (x == null ? '–' : `${Math.round(x * 100)}%`);
 
-/** The run of a method for the tile marks: small tier first (it covers every method). */
-function runFor(runs: Run[], method: Run['method'], tier: string): Run | undefined {
-  return runs.find((r) => r.method === method && r.tier === tier);
+/** The run of a method in a column (a column without that method shows it pending). */
+function runFor(runs: Run[], method: Run['method'], col: RunColumn): Run | undefined {
+  const name = col.runs[method];
+  return name ? runs.find((r) => r.name === name) : undefined;
 }
 
-export function Scoreboard({ data, error, onOpenWalk }: { data: ResultsIndex | null; error: string | null; onOpenWalk?: (qid: string) => void }) {
+/** The index's columns; an index without them (an older build) falls back to one column per tier. */
+export function columnsOf(data: ResultsIndex | null): RunColumn[] {
+  if (!data) return [];
+  if (data.columns?.length) return data.columns;
+  return [...new Set(data.runs.map((r) => r.tier))].map((tier) => ({
+    key: tier,
+    label: `${tier} tier`,
+    runs: Object.fromEntries(data.runs.filter((r) => r.tier === tier).map((r) => [r.method, r.name])),
+  }));
+}
+
+export function Scoreboard({ data, error, onOpenWalk }: { data: ResultsIndex | null; error: string | null; onOpenWalk?: (qid: string, run: string) => void }) {
   const [hops, setHops] = useState<number | 'all'>('all');
   const [set, setSet] = useState<'all' | 'headline'>('all');
-  const tiers = useMemo(() => [...new Set((data?.runs ?? []).map((r) => r.tier))], [data]);
-  const [tier, setTier] = useState<string>('small');
+  const cols = useMemo(() => columnsOf(data), [data]);
+  const [colKey, setColKey] = useState<string>('v1');
   const [open, setOpen] = useState<string | null>(null);
 
   if (error)
@@ -82,7 +102,7 @@ export function Scoreboard({ data, error, onOpenWalk }: { data: ResultsIndex | n
       </div>
     );
 
-  const t = tiers.includes(tier) ? tier : (tiers[0] ?? 'small');
+  const t: RunColumn = cols.find((c) => c.key === colKey) ?? cols[0] ?? { key: '', label: '', runs: {} };
   const qs = data.questions.filter((q) => (hops === 'all' || q.hops === hops) && (set === 'all' || q.headline));
   const pending = data.runs.length === 0;
   const counts = [0, 1, 2, 3].map((h) => data.questions.filter((q) => q.hops === h).length);
@@ -124,11 +144,11 @@ export function Scoreboard({ data, error, onOpenWalk }: { data: ResultsIndex | n
               headline
             </button>
           </div>
-          {tiers.length > 1 && (
-            <div className="segmented" role="group" aria-label="Tier">
-              {tiers.map((x) => (
-                <button key={x} type="button" className={t === x ? 'seg on' : 'seg'} onClick={() => setTier(x)}>
-                  {x} tier
+          {cols.length > 1 && (
+            <div className="segmented" role="group" aria-label="Run column">
+              {cols.map((c) => (
+                <button key={c.key} type="button" className={t.key === c.key ? 'seg on' : 'seg'} data-testid={`col-${c.key}`} onClick={() => setColKey(c.key)}>
+                  {c.label}
                 </button>
               ))}
             </div>
@@ -218,8 +238,8 @@ export function Scoreboard({ data, error, onOpenWalk }: { data: ResultsIndex | n
               );
             })}
           </ul>
-          {onOpenWalk && runFor(data.runs, 'F', t)?.byQ[openQ.id] && (
-            <button type="button" className="btn" onClick={() => onOpenWalk(openQ.id)}>
+          {onOpenWalk && t.runs.F && runFor(data.runs, 'F', t)?.byQ[openQ.id] && (
+            <button type="button" className="btn" onClick={() => onOpenWalk(openQ.id, t.runs.F!)}>
               Replay the agent's walk
             </button>
           )}

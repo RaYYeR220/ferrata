@@ -22,6 +22,8 @@ export interface ReplayItem {
   outcome: string | null;
   steps: number;
   questionId: string | null;
+  /** The eval run a ledger walk was recorded in (Walk.runId), if any. */
+  runId?: string | null;
   /** Eval walks: their verdict against gold; ledger walks: confirmed by a person. */
   correct: boolean | null;
   at: string | null;
@@ -66,13 +68,26 @@ const parse = (v: unknown) => {
   }
 };
 
+/**
+ * The eval run (results/*.jsonl name) and question a ledger walk's runId stands for, or null for a walk that is not
+ * an eval walk. The runner writes `<run>` or `<run>.<question id>`; the ledger names the runs by their engine
+ * ("-v2"), the results by their file (`small-F.v2`, and `small-FR` for the first FR run, which ran on the v2 engine).
+ */
+export function evalRunOf(runId: string | null | undefined): { run: string; qid: string | null } | null {
+  const m = /^eval-(small|strong)-(T1|T2|F|FR)(-v2)?(?:-train)?(?:\.(.+))?$/.exec(runId ?? '');
+  if (!m || /-train/.test(runId!.split('.')[0]!)) return null;
+  const [, tier, method, v2, qid] = m;
+  const run = method === 'FR' ? `${tier}-FR` : `${tier}-${method}${v2 ? '.v2' : ''}`;
+  return { run, qid: qid ?? null };
+}
+
 /** Walks recorded in this store's ledger, newest first. A store without a ledger has none; a failed read throws. */
 export async function ledgerWalks(engine: Engine): Promise<ReplayItem[]> {
   const rows = (
     await engine.query(
       `MATCH (w:Walk)
 RETURN w.id AS id, w.goal AS goal, w.method AS method, w.model AS model, w.questionId AS questionId, w.outcome AS outcome,
-       w.steps AS steps, w.startedAt AS startedAt, w.cypher AS cypher, w.confirmed AS confirmed
+       w.steps AS steps, w.runId AS runId, w.startedAt AS startedAt, w.cypher AS cypher, w.confirmed AS confirmed
 ORDER BY startedAt DESC
 LIMIT 200`,
     )
@@ -86,6 +101,7 @@ LIMIT 200`,
     outcome: r.outcome == null ? null : String(r.outcome),
     steps: num(r.steps) ?? 0,
     questionId: r.questionId == null ? null : String(r.questionId),
+    runId: r.runId == null ? null : String(r.runId),
     correct: r.confirmed === true ? true : null,
     at: r.startedAt == null ? null : String(r.startedAt),
     cypher: r.cypher == null ? null : String(r.cypher),

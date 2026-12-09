@@ -88,6 +88,11 @@ export function Routes({
               No routes yet. A walk that answers becomes a route when it is recorded (`ferrata ui --record`, or the eval's train pass).
             </p>
           )}
+          {!!routes?.length && (
+            <p className="muted small" data-testid="routes-note">
+              Uses and confirmations are counted across all eval runs recorded in the source store, not only the walks you can replay here.
+            </p>
+          )}
           <div className="replay-list" data-testid="routes">
             {routes?.map((r) => (
               <button
@@ -99,7 +104,7 @@ export function Routes({
               >
                 <span className="replay-goal mono small">{r.signature}</span>
                 <span className="replay-meta">
-                  <span>used {n0(r.uses)}×</span>
+                  <span title="Counted over every walk recorded in the source store, the eval's runs included">used {n0(r.uses)}×</span>
                   <span>{n0(r.wins)} confirmed</span>
                 </span>
               </button>

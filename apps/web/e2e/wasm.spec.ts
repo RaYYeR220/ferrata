@@ -44,6 +44,10 @@ test('boots the browser slice and finds both namesakes', async ({ page }) => {
   await page.getByTestId('tab-eval').click();
   await expect(page.getByTestId('scoreboard')).toBeVisible();
   await expect(page.getByTestId('tile')).toHaveCount(115);
+  // One column per README column, strong v2 included; the walk's total follows the column.
+  await expect(page.locator('[data-testid^="col-"]')).toHaveText(['Small · v1', 'Small · v2', 'Strong · first run', 'Strong · v2']);
+  await page.getByTestId('col-strongV2').click();
+  await expect(page.getByTestId('total-F')).toContainText('claude-sonnet-5-5');
   await shoot(page, 'wasm-1440-eval');
 
   // An eval walk picked while the engine boots waits for it, then replays.
@@ -60,6 +64,11 @@ test('boots the browser slice and finds both namesakes', async ({ page }) => {
   const walks = page.getByTestId('ledger-walks').getByTestId('replay-item');
   await expect(walks).toHaveCount(6);
   await expect(page.getByTestId('ledger-error')).toHaveCount(0);
+  // Eval walks carry the eval's verdict and their run's label; the story walk is not an eval walk.
+  const evalMarked = walks.filter({ has: page.getByTestId('eval-mark') });
+  await expect(evalMarked).toHaveCount(5);
+  await expect(evalMarked.first().getByTestId('eval-mark')).toHaveText('eval: correct');
+  await expect(evalMarked.first().getByTestId('replay-run')).toHaveText('Strong · v2');
   await walks.filter({ hasText: 'Who are the officers of the shelf companies' }).click();
   await page.getByTestId('replay-end').click();
   await expect(page.getByTestId('replay-pos')).toHaveText('step 6 of 6');

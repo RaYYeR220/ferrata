@@ -10,7 +10,9 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const evalDir = join(root, 'eval');
 const out = fileURLToPath(new URL('../public/results/', import.meta.url));
-const RUN_FILE = /^(small|strong)-(T1|T2|F|FR)\.jsonl$/;
+// The test-split runs: small and strong, first run and `.v2`. small-FR-train answers the train sample, which the
+// Eval tab has no view of, so it is skipped on purpose.
+const RUN_FILE = /^(small|strong)-(T1|T2|F|FR)(?:\.v2)?\.jsonl$/;
 
 const readJson = (p, fallback) => {
   try {
@@ -45,6 +47,7 @@ function readRun(path) {
   return [...byQ.values()];
 }
 
+const facts = readJson(join(root, 'scripts', 'facts.json'), {});
 const questions = readJson(join(evalDir, 'questions', 'offshoreleaks-test.json'), []);
 const gold = readJson(join(evalDir, 'gold', 'offshoreleaks-test.json'), []);
 const headline = readJson(join(evalDir, 'gold', 'headline-set.json'), { test: { items: [] } });
@@ -138,6 +141,8 @@ const index = {
     headline: inHeadline.get(q.id) ?? false,
   })),
   runs,
+  // The README's columns (scripts/facts.json), so the tab labels and groups runs the way the docs do.
+  columns: Object.entries(facts.eval?.columns ?? {}).map(([key, c]) => ({ key, label: c.label, runs: c.runs })),
 };
 writeFileSync(join(out, 'index.json'), JSON.stringify(index));
 writeFileSync(join(out, 'walks.json'), JSON.stringify(walks));

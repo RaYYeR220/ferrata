@@ -29,11 +29,14 @@ interface Props {
   catalog: Catalog | null;
   evalWalks: ReplayItem[] | null;
   state: ReplayState;
+  /** Where an eval run's walk comes from and how it scored: the run's label, and the eval's verdict (not `confirmed`). */
+  evalInfo: (it: ReplayItem) => { label: string | null; correct: boolean | null } | null;
   /** Called whenever the state changes (the right pane shows the snapshot's query). */
   onChange: () => void;
 }
 
-function Item({ it, active, onPick }: { it: ReplayItem; active: boolean; onPick: () => void }) {
+function Item({ it, active, onPick, info }: { it: ReplayItem; active: boolean; onPick: () => void; info: Props['evalInfo'] }) {
+  const e = info(it);
   return (
     <button type="button" className={active ? 'replay-item on' : 'replay-item'} data-testid="replay-item" data-id={it.id} onClick={onPick}>
       <span className="replay-goal">{clip(it.goal || '(no goal)', 110)}</span>
@@ -42,8 +45,10 @@ function Item({ it, active, onPick }: { it: ReplayItem; active: boolean; onPick:
         {it.model && <span className="mono">{it.model}</span>}
         <span>{n0(it.steps)} steps</span>
         {it.outcome && <span>{it.outcome.replace(/_/g, ' ')}</span>}
-        {it.correct === true && <span className="mark ok">{it.source === 'eval' ? 'correct' : 'confirmed'}</span>}
-        {it.correct === false && <span className="mark bad">wrong</span>}
+        {e?.label && <span className="tag" data-testid="replay-run">{e.label}</span>}
+        {e?.correct === true && <span className="mark ok" data-testid="eval-mark">eval: correct</span>}
+        {e?.correct === false && <span className="mark bad" data-testid="eval-mark">eval: wrong</span>}
+        {it.source === 'ledger' && it.correct === true && <span className="mark ok">confirmed</span>}
       </span>
     </button>
   );
@@ -68,7 +73,7 @@ function Flagged({ cypher, tokens }: { cypher: string; tokens: string[] }) {
   return <>{parts}</>;
 }
 
-export function Replays({ ctx, catalog, evalWalks, state, onChange }: Props) {
+export function Replays({ ctx, catalog, evalWalks, evalInfo, state, onChange }: Props) {
   const [busy, setBusy] = useState(false);
   const engine = ctx?.engine ?? null;
 
@@ -160,7 +165,7 @@ export function Replays({ ctx, catalog, evalWalks, state, onChange }: Props) {
               <p className="muted small">No walks recorded in this store yet. `ferrata ui --record` saves the walks you take here.</p>
             )}
             {state.ledger?.map((it) => (
-              <Item key={it.id} it={it} active={sel?.id === it.id} onPick={() => pick(it)} />
+              <Item key={it.id} it={it} active={sel?.id === it.id} onPick={() => pick(it)} info={evalInfo} />
             ))}
           </div>
           <span className="pane-label">From the eval run</span>
@@ -168,7 +173,7 @@ export function Replays({ ctx, catalog, evalWalks, state, onChange }: Props) {
             {evalWalks === null && <p className="muted small">Loading…</p>}
             {evalWalks?.length === 0 && <p className="muted small">Eval walks are pending: none in this build yet.</p>}
             {evalWalks?.map((it) => (
-              <Item key={it.id} it={it} active={sel?.id === it.id} onPick={() => pick(it)} />
+              <Item key={it.id} it={it} active={sel?.id === it.id} onPick={() => pick(it)} info={evalInfo} />
             ))}
           </div>
         </div>
