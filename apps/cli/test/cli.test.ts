@@ -178,3 +178,26 @@ describe('.env', () => {
     }
   });
 });
+
+describe('ask llm client', () => {
+  const completion = { id: 'c', object: 'chat.completion', created: 0, model: 'm', choices: [{ index: 0, finish_reason: 'stop', message: { role: 'assistant', content: 'ok' } }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } };
+  const capture = () => {
+    const sent: Record<string, unknown>[] = [];
+    const fetch = (async (_u: unknown, init?: { body?: unknown }) => {
+      sent.push(JSON.parse(String(init?.body)));
+      return new Response(JSON.stringify(completion), { status: 200, headers: { 'content-type': 'application/json' } });
+    }) as typeof globalThis.fetch;
+    return { sent, fetch };
+  };
+
+  it('sends the eval small-tier settings to Venice, and nothing extra elsewhere', async () => {
+    const { askLlm } = await import('../src/commands/ask');
+    const venice = capture();
+    await askLlm({ baseURL: 'https://api.venice.ai/api/v1', apiKey: 'k', model: 'm', fetch: venice.fetch }).chat([{ role: 'user', content: 'q' }], [{ type: 'function', function: { name: 't', parameters: {} } }]);
+    expect(venice.sent[0]!.venice_parameters).toEqual({ include_venice_system_prompt: false, disable_thinking: true });
+    expect(venice.sent[0]!.tool_choice).toBe('required');
+    const other = capture();
+    await askLlm({ baseURL: 'http://127.0.0.1:11434/v1', apiKey: 'k', model: 'm', fetch: other.fetch }).chat([{ role: 'user', content: 'q' }], [{ type: 'function', function: { name: 't', parameters: {} } }]);
+    expect(other.sent[0]!.venice_parameters).toBeUndefined();
+  });
+});

@@ -1,4 +1,4 @@
-import { Budget, capAnswer, openAiCompatible, runFerrata, VENICE_BASE_URL } from '@ferrata/agent';
+import { Budget, capAnswer, isVenice, openAiCompatible, runFerrata, VENICE_BASE_URL, veniceFetch, type LlmClient } from '@ferrata/agent';
 import { Cursor, embed, ensureLedgerSchema, recordWalk, type AnswerResult } from '@ferrata/core';
 import { err, jsonSafe, openStore, pagedLine, UsageError, usd } from './common';
 
@@ -14,6 +14,15 @@ export interface AskOptions {
 
 const DEFAULT_MODEL = 'qwen-4-35b-a3b';
 
+/**
+ * The chat client `ask` uses. On Venice its requests carry the eval's small-tier settings (veniceFetch: Venice's
+ * system prompt off, thinking off), so `ask` runs the configuration the eval measured.
+ */
+export function askLlm(o: { baseURL: string; apiKey: string; model: string; fetch?: typeof fetch }): LlmClient {
+  const f = isVenice(o.baseURL) ? veniceFetch(o.fetch) : o.fetch;
+  return openAiCompatible({ baseURL: o.baseURL, apiKey: o.apiKey, model: o.model, timeoutMs: 60_000, ...(f ? { fetch: f } : {}) });
+}
+
 /** `ferrata ask "<question>"`: an LLM walks the graph with the cursor tools; prints steps, Cypher, rows, cost. */
 export async function ask(question: string, o: AskOptions): Promise<number> {
   if (!question.trim()) throw new UsageError('give a question: ferrata ask "who owns Wintris Inc.?"');
@@ -21,7 +30,7 @@ export async function ask(question: string, o: AskOptions): Promise<number> {
   const apiKey = process.env.FERRATA_API_KEY || process.env.VENICE_API_KEY;
   if (!apiKey) throw new UsageError('no API key: set FERRATA_API_KEY (or VENICE_API_KEY for Venice); FERRATA_BASE_URL / FERRATA_MODEL are optional');
   const model = o.model ?? (process.env.FERRATA_MODEL || DEFAULT_MODEL);
-  const llm = openAiCompatible({ baseURL, apiKey, model, timeoutMs: 60_000 });
+  const llm = askLlm({ baseURL, apiKey, model });
   const store = await openStore({ store: o.store, readOnly: !o.record, names: true });
   try {
     if (o.record) await ensureLedgerSchema(store.engine);

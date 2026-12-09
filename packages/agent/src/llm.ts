@@ -10,6 +10,52 @@ export interface LlmClient {
 export const VENICE_BASE_URL = 'https://api.venice.ai/api/v1';
 const DEFAULT_MAX_TOKENS = 800;
 
+/** True when the base URL is Venice's API, whose requests then go through veniceFetch. */
+export function isVenice(baseURL: string): boolean {
+  try {
+    return new URL(baseURL).hostname === new URL(VENICE_BASE_URL).hostname;
+  } catch {
+    return false;
+  }
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const RETRY_STATUS = new Set([429, 502, 503, 504]);
+
+/**
+ * The fetch for Venice, the same for the eval's small tier and `ferrata ask`:
+ * - an empty tool list is dropped with its tool_choice (T1 sends no tools);
+ * - Venice's own system prompt is turned off, so every method sees only its own prompt;
+ * - thinking is turned off for reasoning models (one setting for every method; otherwise a reasoning model
+ *   spends the 800-token reply budget on hidden reasoning);
+ * - HTTP 429 (rate limit) and 502/503/504 (gateway errors: no completion came back, so nothing was billed) are
+ *   retried with backoff. Nothing else is retried: a paid request that timed out is not sent again.
+ */
+export function veniceFetch(inner: typeof fetch = fetch, o: { retries?: number; backoffMs?: number } = {}): typeof fetch {
+  const retries = o.retries ?? 5;
+  const backoff = o.backoffMs ?? 2000;
+  return (async (input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) => {
+    let body = init?.body;
+    if (typeof body === 'string' && body.startsWith('{')) {
+      const j = JSON.parse(body) as Record<string, unknown>;
+      if (Array.isArray(j.tools) && j.tools.length === 0) {
+        delete j.tools;
+        delete j.tool_choice;
+      }
+      if ('messages' in j) {
+        j.venice_parameters = { include_venice_system_prompt: false, disable_thinking: true, ...((j.venice_parameters as object) ?? {}) };
+      }
+      body = JSON.stringify(j);
+    }
+    for (let attempt = 0; ; attempt++) {
+      const res = await inner(input, { ...init, body });
+      if (!RETRY_STATUS.has(res.status) || attempt >= retries) return res;
+      const after = Number(res.headers.get('retry-after'));
+      await sleep(Number.isFinite(after) && after > 0 ? after * 1000 : backoff * 2 ** attempt);
+    }
+  }) as typeof fetch;
+}
+
 /** Any OpenAI-compatible chat endpoint. Temperature 0, one tool call expected per turn. */
 export function openAiCompatible(cfg: {
   baseURL?: string;
