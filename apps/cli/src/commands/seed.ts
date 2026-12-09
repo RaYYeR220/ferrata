@@ -349,17 +349,13 @@ export interface PickWalks {
   runId: string;
   /** The run's results JSONL; only questions it marks correct qualify. */
   correctFile: string;
-  /** The questions JSON ([{ id, question }]): the walk's goal when the ledger kept none (the MCP walker recorded '(unspecified)'). */
-  questionsFile?: string;
   max: number;
   /** Walks of at most this many steps, none of them refused, with at least one hop. */
   maxSteps: number;
 }
 
 /** Correct, short, clean walks of one eval run, fewest steps first, then question id: the browser's readable replays. */
-export async function pickWalks(engine: Engine, o: PickWalks): Promise<{ id: string; questionId: string; goal: string; storedGoal: string; steps: number }[]> {
-  const question = new Map<string, string>();
-  if (o.questionsFile) for (const q of JSON.parse(readFileSync(o.questionsFile, 'utf8')) as { id: string; question: string }[]) question.set(q.id, q.question);
+export async function pickWalks(engine: Engine, o: PickWalks): Promise<{ id: string; questionId: string; goal: string; steps: number }[]> {
   const correct = new Set<string>();
   for (const line of readFileSync(o.correctFile, 'utf8').split(/\r?\n/)) {
     if (!line.trim()) continue;
@@ -376,8 +372,7 @@ export async function pickWalks(engine: Engine, o: PickWalks): Promise<{ id: str
       { run: o.runId, dotted: `${o.runId}.`, skip: o.runId.length + 1, max: o.maxSteps },
     )
   ).rows
-    .map((r) => ({ id: String(r.id), questionId: String(r.q), goal: String(r.goal), storedGoal: String(r.goal), steps: num(r.steps) }))
-    .map((w) => ({ ...w, goal: question.get(w.questionId) ?? w.goal }))
+    .map((r) => ({ id: String(r.id), questionId: String(r.q), goal: String(r.goal), steps: num(r.steps) }))
     .filter((w) => correct.has(w.questionId))
     .sort((a, b) => a.steps - b.steps || (a.questionId < b.questionId ? -1 : a.questionId > b.questionId ? 1 : 0));
   return rows.slice(0, o.max);
@@ -556,13 +551,10 @@ export async function exportSeed(o: SeedOptions = {}): Promise<SeedReport> {
     if (owned) log(`opened the source store read-only in ${secs(tOpen - t0)}`);
 
     const walkIds = o.walkIds || o.pick ? [...(o.walkIds ?? [])] : undefined;
-    /** Walks whose stored goal is replaced by the question's text (in the slice only). */
-    const regoal = new Map<string, string>();
     if (walkIds && o.pick) {
       for (const w of await pickWalks(source, o.pick)) {
         log(`walk ${w.id} ${w.questionId} (${w.steps} steps): ${w.goal.slice(0, 90)}`);
         walkIds.push(w.id);
-        if (w.goal !== w.storedGoal) regoal.set(w.id, w.goal);
       }
     }
     if (walkIds && walkIds.length === 0 && !o.recordStory) throw new SeedStoryError('no walk chosen for the slice');
@@ -605,15 +597,9 @@ export async function exportSeed(o: SeedOptions = {}): Promise<SeedReport> {
           throw new SeedStoryError(`the story walks differently on the slice: source ${JSON.stringify(storySource)}, slice ${JSON.stringify(storySlice)}`);
         }
       }
-      if (o.recordStory || regoal.size) {
-        // The story walk joins the ledger in memory, and picked walks get their question as goal (and their route its
-        // embedding); the whole slice is read back with it (the data is the same).
-        for (const [id, goal] of regoal) {
-          await mem.query('MATCH (w:Walk {id: $id}) SET w.goal = $goal', { id, goal });
-          const emb = await embed(goal).catch(() => null);
-          if (emb) await mem.query('MATCH (:Walk {id: $id})-[:FOLLOWED]->(r:Route) SET r.goal = $goal, r.goalEmbedding = vector($emb, 384, FLOAT32)', { id, goal, emb: Array.from(emb) });
-        }
-        if (o.recordStory) await recordStoryWalk(mem, story.intermediaries[0]);
+      if (o.recordStory) {
+        // The story walk joins the ledger in memory; the whole slice is read back with it (the data is the same).
+        await recordStoryWalk(mem, story.intermediaries[0]);
         const all = await exportSeedParts(mem, sel.selection, { ledger: true, catalog: true });
         dataParts = { ...all, nodes: all.nodes.filter((n) => !CATALOG_LABEL_SET.has(n.label)), rels: all.rels.filter((r) => !CATALOG_LABEL_SET.has(r.from)) };
         catalogParts = { ...all, nodes: all.nodes.filter((n) => CATALOG_LABEL_SET.has(n.label)), rels: all.rels.filter((r) => CATALOG_LABEL_SET.has(r.from)) };

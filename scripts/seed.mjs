@@ -4,12 +4,11 @@
 // Opens the full store read-only exactly once. Temporary runner until the CLI grows `ferrata seed`.
 //
 //   node scripts/seed.mjs [--store stores/offshoreleaks] [--out apps/web/public/seed] [--slice stores/offshoreleaks-slice] [--top 300]
-//        [--walks-run eval-strong-F-v2 --walks-correct eval/results/strong-F.v2.jsonl [--walks-questions eval/questions/offshoreleaks-test.json] [--walks-max 6] [--walks-max-steps 6]]
+//        [--walks-run eval-strong-F-v2 --walks-correct eval/results/strong-F.v2.jsonl [--walks-max 6] [--walks-max-steps 6]]
 //        [--walk-ids id,id] [--story-walk]
 //
 // Replays: by default the whole ledger goes in. --walks-run picks that run's correct, short, clean walks that hop
-// (see pickWalks); --walk-ids adds explicit walk ids; with either, only those walks go in. --walks-questions gives
-// a picked walk its question as goal (the MCP walker's ledger kept '(unspecified)'). --story-walk records the
+// (see pickWalks); --walk-ids adds explicit walk ids; with either, only those walks go in. --story-walk records the
 // canonical story walk (Mossack Fonseca Panama's shelf companies and their officers) into the slice's ledger.
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
@@ -24,7 +23,6 @@ const { values } = parseArgs({
     top: { type: 'string' },
     'walks-run': { type: 'string' },
     'walks-correct': { type: 'string' },
-    'walks-questions': { type: 'string' },
     'walks-max': { type: 'string' },
     'walks-max-steps': { type: 'string' },
     'walk-ids': { type: 'string' },
@@ -41,7 +39,7 @@ try {
   let pick;
   if (values['walks-run']) {
     if (!values['walks-correct']) throw new Error('--walks-run needs --walks-correct <results jsonl>');
-    pick = { runId: values['walks-run'], correctFile: values['walks-correct'], ...(values['walks-questions'] ? { questionsFile: values['walks-questions'] } : {}), max: Number(values['walks-max'] ?? 6), maxSteps: Number(values['walks-max-steps'] ?? 6) };
+    pick = { runId: values['walks-run'], correctFile: values['walks-correct'], max: Number(values['walks-max'] ?? 6), maxSteps: Number(values['walks-max-steps'] ?? 6) };
   }
   const r = await exportSeed({
     store: values.store,

@@ -204,7 +204,6 @@ describe('seed replays', () => {
   const ids: Record<string, string> = {};
   let e: Engine;
   let correctFile: string;
-  let questionsFile: string;
   beforeAll(async () => {
     e = await openFixture();
     await ensureLedgerSchema(e);
@@ -216,11 +215,9 @@ describe('seed replays', () => {
       ['q-nohop', [['start'], ['filter'], ['answer']]],
       ['q-wrong', [['start'], ['hop'], ['answer']]],
     ] as [string, [string, boolean?][]][]) {
-      ids[q] = (await recordWalk(e, walk(q, ops, q === 'q-hop' ? { goal: '(unspecified)' } : {}), emb)).walkId;
+      ids[q] = (await recordWalk(e, walk(q, ops), emb)).walkId;
     }
     correctFile = join(tmp(), 'results.jsonl');
-    questionsFile = join(tmp(), 'questions.json');
-    writeFileSync(questionsFile, JSON.stringify([{ id: 'q-hop', question: 'What does q-hop ask?' }]));
     const line = (qid: string, correct: boolean) => JSON.stringify({ qid, correct });
     writeFileSync(correctFile, ['q-hop', 'q-hop-long', 'q-refused', 'q-nohop'].map((q) => line(q, true)).concat(line('q-wrong', false), line('q-nohop', false)).join('\n') + '\n');
   });
@@ -232,10 +229,7 @@ describe('seed replays', () => {
     const picked = await pickWalks(e, { runId: 'eval-test', correctFile, max: 5, maxSteps: 6 });
     // q-hop-long is over the step cap, q-refused had a refused step, q-nohop never hopped (and a later line marks it wrong), q-wrong is wrong.
     expect(picked.map((w) => w.questionId)).toEqual(['q-hop']);
-    expect(picked[0]).toMatchObject({ id: ids['q-hop'], steps: 3, goal: '(unspecified)' });
-    // With the questions file the walk's goal is its question's text.
-    const asked = await pickWalks(e, { runId: 'eval-test', correctFile, questionsFile, max: 5, maxSteps: 6 });
-    expect(asked[0]).toMatchObject({ goal: 'What does q-hop ask?', storedGoal: '(unspecified)' });
+    expect(picked[0]).toMatchObject({ id: ids['q-hop'], steps: 3, goal: 'goal of q-hop' });
     expect(await pickWalks(e, { runId: 'eval-test', correctFile, max: 5, maxSteps: 9 })).toHaveLength(2);
     expect(await pickWalks(e, { runId: 'eval-tes', correctFile, max: 5, maxSteps: 9 })).toHaveLength(0);
     expect(await pickWalks(e, { runId: 'eval-test', correctFile, max: 1, maxSteps: 9 })).toHaveLength(1);
@@ -256,16 +250,6 @@ describe('seed replays', () => {
     expect(one.manifest.slice.counts.ledgerNodes).toBe(one.manifest.labels.Walk + one.manifest.labels.Step + one.manifest.labels.Route);
     const picked = await run({ pick: { runId: 'eval-test', correctFile, max: 3, maxSteps: 9 } });
     expect(picked.manifest.labels.Walk).toBe(2);
-    // A picked walk gets its question as goal, and its route is re-embedded for it.
-    const store = join(tmp(), 'slice');
-    await exportSeed({ ...quiet, engine: e, out: join(tmp(), 'seed'), sliceStore: store, top: 1, pick: { runId: 'eval-test', correctFile, questionsFile, max: 1, maxSteps: 6 } });
-    const sliceEngine = openNative(store, { readOnly: true });
-    try {
-      expect((await sliceEngine.query('MATCH (w:Walk) RETURN w.goal AS g')).rows).toEqual([{ g: 'What does q-hop ask?' }]);
-      expect((await sliceEngine.query('MATCH (:Walk)-[:FOLLOWED]->(r:Route) RETURN r.goal AS g')).rows).toEqual([{ g: 'What does q-hop ask?' }]);
-    } finally {
-      await sliceEngine.close();
-    }
     const story = await run({ walkIds: [ids['q-hop']!], recordStory: true });
     expect(story.manifest.labels).toMatchObject({ Walk: 2, Step: 9 });
     expect(story.manifest.labels.FerrataCatalog).toBe(1);
