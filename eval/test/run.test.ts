@@ -8,7 +8,7 @@ import { T1_INSTRUCTION, loadT1Prompt } from '../src/methods/t1';
 import { READ_ONLY_REJECTION, T2_SYSTEM } from '../src/methods/t2';
 import { openFixture } from '../../packages/core/test/fixture/open';
 import { assertNotPinned, openBudget, resultsDir, runEval, runOutputs, validRunTag, type Candidate, type Method } from '../src/run';
-import { writeSummary } from '../src/report';
+import { metrics, writeSummary } from '../src/report';
 import { veniceFetch } from '../src/llm';
 import { schemaFromCatalog } from '../src/methods/t2';
 import { extractCypher } from '../src/methods/common';
@@ -275,6 +275,14 @@ describe('veniceFetch', () => {
 });
 
 describe('writeSummary', () => {
+  it('an unverifiable question leaves the denominator even when its line says no_candidate', () => {
+    const line = (qid: string, reason: string, correct = false) => ({ qid, reason, correct, violations: [], rows: [], calls: 1, tokensIn: 0, tokensOut: 0, usd: 0, ms: 1 }) as unknown as Candidate;
+    const cs = [line('a', 'match', true), line('b', 'mismatch'), line('u', 'no_candidate')];
+    const set = new Set(['a', 'b', 'u']);
+    expect(metrics(cs, set)).toMatchObject({ unverifiable: 0, scored: 3, correct: 1 });
+    expect(metrics(cs, set, new Set(['u']))).toMatchObject({ unverifiable: 1, scored: 2, correct: 1, accuracy: 0.5 });
+  });
+
   it('reports headline and gold-ok sets with a separate tie-order count', async () => {
     const res = join(dir, 'results');
     const { mkdirSync } = await import('node:fs');

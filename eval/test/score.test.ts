@@ -139,6 +139,12 @@ describe('endpoints, LIMIT handling and tie order', () => {
     expect(normalizeValue({ r: rel }, new Map([['a', 1], ['b', 2]]))).toEqual({ r: ['officer_of', 1, 2] });
   });
 
+  it('an unverifiable question is unverifiable without a candidate too', () => {
+    const g = gold([[1], [2]], { rowsNoLimit: [[1], [2], [3]], rowsNoLimitTruncated: true });
+    expect(score(g, null, 'MATCH (n) RETURN n.x LIMIT 2')).toEqual({ correct: false, reason: 'unverifiable' });
+    expect(score(g, null, 'MATCH (n) RETURN n.x ORDER BY n.x LIMIT 2')).toEqual({ correct: false, reason: 'no_candidate' });
+  });
+
   it('truncated no-limit pool is unverifiable', () => {
     const g = gold([[1], [2]], { rowsNoLimit: [[1], [2], [3]], rowsNoLimitTruncated: true });
     expect(score(g, cand([[1], [2]]), 'MATCH (n) RETURN n.x LIMIT 2')).toEqual({ correct: false, reason: 'unverifiable' });

@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { goldPath, type Split } from './questions';
+import { goldPath, loadQuestions, type Split } from './questions';
+import { isUnverifiable } from './score';
 import type { GoldEntry } from './types';
 import { loadHeadline, readCandidates, type Candidate } from './run';
 
@@ -49,14 +50,18 @@ const ratio = (a: number, b: number) => (b > 0 ? a / b : null);
 const mean = (xs: number[]) => (xs.length ? xs.reduce((s, x) => s + x, 0) / xs.length : null);
 const isRunError = (e?: string) => !!e && (e.startsWith('exec:') || e.startsWith('timeout:'));
 
-export function metrics(cands: Candidate[], set: Set<string>): Metrics {
+/**
+ * `unverifiableIds`: the set's questions that cannot be checked (scored `unverifiable` from the gold alone), so a line
+ * scored before that rule came first (a failed query read as `no_candidate`) still leaves the denominator.
+ */
+export function metrics(cands: Candidate[], set: Set<string>, unverifiableIds: ReadonlySet<string> = new Set()): Metrics {
   const cs = cands.filter((c) => set.has(c.qid) && c.error !== 'budget');
   const produced = cs.filter((c) => c.cypher);
   const hallucinated = produced.filter((c) => c.violations.length > 0);
   const byKind: Record<string, number> = {};
   for (const c of hallucinated) for (const v of new Set(c.violations.map((x) => x.kind))) byKind[v] = (byKind[v] ?? 0) + 1;
   const invalid = produced.filter((c) => isRunError(c.error));
-  const unverifiable = cs.filter((c) => c.reason === 'unverifiable').length;
+  const unverifiable = cs.filter((c) => c.reason === 'unverifiable' || unverifiableIds.has(c.qid)).length;
   const correct = cs.filter((c) => c.correct).length;
   return {
     setSize: set.size,
@@ -114,13 +119,15 @@ export const DEFINITIONS = {
 /** eval/results/summary.json: per tier × method, on the headline set and on every gold-ok question. */
 export async function writeSummary(resultsDir: string): Promise<void> {
   const files = existsSync(resultsDir) ? readdirSync(resultsDir).sort() : [];
-  const sets: Record<string, { headline: Set<string>; goldOk: Set<string>; excluded: { id: string; status: string }[] }> = {};
+  const sets: Record<string, { headline: Set<string>; goldOk: Set<string>; unverifiable: Set<string>; excluded: { id: string; status: string }[] }> = {};
   const setsFor = (split: Split) => {
     if (!sets[split]) {
       const gold = JSON.parse(readFileSync(goldPath(split), 'utf8')) as GoldEntry[];
+      const cypher = new Map(loadQuestions(split).map((q) => [q.id, q.cypher]));
       sets[split] = {
         headline: loadHeadline(split),
         goldOk: new Set(gold.filter((g) => g.status === 'ok').map((g) => g.id)),
+        unverifiable: new Set(gold.filter((g) => isUnverifiable(g, cypher.get(g.id) ?? '')).map((g) => g.id)),
         excluded: gold.filter((g) => g.status !== 'ok').map((g) => ({ id: g.id, status: g.status })),
       };
     }
@@ -149,8 +156,8 @@ export async function writeSummary(resultsDir: string): Promise<void> {
       method: m[2],
       split,
       models: [...new Set(cands.map((c) => c.model))],
-      headline: metrics(cands, s.headline),
-      goldOk: metrics(cands, s.goldOk),
+      headline: metrics(cands, s.headline, s.unverifiable),
+      goldOk: metrics(cands, s.goldOk, s.unverifiable),
       budgetStopped: cands.filter((c) => c.error === 'budget').length,
     };
   }

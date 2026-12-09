@@ -158,12 +158,19 @@ export function compactEntry(g: GoldEntry): GoldEntry {
  * LIMIT without ORDER BY: the candidate's distinct rows lie in the unlimited gold pool and are as many as the gold's
  * distinct rows. Questions whose unlimited pool was truncated are 'unverifiable' (neither correct nor wrong).
  */
+/** A gold-ok question whose answer cannot be checked: LIMIT without ORDER BY over a truncated unlimited pool. */
+export function isUnverifiable(gold: GoldEntry, goldCypher: string): boolean {
+  return gold.status === 'ok' && !!gold.rowsNoLimitTruncated && hasLimit(goldCypher) && !hasOrderBy(goldCypher);
+}
+
 export function score(
   gold: GoldEntry,
   cand: { columns: string[]; rows: unknown[][] } | null,
   goldCypher: string,
 ): ScoreResult {
   if (gold.status !== 'ok') return { correct: false, reason: 'excluded' };
+  // Before the candidate: an unverifiable question is out of the denominator whether or not a query ran.
+  if (isUnverifiable(gold, goldCypher)) return { correct: false, reason: 'unverifiable' };
   if (!cand) return { correct: false, reason: 'no_candidate' };
   const c = distinctKeys(rowKeys(cand.rows));
   const order = hasOrderBy(goldCypher);
@@ -171,7 +178,6 @@ export function score(
   const d = gold.rowsDigest;
   let ok: boolean;
   let tie = false;
-  if (limit && !order && gold.rowsNoLimitTruncated) return { correct: false, reason: 'unverifiable' };
   if (limit && !order && gold.rowsNoLimit) {
     const pool = new Set(rowKeys(gold.rowsNoLimit));
     const want = d ? gold.distinctCount : distinctKeys(rowKeys(gold.rows)).length;
