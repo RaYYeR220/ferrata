@@ -74,7 +74,7 @@ export function renderState(state: WalkState): string {
   return [
     'Steps so far:',
     lines.length ? lines.join('\n') : '(none)',
-    `Current query:\n${state.cypher ? (state.cypher.length > 1500 ? state.cypher.slice(0, 1499) + '…' : state.cypher) : '(no walk yet)'}`,
+    `Current query:\n${state.cypher ? (state.cypher.length > 1500 ? state.cypher.slice(0, 1499) + 'â€¦' : state.cypher) : '(no walk yet)'}`,
     `Frontier: ${state.frontier ?? 'n/a'}`,
   ].join('\n');
 }
