@@ -9,9 +9,11 @@ import { initSync } from '@relate/relate-wasm';
 import { buildCatalog, Cursor, loadCatalog, recordWalk, writeCatalog, type Engine } from '@ferrata/core';
 import { openFixture } from '../../core/test/fixture/open';
 import { bootSeed, createHost, type FromWorker } from '../src/worker';
-import { encodeSeed, exportSeedParts, openWasm, QueryTimeoutError, writeRefusal, type BootProgress, type SeedManifest, type WorkerLike } from '../src/index';
+import { encodeSeed, exportSeedParts, openWasm, planRefusal, QueryTimeoutError, writeRefusal, type BootProgress, type SeedManifest, type WorkerLike } from '../src/index';
 
 const require = createRequire(import.meta.url);
+const BS = String.fromCharCode(92);
+const NEL = String.fromCharCode(0x85);
 const dirs: string[] = [];
 let fixture: Engine;
 let seedUrl: string;
@@ -111,12 +113,61 @@ describe('write guard', () => {
     }
   });
 
-  it('reads a long unclosed string or comment in linear time', () => {
-    for (const unit of ['/* ', "'\\", '"\\', '`a``']) {
-      const cypher = 'MATCH (n) RETURN ' + unit.repeat(Math.ceil(120_000 / unit.length));
+  it('reads a long unclosed string or comment, or a long dotted chain, in linear time', () => {
+    // [input, refused?]: an unclosed string keeps its backslashes outside a string, so those are refused.
+    const cases: [string, boolean][] = [
+      ['/* ', false],
+      ["'" + BS, true],
+      ['"' + BS, true],
+      ['`a``', false],
+      ['a . ', false],
+    ];
+    for (const [unit, refused] of cases) {
+      const cypher = 'MATCH (n) RETURN ' + unit.repeat(Math.ceil(120_000 / unit.length)) + 'a';
       const t = performance.now();
-      expect(writeRefusal(cypher), unit).toBeNull();
+      const r = writeRefusal(cypher);
       expect(performance.now() - t, unit).toBeLessThan(100);
+      expect(r === null, unit).toBe(!refused);
+    }
+    // The shape that was quadratic over spaced dot chains (10 s before).
+    const chain = 'MATCH (n) RETURN ' + 'a . '.repeat(25000) + 'a';
+    const t = performance.now();
+    expect(writeRefusal(chain)).toBeNull();
+    expect(performance.now() - t).toBeLessThan(100);
+  });
+
+  it('refuses keywords spelled with \\u escapes, quoted dotted procedure names and NEL between name segments', () => {
+    const u = (hex: string) => BS + 'u' + hex;
+    for (const cypher of [
+      // Relate decodes \uXXXX outside strings: S is 0053, I 0049, C 0043, M 004D, R 0052, D 0044, A 0041, L 004C.
+      `MATCH (n) ${u('0053')}ET n.x = 42`,
+      `${u('0049')}NSERT (:X)`,
+      `${u('0043')}REATE (:X)`,
+      `${u('004D')}ERGE (:X)`,
+      `MATCH (n) ${u('0052')}EMOVE n.name`,
+      `MATCH (n) DETACH ${u('0044')}ELETE n`,
+      `${u('0041')}LTER CURRENT GRAPH TYPE ADD {(p:P => {name :: STRING})}`,
+      `${u('004C')}OAD CSV FROM 'file:///x' AS r RETURN r`,
+      `MATCH (n) SET n.${u('0078')} = 1`,
+      "MATCH (n) CALL `apoc.create.addLabels`(n, ['Pwn']) YIELD node RETURN node",
+      "MATCH (a), (b) CALL `apoc.merge.relationship`(a, 'T', {}, {}, b, {}) YIELD rel RETURN rel",
+      "MATCH (n) CALL `db.create.setNodeVectorProperty`(n, 'v', [1.0])",
+      `MATCH (n) CALL apoc${NEL}.create.addLabels(n, ['P']) YIELD node RETURN node`,
+      `MATCH (n) CALL apoc.${NEL}create${NEL}.addLabels(n, ['P']) YIELD node RETURN node`,
+      `${NEL}CREATE (:X)`,
+    ]) {
+      expect(writeRefusal(cypher), cypher).not.toBeNull();
+    }
+    // Escapes inside strings are literal text.
+    expect(writeRefusal(`MATCH (n) WHERE n.name = '${u('0053')}ET' RETURN n`)).toBeNull();
+  });
+
+  it('a plan passes when Relate classes it a read and every procedure it calls is read-only', () => {
+    expect(planRefusal({ queryType: 'r', procedures: [] })).toBeNull();
+    expect(planRefusal({ queryType: 'r', procedures: ['db.labels', 'db.index.vector.queryNodes'] })).toBeNull();
+    for (const queryType of ['w', 'rw', 's', '']) expect(planRefusal({ queryType, procedures: [] }), queryType).toMatch(/refused/);
+    for (const p of ['dbms.listConfig', 'db.awaitIndexes', 'tx.setMetaData', 'db.createLabel', 'DB.LABELS']) {
+      expect(planRefusal({ queryType: 'r', procedures: ['db.labels', p] }), p).toMatch(new RegExp(`procedure ${p.replace(/\./g, '\\.')} is refused`));
     }
   });
 

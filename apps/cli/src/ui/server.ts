@@ -7,7 +7,7 @@ import { existsSync, readFileSync, statSync } from 'node:fs';
 import { extname, join, resolve, sep } from 'node:path';
 import { confirmWalk, embed, ensureLedgerSchema, EXCLUDED_LABELS, loadCatalog, prepareNames, recordWalk, type Catalog, type Engine, type WalkRecord } from '@ferrata/core';
 import { openNative } from '@ferrata/engine-native';
-import { writeRefusal } from '@ferrata/engine-wasm';
+import { planRefusal, writeRefusal } from '@ferrata/engine-wasm';
 import { repoRoot } from './repo';
 
 /** The same default as `ferrata ui --port`. */
@@ -226,11 +226,16 @@ export async function startUi(o: UiOptions = {}): Promise<UiServer> {
     if (body.cypher.length > MAX_CYPHER) throw new HttpError(413, 'statement too long');
     if (body.params !== undefined && !isObject(body.params)) throw new HttpError(400, 'params must be an object');
     const cypher = body.cypher;
-    // In every mode: a read-only handle still reads files with LOAD CSV, and a recording one writes.
+    // In every mode: a read-only handle still reads files with LOAD CSV, and a recording one writes. The text guard
+    // first (cheap), then Relate's own plan of the statement, which runs nothing: only a read with read-only
+    // procedures goes on. No plan, no run.
     const refusal = writeRefusal(cypher);
     if (refusal) return send(res, 403, { error: refusal });
     const params = body.params as Record<string, unknown> | undefined;
+    if (!engine.explain) return send(res, 403, { error: 'refused: this engine cannot plan a statement, so /query runs nothing on it' });
     try {
+      const planned = planRefusal(await engine.explain(cypher, params));
+      if (planned) return send(res, 403, { error: planned });
       if (body.profile === true && engine.profile) {
         const p = await engine.profile(cypher, params);
         return send(res, 200, { columns: Object.keys(p.rows[0] ?? {}), rows: p.rows, dbHits: p.dbHits, ms: p.ms });

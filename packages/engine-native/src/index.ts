@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Database, type PlanNode, type ParamValue } from '@relate/relate';
 import { StoreLockedError } from '@ferrata/core';
-import type { Engine, QueryResult, Row } from '@ferrata/core';
+import type { Engine, QueryResult, Row, StatementPlan } from '@ferrata/core';
 
 export interface OpenNativeOptions {
   readOnly?: boolean;
@@ -26,6 +26,13 @@ function sumDbHits(node: PlanNode): number {
   let n = node.actual?.db_hits ?? 0;
   for (const c of node.children) n += sumDbHits(c);
   return n;
+}
+
+/** The procedures a plan calls: each ProcedureCall operator's details start with the resolved name (db.labels()). */
+function procedureCalls(node: PlanNode, out: string[] = []): string[] {
+  if (node.operator === 'ProcedureCall') out.push(String(node.details ?? '').split('(')[0]!.trim());
+  for (const c of node.children) procedureCalls(c, out);
+  return out;
 }
 
 const asParams = (p: Params) => p as Record<string, ParamValue> | undefined;
@@ -111,6 +118,13 @@ function wrap(conn: Conn, readOnly: boolean, close: () => void, txBodyMs: number
         const r = await conn.queryAsync(`PROFILE ${cypher}`, asParams(params));
         const ms = performance.now() - t0;
         return { rows: r.rows as Row[], dbHits: r.plan ? sumDbHits(r.plan.root) : 0, ms };
+      }),
+    explain: (cypher, params) =>
+      gated(async (): Promise<StatementPlan> => {
+        // Plans the statement and runs nothing; the class and the calls come from Relate's own reading of it.
+        const r = await conn.queryAsync(`EXPLAIN ${cypher}`, asParams(params));
+        if (!r.plan) throw new Error('EXPLAIN returned no plan');
+        return { queryType: r.queryType, procedures: procedureCalls(r.plan.root) };
       }),
     transaction<T>(fn: (tx: Engine) => Promise<T>): Promise<T> {
       // Inside a transaction's own callback a second one would wait for the first forever (the queue).

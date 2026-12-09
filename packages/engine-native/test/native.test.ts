@@ -174,32 +174,32 @@ describe('native engine', () => {
     let resume!: () => void;
     let late: Promise<unknown> | undefined;
     const tx = e.transaction!(async (t) => {
-      await t.query('CREATE (:Watch8d {n: 1})');
+      await t.query('CREATE (:TxWatch {n: 1})');
       await new Promise<void>((r) => (resume = r)); // never settles on its own
-      late = t.query('CREATE (:Watch8d {n: 2})');
+      late = t.query('CREATE (:TxWatch {n: 2})');
       await late;
     });
-    const plain = e.query('MATCH (w:Watch8d) RETURN count(w) AS c');
+    const plain = e.query('MATCH (w:TxWatch) RETURN count(w) AS c');
     await expect(tx).rejects.toThrow(/transaction body ran past 200 ms; rolled back/);
     expect((await plain).rows[0]?.c).toBe(0);
     // The expired body's later statement is refused, not run outside the transaction.
     resume();
     await new Promise((r) => setTimeout(r, 20));
     await expect(late!).rejects.toThrow(/transaction ended/);
-    expect((await e.query('MATCH (w:Watch8d) RETURN count(w) AS c')).rows[0]?.c).toBe(0);
+    expect((await e.query('MATCH (w:TxWatch) RETURN count(w) AS c')).rows[0]?.c).toBe(0);
     expect(await e.transaction!(async (t) => (await t.query('RETURN 1 AS x')).rows[0]?.x)).toBe(1);
   });
 
   it('a commit that fails releases the gate; a waiting plain query and profile then run', async () => {
     const e = await openFixture();
     const tx = e.transaction!(async (t) => {
-      await t.query('CREATE (:Fail8d {n: 1})');
+      await t.query('CREATE (:TxFail {n: 1})');
       // A failing statement inside the transaction makes Relate refuse the commit.
       await t.query('RETURN nosuchfunction(1)').catch(() => undefined);
       return 'body done';
     });
-    const plain = e.query('MATCH (f:Fail8d) RETURN count(f) AS c');
-    const prof = e.profile!('MATCH (f:Fail8d) RETURN count(f) AS c');
+    const plain = e.query('MATCH (f:TxFail) RETURN count(f) AS c');
+    const prof = e.profile!('MATCH (f:TxFail) RETURN count(f) AS c');
     await expect(tx).rejects.toThrow(/rollback required/);
     expect((await plain).rows[0]?.c).toBe(0);
     expect((await prof).rows[0]?.c).toBe(0);
@@ -208,11 +208,11 @@ describe('native engine', () => {
   it('profile from another session waits for an open transaction too', async () => {
     const e = await openFixture();
     const tx = e.transaction!(async (t) => {
-      await t.query('CREATE (:Prof8d {n: 1})');
+      await t.query('CREATE (:TxProfile {n: 1})');
       await new Promise((r) => setTimeout(r, 30));
-      await t.query('CREATE (:Prof8d {n: 2})');
+      await t.query('CREATE (:TxProfile {n: 2})');
     });
-    const prof = e.profile!('MATCH (p:Prof8d) RETURN count(p) AS c');
+    const prof = e.profile!('MATCH (p:TxProfile) RETURN count(p) AS c');
     await tx;
     expect((await prof).rows[0]?.c).toBe(2);
   });
@@ -224,5 +224,28 @@ describe('native engine', () => {
     expect(p.rows[0]?.c).toBe(5);
     expect(p.dbHits).toBeGreaterThan(0);
     expect(p.ms).toBeGreaterThanOrEqual(0);
+  });
+
+  it("explain gives Relate's class of a statement and the procedures it calls, and runs nothing", async () => {
+    const e = await openFixture();
+    const count = async () => Number((await e.query('MATCH (n) RETURN count(n) AS c')).rows[0]?.c);
+    const before = await count();
+    const cases: [string, string, string[]][] = [
+      ['MATCH (n:Entity) WHERE n.jurisdiction = $j RETURN count(n) AS c', 'r', []],
+      ['CALL db.labels() YIELD label RETURN label', 'r', ['db.labels']],
+      ['CALL dbms.components()', 'r', ['dbms.components']],
+      ['MATCH (n) SET n.x = 1', 'w', []],
+      ['INSERT (:X)', 'w', []],
+      ['MATCH (n) DETACH DELETE n', 'w', []],
+      ["MATCH (n) CALL `apoc.create.addLabels`(n, ['Pwn']) YIELD node RETURN node", 'rw', []],
+      ["LOAD CSV FROM 'file:///x.csv' AS r RETURN r", 'rw', []],
+      ['CREATE INDEX probe_x FOR (n:X) ON (n.a)', 's', []],
+    ];
+    for (const [cypher, queryType, procedures] of cases) {
+      expect(await e.explain!(cypher, { j: 'BVI' }), cypher).toEqual({ queryType, procedures });
+    }
+    expect(await count()).toBe(before);
+    expect((await e.query("CALL db.labels() YIELD label WHERE label IN ['X', 'Pwn'] RETURN label")).rows).toEqual([]);
+    expect((await e.query("SHOW INDEXES YIELD name WHERE name = 'probe_x' RETURN name")).rows).toEqual([]);
   });
 });

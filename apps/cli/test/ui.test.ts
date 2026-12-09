@@ -235,3 +235,73 @@ describe('ui server --record', () => {
     }
   });
 });
+
+describe('ui server: the plan gate', () => {
+  const BS = String.fromCharCode(92);
+  const NEL = String.fromCharCode(0x85);
+  const u = (hex: string) => BS + 'u' + hex;
+
+  it("refuses on Relate's plan what the text alone does not show, on a recording store; reads with read-only procedures pass", async () => {
+    const w = await openFixture();
+    await writeCatalog(w, await buildCatalog(w));
+    const rec = await start({ engine: w, record: true, port: 0, webDir: join(tmp(), 'none'), embed: async () => new Float32Array(384).fill(0.05) });
+    const nodes = async () => Number((await w.query('MATCH (n) RETURN count(n) AS c')).rows[0]!.c);
+    const props = async () => (await w.query('MATCH (n) WHERE n.x IS NOT NULL OR n:Pwn OR n:P RETURN count(n) AS c')).rows[0]!.c;
+    try {
+      const before = await nodes();
+      // Keywords spelled with escapes, quoted dotted procedure names, NEL inside a name: Relate runs every one.
+      for (const cypher of [
+        `MATCH (n) ${u('0053')}ET n.x = 42`,
+        `${u('0049')}NSERT (:X)`,
+        `${u('004C')}OAD CSV FROM 'file:///x' AS r RETURN r`,
+        "MATCH (n:Entity) CALL `apoc.create.addLabels`(n, ['Pwn']) YIELD node RETURN node",
+        "MATCH (a:Entity), (b:Officer) CALL `apoc.merge.relationship`(a, 'T', {}, {}, b, {}) YIELD rel RETURN rel",
+        "MATCH (n:Entity) CALL `db.create.setNodeVectorProperty`(n, 'x', [1.0])",
+        `MATCH (n:Entity) CALL apoc${NEL}.create.addLabels(n, ['P']) YIELD node RETURN node`,
+      ]) {
+        expect((await raw(rec.port, 'POST', '/query', { cypher })).status, cypher).toBe(403);
+      }
+      // The text shows nothing here; the plan does: a CALL subquery (read and write class), a procedure off the list.
+      for (const [cypher, why] of [
+        ['MATCH (n:Entity) CALL (n) { MATCH (n)--(m) RETURN count(m) AS k } RETURN k', /plans this statement as a read and write/],
+        ['CALL db.awaitIndexes()', /procedure db.awaitIndexes is refused/],
+      ] as const) {
+        const r = await raw(rec.port, 'POST', '/query', { cypher });
+        expect(r.status, cypher).toBe(403);
+        expect(JSON.parse(r.text).error, cypher).toMatch(why);
+      }
+      expect(await nodes()).toBe(before);
+      expect(Number(await props())).toBe(0);
+      // Reads, procedures and vector search included, still run.
+      const labels = await raw(rec.port, 'POST', '/query', { cypher: 'CALL db.labels() YIELD label RETURN label ORDER BY label' });
+      expect(labels.status).toBe(200);
+      expect(JSON.parse(labels.text).rows).toContainEqual({ label: 'Entity' });
+      const near = await raw(rec.port, 'POST', '/query', {
+        cypher: 'MATCH (r:Route) SEARCH r IN (VECTOR INDEX route_goal FOR $q WHERE r.wins >= 0 LIMIT 3) SCORE AS s RETURN r.id AS id, s',
+        params: { q: new Array(384).fill(0.05) },
+      });
+      expect(near.status, near.text).toBe(200);
+      const prof = await raw(rec.port, 'POST', '/query', { cypher: 'MATCH (n:Entity) RETURN count(n) AS c', profile: true });
+      expect(prof.status).toBe(200);
+      // A syntax error is the engine's error, as before: nothing ran.
+      expect((await raw(rec.port, 'POST', '/query', { cypher: 'MATCH (n RETURN n' })).status).toBe(400);
+    } finally {
+      await rec.close();
+      await w.close();
+    }
+  });
+
+  it('runs nothing on an engine that cannot plan', async () => {
+    const e = await openFixture({ readOnly: true });
+    const noPlan: Engine = { ...e, explain: undefined };
+    const s = await start({ engine: noPlan, port: 0, webDir: join(tmp(), 'none') });
+    try {
+      const r = await raw(s.port, 'POST', '/query', { cypher: 'RETURN 1 AS n' });
+      expect(r.status).toBe(403);
+      expect(JSON.parse(r.text).error).toMatch(/cannot plan/);
+    } finally {
+      await s.close();
+      await e.close();
+    }
+  });
+});

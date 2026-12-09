@@ -12,7 +12,17 @@ export interface Engine {
   profile?(cypher: string, params?: Record<string, unknown>): Promise<{ rows: Row[]; dbHits: number; ms: number }>;
   /** Native only. */
   transaction?<T>(fn: (tx: Engine) => Promise<T>): Promise<T>;
+  /** The statement's plan, without running it (EXPLAIN). Native only: the UI server checks /query statements with it. */
+  explain?(cypher: string, params?: Record<string, unknown>): Promise<StatementPlan>;
   close(): Promise<void>;
+}
+
+/** What Relate's planner says of a statement before it runs. */
+export interface StatementPlan {
+  /** Relate's plan-time class: 'r' read, 'w' write, 'rw' read and write (LOAD CSV, CALL subqueries), 's' schema. */
+  queryType: string;
+  /** The procedures the plan calls, by the name Relate resolved (db.labels), in plan order. */
+  procedures: string[];
 }
 
 const text = (e: unknown): string => {
