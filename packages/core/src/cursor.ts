@@ -489,7 +489,7 @@ export class Cursor {
     return out;
   }
 
-  /** Node ids grouped by label, in order (linear: 70,871 namesakes went quadratic through array spreads). */
+  /** Node ids grouped by label, in order, in one linear pass (no array spreads: a name can have 70,871 namesakes). */
   private byLabel(matches: { nodeId: number; label: string }[]): Map<string, number[]> {
     const out = new Map<string, number[]>();
     for (const m of matches) {
@@ -1242,8 +1242,8 @@ export class Cursor {
       return bad(String((e as Error).message));
     }
     // An answer that depends only on the set of last nodes, on a walk whose paths multiply: the same rows
-    // read hop by hop (the single MATCH timed out on such walks). Should a stage group more nodes than the
-    // engine allows, the single MATCH runs as compiled, as before.
+    // read hop by hop (the single MATCH can time out on such walks). Should a stage group more nodes than the
+    // engine allows, the single MATCH runs as compiled.
     const single = frontierBase(p);
     if (setOfLast(p, asked) && (this.cur.staged || (await morePaths(this.engine, single.base, single.params, PATH_ROWS)))) {
       try {

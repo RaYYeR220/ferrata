@@ -186,7 +186,7 @@ export function withHint(base: string, hint: string): string {
 
 /**
  * Every node key of the label, by fill, node_id excluded (samples carry it). A menu lists them all: a key cut
- * from the list (the 12 best-filled used to be the only ones) is a key the agent cannot know exists.
+ * from the list (say, to the 12 best-filled) is a key the agent cannot know exists.
  */
 export function facetKeys(cat: Catalog, label: string): PropInfo[] {
   return cat.props
@@ -433,7 +433,7 @@ async function filteredMenu(engine: Engine, cat: Catalog, p: Pattern, o: MenuOpt
     return { base, params, q1 };
   };
   // Hop by hop. A stage that groups more nodes than the engine allows in one value (a whole label's first
-  // hop, ~700k officers) falls back to the single MATCH read in full, as before.
+  // hop, ~700k officers) falls back to the single MATCH read in full.
   const hopByHop = async () => {
     try {
       return { staged: true, ...(await pass(true)) };
@@ -652,7 +652,7 @@ export function fitMenuStage(full: Menu, maxChars: number): { menu: Menu; stage:
   if (len(m) <= maxChars) return { menu: m, stage: 0 };
   const stages: ((m: Menu) => void)[] = [
     // Keys ranked beyond MAX_PROPS lose their values first (the values note says how to get them), so the
-    // best keys keep theirs as long as before every key was listed.
+    // MAX_PROPS best-filled keys keep theirs longest.
     (m) => {
       for (const f of m.props.slice(MAX_PROPS)) delete f.top;
     },

@@ -196,7 +196,7 @@ export interface PrepareOptions {
   named?: string[];
   /** Create the name indexes too. Default true; the browser builds them after it reports ready (createNameIndexes). */
   nameIndexes?: boolean;
-  /** A fulltext index statement to run too (core FULLTEXT_DDL); the cursor itself no longer needs one. */
+  /** A fulltext index statement to run too (core FULLTEXT_DDL), for Cypher users; the cursor does not use it. */
   fulltext?: string;
   /** Creates the walk-ledger schema (core ensureLedgerSchema). */
   ledgerSchema?: (engine: Engine) => Promise<void>;

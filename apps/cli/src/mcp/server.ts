@@ -244,7 +244,7 @@ export async function startMcp(o: McpOptions): Promise<{ close(): Promise<void>;
     open = async () => store;
   }
   const gate = new StoreGate(open, (s) => WalkSession.prepare(s.engine, o.record), log);
-  // An open store is ready before the transport starts, as before; `open` runs in the background.
+  // A store passed in open is ready before the transport starts; `open` runs in the background.
   if (!o.open) await gate.begin();
   const slot = (runId?: string) =>
     new SessionSlot(runId, gate, (s) => new WalkSession({ engine: s.engine, catalog: s.catalog, record: o.record, runId, log }), waitMs);

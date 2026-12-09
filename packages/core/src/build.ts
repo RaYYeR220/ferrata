@@ -3,8 +3,8 @@ import type { Engine } from './engine';
 import { ensureLedgerSchema } from './ledger';
 
 /**
- * Kept in the store for Cypher users; the cursor no longer queries it (Relate 1.5.0 answers each fulltext
- * query by a full scan, 17-28 s on the full store), find() uses the in-process NameIndex instead.
+ * Kept in the store for Cypher users; the cursor does not query it (Relate 1.5.0 answers each fulltext query
+ * by a full scan, 17-28 s on the full store): find() uses the in-process NameIndex.
  */
 export const FULLTEXT_DDL =
   'CREATE FULLTEXT INDEX ferrata_names IF NOT EXISTS FOR (n:Entity|Officer|Intermediary|Other|Address) ON EACH [n.name, n.address]';

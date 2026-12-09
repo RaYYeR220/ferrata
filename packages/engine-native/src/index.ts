@@ -36,8 +36,10 @@ const asParams = (p: Params) => p as Record<string, ParamValue> | undefined;
  * name-index build racing a ledger write in `ui --record`). So a transaction begins, commits and rolls back
  * only once no query is in flight, and transactions run one after another. A transaction is exclusive:
  * statements from other sessions (`mcp --http --record` serves several on one store) wait while one is asked
- * for or open, and run concurrently with each other otherwise. Statements stay on the one connection: `fn` gets
- * this engine, as before, and its statements (wrapping engines included) run inside the transaction.
+ * for or open. Every statement runs on the one connection, and Relate serializes overlapping calls on a
+ * connection: a slow statement (a background name-index build, a statement running to its timeout) delays every
+ * session's next one. `fn` gets this engine, and its statements (wrapping engines included) run inside the
+ * transaction.
  */
 function wrap(conn: Conn, readOnly: boolean, close: () => void, txBodyMs: number): Engine {
   let inFlight = 0;
