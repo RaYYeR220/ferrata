@@ -120,6 +120,17 @@ describe('ui server', () => {
     expect(ui.token.length).toBeGreaterThanOrEqual(24);
   });
 
+  it('a body over the limit is 413 and closes the connection; the next requests are answered', async () => {
+    const headers = { 'content-type': 'application/json', 'x-ferrata-token': ui.token };
+    const huge = await fetch(`${ui.url}/query`, { method: 'POST', headers, body: 'x'.repeat(4_100_000) });
+    expect(huge.status).toBe(413);
+    expect(huge.headers.get('connection')).toBe('close');
+    for (let i = 0; i < 3; i++) {
+      const r = await fetch(`${ui.url}/query`, { method: 'POST', headers, body: JSON.stringify({ cypher: 'RETURN 1 AS n' }) });
+      expect(r.status).toBe(200);
+    }
+  });
+
   it('answers reads with columns and rows, values as params', async () => {
     const r = await raw(ui.port, 'POST', '/query', {
       cypher: 'MATCH (i:Intermediary) WHERE i.name = $n RETURN i.node_id AS id ORDER BY id',

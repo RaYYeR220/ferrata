@@ -51,7 +51,8 @@ export interface UiServer {
 }
 
 class HttpError extends Error {
-  constructor(readonly status: number, message: string) {
+  /** `close`: the request body was left unread, so the connection must not carry another request. */
+  constructor(readonly status: number, message: string, readonly close = false) {
     super(message);
   }
 }
@@ -98,7 +99,7 @@ async function readJson(req: IncomingMessage): Promise<unknown> {
   let n = 0;
   for await (const c of req) {
     n += (c as Buffer).length;
-    if (n > MAX_BODY) throw new HttpError(413, 'request body too large');
+    if (n > MAX_BODY) throw new HttpError(413, 'request body too large', true);
     chunks.push(c as Buffer);
   }
   const text = Buffer.concat(chunks).toString('utf8');
@@ -357,6 +358,8 @@ export async function startUi(o: UiOptions = {}): Promise<UiServer> {
     handle(req, res).catch((e) => {
       const status = e instanceof HttpError ? e.status : 500;
       if (!(e instanceof HttpError)) log(`request failed: ${e instanceof Error ? e.stack ?? e.message : String(e)}`);
+      // A reply before the whole body is read closes the connection (see the MCP server's handler).
+      if (e instanceof HttpError && e.close && !res.headersSent) res.setHeader('connection', 'close');
       if (!res.headersSent) send(res, status, { error: e instanceof HttpError ? e.message : 'internal error' });
       else res.end();
     });

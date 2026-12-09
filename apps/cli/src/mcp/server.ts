@@ -199,7 +199,8 @@ export function createMcpServer(
 }
 
 class HttpError extends Error {
-  constructor(readonly status: number, message: string) {
+  /** `close`: the request body was left unread, so the connection must not carry another request. */
+  constructor(readonly status: number, message: string, readonly close = false) {
     super(message);
   }
 }
@@ -212,7 +213,7 @@ async function readBody(req: IncomingMessage): Promise<unknown> {
   let n = 0;
   for await (const c of req) {
     n += (c as Buffer).length;
-    if (n > MAX_BODY) throw new HttpError(413, 'request body too large');
+    if (n > MAX_BODY) throw new HttpError(413, 'request body too large', true);
     chunks.push(c as Buffer);
   }
   const text = Buffer.concat(chunks).toString('utf8');
@@ -338,6 +339,9 @@ export async function startMcp(o: McpOptions): Promise<{ close(): Promise<void>;
     handle(req, res).catch((e) => {
       log(`request failed: ${e instanceof Error ? e.message : String(e)}`);
       const status = e instanceof HttpError ? e.status : 500;
+      // A reply before the whole body is read closes the connection: a client that reuses it (Node 22's fetch does)
+      // would otherwise send its next request into the unread rest of this body, and wait for an answer forever.
+      if (e instanceof HttpError && e.close && !res.headersSent) res.setHeader('connection', 'close');
       if (!res.headersSent) rpcError(res, status, e instanceof HttpError ? e.message : 'internal error');
       else res.end();
     });

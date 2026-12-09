@@ -252,6 +252,8 @@ describe('mcp hardening', () => {
       expect(bad.status).toBe(400);
       const huge = await fetch(`${base}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: 'x'.repeat(4_100_000) });
       expect(huge.status).toBe(413);
+      // The body was not read to its end, so the connection closes: no later request lands in the unread rest.
+      expect(huge.headers.get('connection')).toBe('close');
 
       // An unknown session id is 404 (the client re-initializes); a missing one is 400.
       const list = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' });
