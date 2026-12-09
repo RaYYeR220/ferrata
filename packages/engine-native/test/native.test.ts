@@ -242,8 +242,12 @@ describe('native engine', () => {
       ['CREATE INDEX probe_x FOR (n:X) ON (n.a)', 's', []],
     ];
     for (const [cypher, queryType, procedures] of cases) {
-      expect(await e.explain!(cypher, { j: 'BVI' }), cypher).toEqual({ queryType, procedures });
+      expect(await e.explain!(cypher, { j: 'BVI' }), cypher).toMatchObject({ queryType, procedures, namespace: 'neo4j' });
     }
+    // SHOW and TERMINATE plan as a Catalog operator; USE system moves the statement to the system graph.
+    expect((await e.explain!('SHOW SETTINGS')).operators).toEqual(['Catalog']);
+    expect((await e.explain!("TERMINATE TRANSACTIONS 'x'")).operators).toEqual(['Catalog']);
+    expect(await e.explain!('USE system SHOW DATABASES')).toMatchObject({ queryType: 'r', namespace: 'system' });
     expect(await count()).toBe(before);
     expect((await e.query("CALL db.labels() YIELD label WHERE label IN ['X', 'Pwn'] RETURN label")).rows).toEqual([]);
     expect((await e.query("SHOW INDEXES YIELD name WHERE name = 'probe_x' RETURN name")).rows).toEqual([]);

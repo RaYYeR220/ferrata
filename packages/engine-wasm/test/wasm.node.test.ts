@@ -162,12 +162,50 @@ describe('write guard', () => {
     expect(writeRefusal(`MATCH (n) WHERE n.name = '${u('0053')}ET' RETURN n`)).toBeNull();
   });
 
-  it('a plan passes when Relate classes it a read and every procedure it calls is read-only', () => {
-    expect(planRefusal({ queryType: 'r', procedures: [] })).toBeNull();
-    expect(planRefusal({ queryType: 'r', procedures: ['db.labels', 'db.index.vector.queryNodes'] })).toBeNull();
-    for (const queryType of ['w', 'rw', 's', '']) expect(planRefusal({ queryType, procedures: [] }), queryType).toMatch(/refused/);
+  it('a plan passes when Relate classes it a read of the store graph and every procedure it calls is read-only', () => {
+    const read = { queryType: 'r', procedures: [] as string[], namespace: 'neo4j', operators: ['ProduceResults', 'AllNodesScan'] };
+    expect(planRefusal(read)).toBeNull();
+    expect(planRefusal({ ...read, procedures: ['db.labels', 'db.index.vector.queryNodes'], operators: ['ProcedureCall'] })).toBeNull();
+    expect(planRefusal({ ...read, operators: ['ProduceResults', 'AllNodesScan', 'Use'] })).toBeNull();
+    for (const queryType of ['w', 'rw', 's', '']) expect(planRefusal({ ...read, queryType }), queryType).toMatch(/refused/);
     for (const p of ['dbms.listConfig', 'db.awaitIndexes', 'tx.setMetaData', 'db.createLabel', 'DB.LABELS']) {
-      expect(planRefusal({ queryType: 'r', procedures: ['db.labels', p] }), p).toMatch(new RegExp(`procedure ${p.replace(/\./g, '\\.')} is refused`));
+      expect(planRefusal({ ...read, procedures: ['db.labels', p] }), p).toMatch(new RegExp(`procedure ${p.replace(/\./g, '\\.')} is refused`));
+    }
+    // SHOW and TERMINATE plan as a Catalog operator; USE system moves the statement off the store's graph.
+    expect(planRefusal({ ...read, operators: ['Catalog'] })).toMatch(/administration or catalog/);
+    expect(planRefusal({ ...read, namespace: 'system', operators: ['Catalog', 'Use'] })).toMatch(/"system" graph/);
+  });
+
+  it('the text guard checks procedures inside COUNT, COLLECT and EXISTS, and refuses SHOW, TERMINATE and USE of another graph', () => {
+    for (const cypher of [
+      'RETURN COLLECT { CALL tx.getMetaData() YIELD metadata RETURN metadata } AS c',
+      'RETURN COLLECT { CALL tx.setMetaData({a: 1}) RETURN 1 AS x } AS c',
+      'RETURN COUNT { CALL db.awaitIndexes() } AS c',
+      'MATCH (n) WHERE EXISTS { CALL db.awaitIndexes() } RETURN n',
+      "RETURN COUNT { CALL db.createLabel('Hid') } AS c",
+      'RETURN COLLECT { CALL dbms.listConfig() YIELD name RETURN name } AS c',
+      'RETURN CASE WHEN true THEN COUNT { CALL tx.setMetaData({b: 2}) } END AS c',
+      "TERMINATE TRANSACTIONS 'x'",
+      'SHOW TRANSACTIONS',
+      'SHOW SETTINGS',
+      '/* c */ show settings',
+      'CYPHER 25 SHOW PROCEDURES',
+      'USE system SHOW DATABASES',
+      'USE system MATCH (n) RETURN n',
+      'USE `system` MATCH (n) RETURN n',
+    ]) {
+      expect(writeRefusal(cypher), cypher).not.toBeNull();
+    }
+    for (const cypher of [
+      'RETURN COLLECT { CALL db.labels() YIELD label RETURN label } AS c',
+      'MATCH (n) WHERE EXISTS { CALL db.labels() YIELD label RETURN label } RETURN count(n) AS c',
+      'USE neo4j MATCH (n) RETURN count(n) AS c',
+      'SHOW INDEXES YIELD name RETURN name',
+      'SHOW RANGE INDEXES',
+      'MATCH (n) WHERE n.status = $show RETURN n.show AS s, n:Show AS t, n.uses AS uses',
+      'MATCH (n) CALL (n) { MATCH (n)--(m) RETURN count(m) AS k } RETURN k',
+    ]) {
+      expect(writeRefusal(cypher), cypher).toBeNull();
     }
   });
 

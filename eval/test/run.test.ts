@@ -149,7 +149,7 @@ describe('runEval', () => {
   });
 
   it('T2 read_cypher refuses writes, GQL INSERT included', async () => {
-    const writes = ['INSERT (:X {a: 1})', 'MATCH (i:Intermediary) INSERT (i)-[:R]->(:Y)', 'MATCH (i) DETACH DELETE i'];
+    const writes = ['INSERT (:X {a: 1})', 'MATCH (i:Intermediary) INSERT (i)-[:R]->(:Y)', 'MATCH (i) DETACH DELETE i', 'MATCH (i) ' + String.fromCharCode(92) + 'u0053ET i.x = 1'];
     const { llm } = fake((i) => (i < writes.length ? { call: ['read_cypher', { statement: writes[i]! }] } : { text: 'done' }));
     const [c] = await runEval(base({ method: 'T2', llm, out: join(dir, 't2write.jsonl'), questions: [Q[1]!] }));
     expect(c!.trace).toEqual(writes.map((statement) => ({ tool: 'read_cypher', statement, ok: false, error: READ_ONLY_REJECTION })));

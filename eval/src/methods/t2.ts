@@ -129,7 +129,9 @@ export async function runT2(o: { question: string; llm: LlmClient; budget: Budge
     if (typeof statement !== 'string' || !statement.trim()) return 'Error: "statement" must be a non-empty string';
     const params = isObj(args.parameters) ? args.parameters : undefined;
     const st = statement.trim().slice(0, 1000);
-    if (WRITE.test(maskLiterals(statement))) {
+    // A backslash outside a string is refused too: Relate reads \u escapes in keywords (\u0053ET is SET).
+    const bare = maskLiterals(statement);
+    if (WRITE.test(bare) || bare.includes('\\')) {
       trace.push({ tool: 'read_cypher', statement: st, ok: false, error: READ_ONLY_REJECTION });
       return READ_ONLY_REJECTION;
     }

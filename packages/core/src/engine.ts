@@ -21,8 +21,15 @@ export interface Engine {
 export interface StatementPlan {
   /** Relate's plan-time class: 'r' read, 'w' write, 'rw' read and write (LOAD CSV, CALL subqueries), 's' schema. */
   queryType: string;
-  /** The procedures the plan calls, by the name Relate resolved (db.labels), in plan order. */
+  /**
+   * The procedures the plan calls, by the name Relate resolved (db.labels), in plan order. Calls inside COUNT {},
+   * COLLECT {} and EXISTS {} are not in the plan tree: the text guard checks those.
+   */
   procedures: string[];
+  /** The graph the statement runs on: 'neo4j' (the store), or 'system' after USE system. */
+  namespace: string;
+  /** Every operator of the plan; SHOW and TERMINATE statements plan as one Catalog operator. */
+  operators: string[];
 }
 
 const text = (e: unknown): string => {

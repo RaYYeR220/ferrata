@@ -270,6 +270,24 @@ describe('ui server: the plan gate', () => {
         expect(r.status, cypher).toBe(403);
         expect(JSON.parse(r.text).error, cypher).toMatch(why);
       }
+      // Calls inside COUNT/COLLECT/EXISTS {} (not in the plan tree), admin statements and other graphs.
+      for (const cypher of [
+        'RETURN COLLECT { CALL tx.getMetaData() YIELD metadata RETURN metadata } AS c',
+        'RETURN COUNT { CALL db.awaitIndexes() } AS c',
+        'MATCH (n:Entity) WHERE EXISTS { CALL dbms.listConfig() YIELD name RETURN name } RETURN n',
+        "RETURN COUNT { CALL db.createLabel('Hid') } AS c",
+        "TERMINATE TRANSACTIONS 'x'",
+        'SHOW TRANSACTIONS',
+        'SHOW SETTINGS',
+        'SHOW INDEXES',
+        'USE system SHOW DATABASES',
+      ]) {
+        expect((await raw(rec.port, 'POST', '/query', { cypher })).status, cypher).toBe(403);
+      }
+      for (const cypher of ['RETURN COLLECT { CALL db.labels() YIELD label RETURN label } AS c', 'USE neo4j MATCH (n:Entity) RETURN count(n) AS c']) {
+        const r = await raw(rec.port, 'POST', '/query', { cypher });
+        expect(r.status, cypher + ' ' + r.text).toBe(200);
+      }
       expect(await nodes()).toBe(before);
       expect(Number(await props())).toBe(0);
       // Reads, procedures and vector search included, still run.

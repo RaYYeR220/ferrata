@@ -35,6 +35,13 @@ function procedureCalls(node: PlanNode, out: string[] = []): string[] {
   return out;
 }
 
+/** Every operator of a plan, in tree order. */
+function operators(node: PlanNode, out: string[] = []): string[] {
+  out.push(node.operator);
+  for (const c of node.children) operators(c, out);
+  return out;
+}
+
 const asParams = (p: Params) => p as Record<string, ParamValue> | undefined;
 
 /**
@@ -124,7 +131,7 @@ function wrap(conn: Conn, readOnly: boolean, close: () => void, txBodyMs: number
         // Plans the statement and runs nothing; the class and the calls come from Relate's own reading of it.
         const r = await conn.queryAsync(`EXPLAIN ${cypher}`, asParams(params));
         if (!r.plan) throw new Error('EXPLAIN returned no plan');
-        return { queryType: r.queryType, procedures: procedureCalls(r.plan.root) };
+        return { queryType: r.queryType, procedures: procedureCalls(r.plan.root), namespace: r.namespace, operators: operators(r.plan.root) };
       }),
     transaction<T>(fn: (tx: Engine) => Promise<T>): Promise<T> {
       // Inside a transaction's own callback a second one would wait for the first forever (the queue).

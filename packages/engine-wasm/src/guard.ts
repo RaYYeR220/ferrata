@@ -19,6 +19,16 @@ export const WRITE_CLASS = /^[\s\u0085]*(CREATE|MERGE|INSERT|DELETE|SET|REMOVE|D
 const TOKENS = /'(?:[^'\\]|\\[\s\S]?)*(')?|"(?:[^"\\]|\\[\s\S]?)*(")?|`(?:[^`]|``)*(`)?|\/\/[^\n\r\u2028\u2029]*|\/\*[\s\S]*?(?:(\*\/)|$)/g;
 const LOAD_CSV = /(^|[^.\w$])LOAD[^\w$]*CSV(?![\w$])/i;
 const WRITE_CLAUSE = /(^|[^.\w$])(CREATE|MERGE|INSERT|DELETE|DETACH|SET|REMOVE|DROP|ALTER|LOAD|FOREACH)(?![\w$])/i;
+/** A procedure call: CALL, then the name (CALL { … } and CALL (…) { … } are subqueries, not calls). */
+const PROC_CALL = /(?:^|[^.\w$])CALL[\s\u0085]+((?:[A-Za-z_$][\w$]*[\s\u0085]*\.[\s\u0085]*)*[A-Za-z_$][\w$]*)/gi;
+/**
+ * Statements that administer rather than read (SHOW TRANSACTIONS, SHOW SETTINGS, TERMINATE TRANSACTIONS …), wherever
+ * they stand. SHOW [kind] INDEXES and CONSTRAINTS (schema introspection) pass the text; the plan gate refuses every
+ * SHOW on a planned engine.
+ */
+const ADMIN = /(^|[^.:\w$])(TERMINATE|SHOW(?![\s\u0085]+(?:[A-Za-z]+[\s\u0085]+)?(?:INDEX|INDEXES|CONSTRAINT|CONSTRAINTS)(?![\w$])))(?![\w$])/i;
+/** USE and the graph it names; only the store's own graph, neo4j, is read. */
+const USE_GRAPH = /(?:^|[^.:\w$])USE[\s\u0085]+([\w$]+)/gi;
 /** The name after CALL: a procedure, with or without parentheses. */
 const CALL_NAME = /(?:^|[^.\w$])CALL[^\w$]*((?:[A-Za-z_$][\w$]*[\s\u0085]*\.[\s\u0085]*)*[A-Za-z_$][\w$]*)/gi;
 /** Every maximal dotted name a.b.c; one match per chain, so the scan is linear (a.b.c(…) calls are picked after). */
@@ -85,7 +95,14 @@ export function writeRefusal(cypher: string): string | null {
   if (clauses.includes('\\')) return 'a backslash outside a string is refused: Relate reads \\u escapes in keywords and names';
   if (LOAD_CSV.test(clauses)) return 'LOAD CSV is refused: it reads files';
   if (WRITE_CLASS.test(clauses) || WRITE_CLAUSE.test(clauses)) return 'write statements are refused: this engine is read-only';
-  if (writesByName(normalise(cypher, true))) return 'write procedures are refused: this engine is read-only';
+  if (ADMIN.test(clauses)) return 'SHOW and TERMINATE are refused: this engine runs reads of the graph only';
+  const graph = [...clauses.matchAll(USE_GRAPH)].find((m) => m[1]!.toLowerCase() !== 'neo4j');
+  if (graph) return `USE ${graph[1]} is refused: this engine reads the store's own graph only`;
+  const names = normalise(cypher, true);
+  if (writesByName(names)) return 'write procedures are refused: this engine is read-only';
+  // Every CALLed procedure is checked by name too: a call inside COUNT {}, COLLECT {} or EXISTS {} is not in the plan.
+  const off = [...names.matchAll(PROC_CALL)].map((m) => m[1]!.replace(/[\s\u0085]+/g, '')).find((p) => !READ_PROCEDURES.has(p));
+  if (off !== undefined) return `procedure ${off} is refused: only read-only procedures run here`;
   return null;
 }
 
@@ -115,10 +132,14 @@ const PLAN_CLASS: Record<string, string> = { w: 'a write', rw: 'a read and write
 
 /**
  * Why a statement is refused on its plan (EXPLAIN: Relate plans it and runs nothing), or null when the plan only
- * reads: Relate classes it 'r' and every procedure it calls is in READ_PROCEDURES. A write, a schema or graph-type
- * change, LOAD CSV and CALL subqueries (both classed read and write) are refused.
+ * reads the store's graph: Relate classes it 'r', it runs on the neo4j graph, it has no Catalog operator (SHOW,
+ * TERMINATE) and every procedure in its tree is in READ_PROCEDURES. A write, a schema or graph-type change, LOAD CSV
+ * and CALL subqueries (both classed read and write) are refused. Procedures inside COUNT/COLLECT/EXISTS {} are not in
+ * the tree; writeRefusal, which runs first, checks them by name.
  */
 export function planRefusal(plan: StatementPlan): string | null {
+  if (plan.namespace !== 'neo4j') return `refused: the statement runs on the ${JSON.stringify(plan.namespace)} graph, and this engine reads the store's own graph only`;
+  if (plan.operators.includes('Catalog')) return 'refused: Relate plans this statement as an administration or catalog command (SHOW, TERMINATE), and this engine runs reads of the graph only';
   if (plan.queryType !== 'r') {
     return `write statements are refused: Relate plans this statement as ${PLAN_CLASS[plan.queryType] ?? `class ${JSON.stringify(plan.queryType)}`}, and this engine runs reads only`;
   }
