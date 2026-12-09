@@ -250,6 +250,39 @@ if (panama) {
   must(n === 612, `focus walk answered ${n}, expected 612`);
 }
 
+// ------------------------------------------------------------------ naive agent: only what the menus show (Task 8e)
+// A stock agent answered 1,372 instead of 612: the BVI frontier's menu listed 11 keys and never `status`.
+// Here every key and value after the start comes off the menu itself; a missing one fails the smoke.
+{
+  const c = new Cursor(engine, catalog, { goal: GOAL });
+  const fromMenu = (r, key, want) => {
+    const f = r?.ok ? r.menu.props.find((p) => p.key === key) : undefined;
+    const v = f?.top?.find((t) => t.value === want);
+    must(!!f, `naive: the menu does not list the key ${key} (keys: ${r?.ok ? r.menu.props.map((p) => p.key).join(', ') : 'none'})`);
+    must(!!v, `naive: the menu's ${key} values do not show ${JSON.stringify(want)} (${JSON.stringify(f?.top ?? null)})`);
+    return v?.value;
+  };
+  ok(await step("start('Intermediary')  [naive]", () => c.start('Intermediary')), 'start');
+  ok(await step("filter('name','=','MOSSACK FONSECA & CO.')  [naive]", () => c.filter('name', '=', 'MOSSACK FONSECA & CO.')), 'filter name');
+  const mf = ok(await step("filter('countries','=','Panama')  [naive]", () => c.filter('countries', '=', 'Panama')), 'filter countries');
+  must(mf.menu.hops.some((h) => h.type === 'intermediary_of' && h.dir === 'out'), 'naive: the menu does not offer intermediary_of out');
+  const ents = ok(await step("hop('intermediary_of','out')  [naive]", () => c.hop('intermediary_of', 'out')), 'hop');
+  const bviValue = fromMenu(ents, 'jurisdiction', 'BVI');
+  const bvi = bviValue === undefined ? null : await step(`filter('jurisdiction','=',${JSON.stringify(bviValue)})  [naive, from the menu]`, () => c.filter('jurisdiction', '=', bviValue), { budget: STEP_MS });
+  if (bvi?.ok) {
+    console.log(`  BVI frontier keys (${bvi.menu.props.length}): ${bvi.menu.props.map((p) => `${p.key}:${p.fill}${p.top ? `[${p.top.length}]` : ''}`).join(' ')}`);
+    await step('look()           [naive, BVI frontier]', () => c.look(), { look: true });
+  }
+  const shelfValue = fromMenu(bvi, 'status', 'Shelf company');
+  if (shelfValue !== undefined) {
+    ok(await step(`filter('status','=',${JSON.stringify(shelfValue)})  [naive, from the menu]`, () => c.filter('status', '=', shelfValue), { budget: STEP_MS }), 'filter status');
+    const a = ok(await step('answer(count e1)  [naive]', () => c.answer(answer)), 'answer');
+    const n = Number(Object.values(a.result.rows[0] ?? {})[0]);
+    console.log(`  naive answer = ${n}`);
+    must(n === 612, `naive walk answered ${n}, expected 612`);
+  }
+}
+
 // ------------------------------------------------------------------ eval failures (Task 8c)
 // Steps of the small-tier eval walks that timed out or hit Relate's 256 MB value limit. Each must now
 // answer (no engine error, no too_costly refusal).
