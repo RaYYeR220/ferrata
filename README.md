@@ -6,7 +6,11 @@ Live demo, no install: <!-- num:links.pagesApp.link -->[https://rayyer220.github
 
 <!-- Numbers sit between num markers and are filled from the data by `node scripts/render-docs.mjs`; `--check` fails when one is stale. -->
 
-**At a glance:** Ferrata against an LLM writing Cypher, on the <!-- num:headline.size -->95<!-- /num --> questions of Neo4j's own text-to-Cypher benchmark for this graph where the gold query answers and this Relate store reproduces it (latest run per tier):
+**What it buys you.** On Neo4j's own text-to-Cypher benchmark for this graph (the <!-- num:headline.size -->95<!-- /num --> questions where the gold query answers and this Relate store reproduces it), a small model writing Cypher in one shot ran queries that silently returned nothing on <!-- num:small.T1.empty -->9 / 95<!-- /num --> questions and used schema that does not exist on <!-- num:small.T1.offSchema -->3 / 95<!-- /num -->. Walking with Ferrata: <!-- num:small.F.empty -->0 / 95<!-- /num --> and <!-- num:small.F.offSchema -->0 / 95<!-- /num -->; on the strong tier, <!-- num:strong.F.empty -->0 / 95<!-- /num --> and <!-- num:strong.F.offSchema -->0 / 95<!-- /num -->. A walk either ends in a query whose every label, relationship type and value is in the store, or stops without one.
+
+**What it does not buy, yet: accuracy.** With a strong model the walk is <!-- num:strong.verdictShort -->on par with one-shot text2cypher<!-- /num --> (<!-- num:strong.F.correct -->34 / 95<!-- /num --> vs <!-- num:strong.T1.correct -->32 / 95<!-- /num -->; question by question <!-- num:strong.vsT1.onlyF -->10<!-- /num --> vs <!-- num:strong.vsT1.onlyBase -->8<!-- /num -->, exact McNemar p = <!-- num:strong.vsT1.p -->0.81<!-- /num -->). With the small model it trails (<!-- num:small.F.correct -->24 / 95<!-- /num --> vs <!-- num:small.T1.correct -->34 / 95<!-- /num -->), and <!-- num:small.F.stepCap -->18 / 95<!-- /num --> of its walks hit the step cap. The latest runs follow a menu fix found after the test runs; every earlier version is in [Results](#results).
+
+Latest run per tier, on the same <!-- num:headline.size -->95<!-- /num --> questions:
 
 | | Strong model · Ferrata | Strong model · one-shot text2cypher | Small model · Ferrata | Small model · one-shot text2cypher |
 |---|---|---|---|---|
@@ -15,13 +19,13 @@ Live demo, no install: <!-- num:links.pagesApp.link -->[https://rayyer220.github
 | Off-schema queries | <!-- num:strong.F.offSchema -->0 / 95<!-- /num --> | <!-- num:strong.T1.offSchema -->0 / 95<!-- /num --> | <!-- num:small.F.offSchema -->0 / 95<!-- /num --> | <!-- num:small.T1.offSchema -->3 / 95<!-- /num --> |
 | Ran but silently returned nothing | <!-- num:strong.F.empty -->0 / 95<!-- /num --> | <!-- num:strong.T1.empty -->1 / 95<!-- /num --> | <!-- num:small.F.empty -->0 / 95<!-- /num --> | <!-- num:small.T1.empty -->9 / 95<!-- /num --> |
 
-- **Strong model: Ferrata is <!-- num:strong.verdictShort -->on par with one-shot text2cypher<!-- /num -->, not ahead of it.** Question by question, <!-- num:strong.vsT1.text -->Ferrata alone right on 10, one-shot text2cypher alone on 8, both on 24, neither on 53 (exact McNemar p = 0.81)<!-- /num -->; agentic text2cypher got <!-- num:strong.T2.correct -->33 / 95<!-- /num -->. Two strong Ferrata runs that differ only in their tool text disagree on <!-- num:pair.strongRepeat.flips -->9<!-- /num --> questions, so a gap this size is run-to-run noise.
-- **Small model: Ferrata scored <!-- num:small.verdictShort -->lower than one-shot text2cypher<!-- /num --> (<!-- num:small.F.correct -->24 / 95<!-- /num --> vs <!-- num:small.T1.correct -->34 / 95<!-- /num -->).** Its walks ran out of their step budget on <!-- num:small.F.stepCap -->18 / 95<!-- /num --> questions, and <!-- num:small.F.wrongColumns -->20<!-- /num --> of its <!-- num:small.F.wrongCount -->53<!-- /num --> wrong answers return a different number of columns from the gold: projection misses.
-- **Grounding:** off-schema queries in <!-- num:history.offSchemaRuns -->0<!-- /num --> of <!-- num:history.runs -->6<!-- /num --> Ferrata runs, silently empty results in <!-- num:history.emptyRuns -->0<!-- /num --> of <!-- num:history.runs -->6<!-- /num -->. The version history and the fix behind the latest runs are under [Results](#results).
+Across all <!-- num:history.runs -->6<!-- /num --> Ferrata runs, off-schema queries turned up in <!-- num:history.offSchemaRuns -->0<!-- /num --> and silently empty results in <!-- num:history.emptyRuns -->0<!-- /num -->.
+
+![The workbench after the story walk: each step picked from a menu of what the store holds, the walk compiled to one parameterised Cypher statement, and its rows grouped by officer with PROFILE totals from Relate.](docs/shots/workbench-walk.png)
 
 ## Use case
 
-An investigative journalist has a leak on a laptop: companies, the people behind them, the firms that set them up, their addresses. The data is sensitive, so it stays offline and gets questioned with a small or local model, by someone who does not write Cypher.
+An investigative journalist has a leak on a laptop: companies, the people behind them, the firms that set them up, their addresses. The data is sensitive, so it stays offline and gets questioned by someone who does not write Cypher, often through a small or local model: the setting where refusing an invented label or a guessed value matters most, and, today, the tier where Ferrata's accuracy is weakest ([Results](#results)).
 
 Asking a model to write Cypher over that graph fails quietly, in two ways:
 
@@ -31,6 +35,8 @@ Asking a model to write Cypher over that graph fails quietly, in two ways:
 Ferrata hands the model (or you, in the workbench) a cursor instead of a query box. At every step the store serves a menu of what really exists: relationship types by direction and target label with counts, property values with counts, and sample nodes. The cursor accepts only choices from that menu. A guess is refused, with the real alternative:
 
 > <!-- num:story.refusal -->Entity has no jurisdiction 'British Virgin Islands'. 'British Virgin Islands' is a value of jurisdiction_description; those nodes have jurisdiction 'BVI'. Real values: 'BVI' (1372). Try filter('jurisdiction', '=', 'BVI').<!-- /num -->
+
+![In the workbench a guessed value is refused in place: the fix-it offers the real value with its count in the current frontier, and the walk and its compiled query do not move.](docs/shots/workbench-refusal.png)
 
 The question *"<!-- num:story.question -->Who holds the shares in Mossack Fonseca’s BVI shelf companies?<!-- /num -->"*, walked step by step:
 
@@ -137,7 +143,7 @@ The tools are `find`, `start`, `focus`, `look`, `filter`, `hop`, `filter_rel`, `
 
 ## Setup and run
 
-Needs Node 22.12+ and git, on macOS, Linux or Windows (every script is Node). The full graph peaks at <!-- num:measured.ramFull -->≈8.3 GB<!-- /num --> of RAM (a 16 GB machine); the slice runs anywhere. No API key is needed to explore. Setup takes a few minutes: the npm install, the build and a 37 MB download.
+Needs Node 22.12+ and git, on macOS, Linux or Windows (every script is Node). The full graph peaks at <!-- num:measured.ramFull -->≈8.3 GB<!-- /num --> of RAM (a 16 GB machine); the slice runs anywhere. No API key is needed to explore. The clone is ≈220 MB, because the whole graph is in it. Setup takes a few minutes: the npm install, the build and a 37 MB download.
 
 ```sh
 git clone https://github.com/RaYYeR220/ferrata
@@ -196,7 +202,7 @@ On Windows, if the client cannot start `npx` directly, use `"command": "cmd", "a
 
 The relate CLI can send anonymous usage metrics (`relate telemetry status` shows the setting); Ferrata's own scripts always run it with `RELATE_TELEMETRY=0`.
 
-**Check it:** `npm test` (unit and integration tests), `npm run e2e -w apps/web` (the workbench in a browser, over HTTP and over WASM; needs `npx playwright install chromium` once), `node scripts/smoke-full.mjs` (the cursor on the full graph, with time budgets), `node scripts/render-docs.mjs --check` (every number in these docs matches the data, and every store part the manifests reference is in the checkout). CI runs the suite, the eval summary regeneration and the docs check on Node 22 and 24 (`.github/workflows/ci.yml`).
+**Check it:** `npm test` (unit and integration tests), `npm run e2e -w apps/web` (the workbench in a browser, over HTTP and over WASM; needs `npx playwright install chromium` once), `node scripts/smoke-full.mjs` (the cursor on the full graph, with time budgets), `node scripts/render-docs.mjs --check` (every number in these docs matches the data, and every store part the manifests reference is in the checkout). CI runs the suite, the eval summary regeneration and the docs check on Linux, macOS and Windows, each with Node 22 and 24 (`.github/workflows/ci.yml`).
 
 **Rebuild the store from Neo4j** (optional, network, <!-- num:measured.pullMinutes -->≈30 min<!-- /num -->):
 
@@ -213,7 +219,7 @@ Everything is in this repository and on your disk. There is no database server a
 | Path | What is there |
 |---|---|
 | `stores/offshoreleaks/` | the full graph, Ferrata's catalog and the walk ledger, in one directory store: `manifest.json`, `nodes/*.parquet`, `relationships/*.parquet`, `wal/`, `.relate.lock`, and `ATTRIBUTION.md` |
-| `stores/offshoreleaks-slice/` | the slice store (<!-- num:slice.nodes -->111,099<!-- /num --> data nodes, <!-- num:slice.mb -->7.3 MB<!-- /num -->); `slice.json` records the cut rule and counts |
+| `stores/offshoreleaks-slice/` | the slice store (<!-- num:slice.nodes -->111,099<!-- /num --> data nodes, <!-- num:slice.mb -->7.3 MB<!-- /num -->: Entities, Intermediaries, Officers and Others, no Address nodes); `slice.json` records the cut rule and counts |
 | `apps/web/public/seed/` | the same slice as gzipped JSON (<!-- num:seed.mb -->3.2 MB<!-- /num -->) for the browser: Relate WASM <!-- num:relate.version -->1.5.0<!-- /num --> cannot open a directory store, so the tab loads the seed with `UNWIND` |
 | `eval/questions/`, `eval/gold/`, `eval/results/` | the benchmark questions, Neo4j's gold answers as run on its demo server, and every method's per-question results |
 | `models/all-MiniLM-L6-v2/` | the local embedding model for route recall |
@@ -221,7 +227,7 @@ Everything is in this repository and on your disk. There is no database server a
 
 The ledger lives with the data. `--record` on `ferrata ui`, `ferrata mcp`, `ferrata ask` or `ferrata walk` writes walks into whichever store it opened; the workbench's Replays tab and `npx ferrata routes` read them back.
 
-The ledger holds <!-- num:counted.ledger.walks -->968<!-- /num --> walks, <!-- num:counted.ledger.steps -->6,671<!-- /num --> steps and <!-- num:counted.ledger.routes -->256<!-- /num --> routes (<!-- num:counted.ledger.routesWon -->27<!-- /num --> with a confirmed win): the eval's small-tier F walks (v1 <!-- num:counted.ledger.smallF -->115<!-- /num -->, v2 <!-- num:counted.ledger.smallFv2 -->115<!-- /num -->, v3 <!-- num:counted.ledger.smallFv3 -->115<!-- /num -->), FR (<!-- num:counted.ledger.smallFRv2 -->115<!-- /num --> test, <!-- num:counted.ledger.smallFRv2train -->150<!-- /num --> train) and strong-tier F walks (v1 <!-- num:counted.ledger.strongF -->117<!-- /num -->, v2 <!-- num:counted.ledger.strongFv2 -->118<!-- /num -->, v3 <!-- num:counted.ledger.strongFv3 -->123<!-- /num -->; a resumed run records a question twice). The strong tier records through MCP, where `goal` is optional: <!-- num:counted.ledger.backfilledV1 -->4<!-- /num --> first-run, <!-- num:counted.ledger.backfilledV2 -->114<!-- /num --> v2 and <!-- num:counted.ledger.backfilledV3 -->119<!-- /num --> v3 walks came in without one, and `scripts/ledger-backfill.mjs` filled in their goal and question id from the question set and re-goaled and re-embedded their routes. The other strong-tier walks keep the goals the agent wrote, without a question id. The counts and the query that produced them are in `scripts/facts.json` (`counted.ledger`).
+The committed full store already holds the eval's ledger: <!-- num:counted.ledger.walks -->968<!-- /num --> walks with <!-- num:counted.ledger.steps -->6,671<!-- /num --> steps, and the <!-- num:counted.ledger.routes -->256<!-- /num --> routes they became (<!-- num:counted.ledger.routesWon -->27<!-- /num --> with a confirmed win). Each walk is tagged with its run (`runId`), so one run's walks can be queried against the data they touched. Strong-tier walks arrived over MCP, where `goal` is optional; `scripts/ledger-backfill.mjs` added the question text to those that had none (<!-- num:counted.ledger.backfilledV1 -->4<!-- /num --> first-run, <!-- num:counted.ledger.backfilledV2 -->114<!-- /num --> v2, <!-- num:counted.ledger.backfilledV3 -->119<!-- /num --> v3). Per-run counts and the query behind them: `scripts/facts.json` (`counted.ledger`).
 
 ## Results
 
@@ -258,7 +264,7 @@ A pre-registered eval on Neo4j's own `text2cypher-2025v1` benchmark: the <!-- nu
 | Small · one-shot (T1) | <!-- num:small.vsT1.onlyF -->7<!-- /num --> | <!-- num:small.vsT1.onlyBase -->17<!-- /num --> | <!-- num:small.vsT1.both -->17<!-- /num --> | <!-- num:small.vsT1.neither -->54<!-- /num --> | <!-- num:small.vsT1.p -->0.06<!-- /num --> |
 | Small · agentic (T2) | <!-- num:small.vsT2.onlyF -->6<!-- /num --> | <!-- num:small.vsT2.onlyBase -->15<!-- /num --> | <!-- num:small.vsT2.both -->18<!-- /num --> | <!-- num:small.vsT2.neither -->56<!-- /num --> | <!-- num:small.vsT2.p -->0.08<!-- /num --> |
 
-On the strong tier each side gets questions the other misses, about equally often, so <!-- num:strong.F.correct -->34 / 95<!-- /num --> against <!-- num:strong.T1.correct -->32 / 95<!-- /num --> and <!-- num:strong.T2.correct -->33 / 95<!-- /num --> is parity within run-to-run noise, not a win: two strong Ferrata runs that differ only in the tool text the MCP server carries (v1 and v2 below) already disagree on <!-- num:pair.strongRepeat.flips -->9<!-- /num --> questions (<!-- num:pair.strongRepeat.onlyA -->4<!-- /num --> right only in the first, <!-- num:pair.strongRepeat.onlyB -->5<!-- /num --> only in the second). On the small tier the questions only one side got right lean to the baselines (<!-- num:small.vsT1.onlyF -->7<!-- /num --> against <!-- num:small.vsT1.onlyBase -->17<!-- /num --> for one-shot): Ferrata trails there.
+On the strong tier each side gets questions the other misses, about equally often, so <!-- num:strong.F.correct -->34 / 95<!-- /num --> against <!-- num:strong.T1.correct -->32 / 95<!-- /num --> and <!-- num:strong.T2.correct -->33 / 95<!-- /num --> is parity within run-to-run noise, not a win: two strong Ferrata runs that differ only in the tool text the MCP server carries (v1 and v2 below) already disagree on <!-- num:pair.strongRepeat.flips -->9<!-- /num --> questions (<!-- num:pair.strongRepeat.onlyA -->4<!-- /num --> right only in the first, <!-- num:pair.strongRepeat.onlyB -->5<!-- /num --> only in the second).
 
 **Ferrata's version history** (F correct on the headline set; the baselines did not change):
 
@@ -269,13 +275,23 @@ On the strong tier each side gets questions the other misses, about equally ofte
 | v3 | the menu key-cap fix | <!-- num:small.F.correct -->24 / 95<!-- /num --> (<!-- num:small.F.acc -->25.3%<!-- /num -->) | <!-- num:strong.F.correct -->34 / 95<!-- /num --> (<!-- num:strong.F.acc -->35.8%<!-- /num -->) |
 | baselines T1 / T2 | unchanged | <!-- num:small.T1.correct -->34 / 95<!-- /num --> and <!-- num:small.T2.correct -->33 / 95<!-- /num --> | <!-- num:strong.T1.correct -->32 / 95<!-- /num --> and <!-- num:strong.T2.correct -->33 / 95<!-- /num --> |
 
+v3 changed the cursor's menus: they had hidden low-fill property keys such as `status`, so on the story walk an agent could stop at the <!-- num:story.sizes.3 -->1,372<!-- /num --> BVI companies instead of reaching the <!-- num:story.sizes.4 -->612<!-- /num --> shelf companies. Across the benchmark, the v3 gain follows the fix but is not separated from run-to-run noise: there is one run per version, and the closest pair of strong runs already disagrees on <!-- num:pair.strongRepeat.flips -->9<!-- /num --> questions.
+
+<details>
+<summary>What changed in each version</summary>
+
 - **v2, small:** <!-- num:v2.note -->Engine robustness fixes for the step timeouts and value-size limits v1 hit; same prompt, tools, model and scorer. T1 and T2 are the v1 candidates re-executed with the shared paging executor (scripts/rescore.mjs, no new model calls); FR is the first FR run, on this engine.<!-- /num -->
 - **v2, strong:** <!-- num:strongV2.note -->Ferrata's MCP server serves the evaluated agent's tuned tool descriptions, and its system prompt as the server instructions; same model, caps and isolation.<!-- /num -->
-- **v3, both tiers:** <!-- num:strong.note -->Menu key-cap fix: menus listed at most 12 property keys and left out low-fill ones (such as `status` once the BVI filter is applied), so a stock agent could not narrow the BVI companies to the shelf companies. Found by a clean-clone check of the judge path, fixed in the cursor core with no prompt, tool or parameter change; F re-run on both tiers.<!-- /num --> On the story walk that is the difference between stopping at the <!-- num:story.sizes.3 -->1,372<!-- /num --> BVI companies and reaching the <!-- num:story.sizes.4 -->612<!-- /num --> shelf companies. Each earlier version stays reported as it ran.
+- **v3, both tiers:** <!-- num:strong.note -->Menu key-cap fix: menus listed at most 12 property keys and left out low-fill ones (such as `status` once the BVI filter is applied), so a stock agent could not narrow the BVI companies to the shelf companies. Found by a clean-clone check of the judge path, fixed in the cursor core with no prompt, tool or parameter change; F re-run on both tiers.<!-- /num --> Each earlier version stays reported as it ran.
+
+</details>
 
 Off-schema queries turned up in <!-- num:history.offSchemaRuns -->0<!-- /num --> of the <!-- num:history.runs -->6<!-- /num --> Ferrata runs, and silently empty results in <!-- num:history.emptyRuns -->0<!-- /num -->.
 
-**What each latest run produced**, every count over the same denominator (the questions in the set):
+<details>
+<summary>What each latest run produced: queries, failures, empty results, model calls, tokens and spend</summary>
+
+Every count is over the same denominator (the questions in the set).
 
 | Run | Produced a query | Off-schema queries | Failed to run | Empty result | Wrong rows | LLM calls / question | Tokens in / question | Spend on the set |
 |---|---|---|---|---|---|---|---|---|
@@ -289,12 +305,14 @@ Off-schema queries turned up in <!-- num:history.offSchemaRuns -->0<!-- /num -->
 
 How Ferrata's v3 walks ended: small, <!-- num:small.F.outcomes -->77 of 95 produced a query (24 correct); 18 hit the step cap; 0 stopped on an engine error.<!-- /num --> Strong, <!-- num:strong.F.outcomes -->90 of 95 produced a query (34 correct); 1 hit the step cap; 0 stopped on an engine error; 4 ended without a query.<!-- /num --> Of the queries that came back wrong, <!-- num:small.F.wrongColumns -->20<!-- /num --> of Ferrata's <!-- num:small.F.wrongCount -->53<!-- /num --> on the small tier return a different number of columns from the gold (one-shot text2cypher: <!-- num:small.T1.wrongColumns -->30<!-- /num --> of <!-- num:small.T1.wrongCount -->61<!-- /num -->); deciding what to return is a weak spot for both.
 
+</details>
+
 **Reproduce from the cached results** (no key, no model calls, no store): `npx ferrata eval report` rebuilds `eval/results/summary.json` from the committed per-question JSONL, byte for byte (`git diff --exit-code eval/results/summary.json` stays clean), and `node scripts/render-docs.mjs --check` confirms every number above. **Re-running a method** calls the model, costs money and opens the full graph (peak <!-- num:measured.ramFull -->≈8.3 GB<!-- /num -->) for all <!-- num:gold.questions -->115<!-- /num --> questions. Send it to a scratch file so the committed run stays as it is: `npx ferrata eval run --tier small --method F --out eval/.cache/F-rerun.jsonl` with `VENICE_API_KEY` set (a path relative to the repo root; `eval/.cache/` is git-ignored). Each line carries its question's verdict; v1's F run cost <!-- num:v1.F.usd -->$0.104<!-- /num --> on the headline questions. The workbench's Eval tab shows every question with each method's verdict and Ferrata's walks step by step.
 
 ## Honest limits
 
-- **Accuracy.** Strong tier: <!-- num:strong.verdict -->The walk is on par with one-shot text2cypher on this tier: 35.8% (34 of 95) vs 33.7% (32 of 95) correct, a difference within run-to-run noise. Question by question: Ferrata alone right on 10, text2cypher alone on 8 (exact McNemar p = 0.81). Agentic text2cypher: 34.7%.<!-- /num --> Small tier: <!-- num:small.verdict -->The walk scored lower than one-shot text2cypher on this tier: 25.3% (24 of 95) vs 35.8% (34 of 95) correct. Question by question: Ferrata alone right on 7, text2cypher alone on 17 (exact McNemar p = 0.06). Agentic text2cypher: 34.7%.<!-- /num --> Accuracy comes first: grounding does not make up for a wrong answer.
-- **The latest runs follow a fix found after the test runs.** v3 fixes a menu bug that a clean-clone check of the judge path exposed (menus capped at 12 property keys, hiding low-fill ones). It changed the cursor's menus, not the prompt, the tools or any parameter, and every earlier version stays in the tables above.
+- **Accuracy is the open problem.** On the strong tier the walk is <!-- num:strong.verdictShort -->on par with one-shot text2cypher<!-- /num -->; on the small tier it scored <!-- num:small.verdictShort -->lower than one-shot text2cypher<!-- /num --> ([Results](#results)). On the small tier <!-- num:small.F.stepCap -->18 / 95<!-- /num --> walks hit the 20-step cap without an answer, and <!-- num:small.F.wrongColumns -->20<!-- /num --> of the <!-- num:small.F.wrongCount -->53<!-- /num --> wrong answers return a different number of columns from the gold. Grounding rules out invented schema and silent empties; it does not make a wrong answer right.
+- **The latest runs follow a fix found after the test runs.** v3 fixes a menu bug that a clean-clone run of JUDGES.md exposed (menus capped at 12 property keys, hiding low-fill ones). It changed the cursor's menus, not the prompt, the tools or any parameter, and every earlier version stays in the tables above. The small-tier v3 run also carried a one-byte fix to how the agent's state ends a truncated query ([CLAIMS.md](CLAIMS.md), E5).
 - **No off-schema queries is not the same as correct.** It means every label, relationship type, direction, key and value in a compiled query exists in the store. A grounded query can still answer a different question (a wrong hop, a property instead of nodes). It is also counted over the queries a method produced: in the latest small-tier run, Ferrata produced a query for <!-- num:small.F.produced -->77 / 95<!-- /num --> questions and one-shot text2cypher for <!-- num:small.T1.produced -->95 / 95<!-- /num -->, which is why both columns use the same denominator.
 - **The benchmark's gold is imperfect.** <!-- num:gold.excluded -->11<!-- /num --> of <!-- num:gold.questions -->115<!-- /num --> gold queries answer nothing on Neo4j's own server (<!-- num:gold.empty -->9<!-- /num --> return no rows, <!-- num:gold.timeout -->2<!-- /num --> time out), and <!-- num:gold.reversedOfficerOf -->3<!-- /num --> walk `officer_of` the wrong way. The headline set also leaves out the questions where Relate's answer differs from Neo4j's gold (<!-- num:parity.different -->2<!-- /num --> different, <!-- num:parity.error -->1<!-- /num --> error, <!-- num:parity.timeout -->1<!-- /num --> timeout), so engine differences never count for or against a method, and <!-- num:parity.unverifiable -->5<!-- /num --> whose answer cannot be verified. The score covers <!-- num:headline.size -->95<!-- /num --> of <!-- num:gold.questions -->115<!-- /num --> questions.
 - **One run per method and version.** The small tier runs at temperature 0; the strong tier uses Claude Code's default sampling (`claude -p` sends no temperature, so the API default applies). There are no repeated runs of the same configuration; the closest pair, two strong Ferrata runs that differ only in tool text, disagrees on <!-- num:pair.strongRepeat.flips -->9<!-- /num --> of <!-- num:headline.size -->95<!-- /num --> questions, which is the scale of noise to read the strong-tier gap against.
@@ -307,7 +325,7 @@ How Ferrata's v3 walks ended: small, <!-- num:small.F.outcomes -->77 of 95 produ
 
 ## Not claimed
 
-- Ferrata is not claimed to be more accurate than text2cypher. On the strong tier it is on par within noise; on the small tier it trails.
+- Ferrata is not claimed to be more accurate than text2cypher (see [Results](#results)).
 - Ferrata is not a general text-to-Cypher compiler.
 - "No off-schema queries" describes the compiled queries, not the answers.
 - Ferrata does not change the ICIJ data. It writes only its catalog and ledger nodes, and only when asked to record.
@@ -326,7 +344,7 @@ Every claim, its evidence tier and the command that checks it: [CLAIMS.md](CLAIM
 
 - Code: MIT ([LICENSE](LICENSE)).
 - Data: the [ICIJ Offshore Leaks Database](https://offshoreleaks.icij.org), licensed under the Open Database License (ODbL) v1.0, with contents under Creative Commons Attribution-ShareAlike (CC BY-SA). The store is a derived database shared under the same terms; see [stores/offshoreleaks/ATTRIBUTION.md](stores/offshoreleaks/ATTRIBUTION.md). ICIJ's disclaimer: *There are legitimate uses for offshore companies and trusts. We do not intend to suggest or imply that any persons, companies or other entities included in the ICIJ Offshore Leaks Database have broken the law or otherwise acted improperly.*
-- Questions and gold Cypher: Neo4j's [text2cypher-2025v1](https://huggingface.co/datasets/neo4j/text2cypher-2025v1), Apache-2.0.
-- Embeddings: [all-MiniLM-L6-v2](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2) (ONNX build), Apache-2.0; see [models/README.md](models/README.md).
+- Questions and gold Cypher: Neo4j's [text2cypher-2025v1](https://huggingface.co/datasets/neo4j/text2cypher-2025v1), Apache-2.0 ([LICENSES/Apache-2.0.txt](LICENSES/Apache-2.0.txt)).
+- Embeddings: [all-MiniLM-L6-v2](https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2) (ONNX build), Apache-2.0 ([LICENSES/Apache-2.0.txt](LICENSES/Apache-2.0.txt)); see [models/README.md](models/README.md).
 - Fonts: Readex Pro and JetBrains Mono, SIL Open Font License.
 - Built on [Relate](https://github.com/relatedb/relate) <!-- num:relate.version -->1.5.0<!-- /num -->.
