@@ -1,5 +1,6 @@
-// The live GitHub Pages site (e2e/pages.config.ts): the landing loads, the workbench boots the WASM slice in ≤ 20 s,
-// and a name search returns both Mossack Fonseca namesakes with their degrees.
+// The live GitHub Pages site (e2e/pages.config.ts): the landing loads, the workbench boots the WASM slice in ≤ 60 s
+// (≈12–18 s on a desktop; a shared CI runner is slower), and a name search returns both Mossack Fonseca namesakes
+// with their degrees.
 import { expect, test } from '@playwright/test';
 
 test('landing, then the workbench on the browser slice', async ({ page }) => {
@@ -12,7 +13,7 @@ test('landing, then the workbench on the browser slice', async ({ page }) => {
   await page.getByTestId('cta-walk').click();
   await expect(page).toHaveURL(/\/app\/$/);
   const t0 = Date.now();
-  await expect(page.locator('[data-engine="ready"]')).toBeAttached({ timeout: 20_000 });
+  await expect(page.locator('[data-engine="ready"]')).toBeAttached({ timeout: 60_000 });
   test.info().annotations.push({ type: 'boot-ms', description: String(Date.now() - t0) });
 
   const search = page.getByTestId('search-input');

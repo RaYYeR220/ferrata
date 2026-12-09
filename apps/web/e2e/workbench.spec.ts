@@ -8,6 +8,14 @@ const CANONICAL =
   'WHERE i0.name = $p0 AND i0.countries = $p1 AND e1.jurisdiction = $p2 AND e1.status = $p3\n' +
   'RETURN count(e1) AS count_e1';
 
+// JUDGES.md step 8: one hop further, grouped by officer.
+const GROUPED =
+  'MATCH (i0:Intermediary)-[r1:intermediary_of]->(e1:Entity)<-[r2:officer_of]-(o2:Officer)\n' +
+  'WHERE i0.name = $p0 AND i0.countries = $p1 AND e1.jurisdiction = $p2 AND e1.status = $p3\n' +
+  'RETURN o2.name AS o2_name, count(DISTINCT e1) AS count_e1\n' +
+  'ORDER BY count_e1 DESC, o2_name\n' +
+  'LIMIT 50';
+
 const size = (page: Page) => page.getByTestId('frontier-size');
 /** The exact statement, line breaks included (toHaveText would collapse whitespace). */
 const cypherIs = (page: Page, text: string) => expect.poll(() => page.getByTestId('cypher').textContent()).toBe(text);
@@ -89,6 +97,43 @@ test('walk the story, see a refusal with its fix-it, replay the walk', async ({ 
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByTestId('tab-walk').click();
   await shoot(page, 'http-390-walk', true);
+
+  expect(errors).toEqual([]);
+});
+
+test('JUDGES.md steps 7 and 8: an invented hop is refused; the shelf companies’ officers, grouped', async ({ page }) => {
+  const errors: string[] = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto('/app/');
+  await expect(page.locator('[data-engine="ready"]')).toBeAttached();
+  const search = page.getByTestId('search-input');
+  await search.fill('MOSSACK FONSECA & CO.');
+  await search.press('Enter');
+  await page.locator('[data-testid="hit"][data-namesake="true"]').filter({ hasText: 'Panama' }).click();
+  await page.locator('[data-testid="hop"][data-type="intermediary_of"][data-dir="out"]').click();
+  await page.locator('[data-testid="facet-value"][data-key="jurisdiction"][data-value="BVI"]').click();
+  await page.locator('[data-testid="facet-value"][data-key="status"][data-value="Shelf company"]').click();
+  await expect(size(page)).toHaveText('612');
+
+  // Step 7: a relationship type that does not exist is refused in place, with the hops that do.
+  await page.getByTestId('hop-input').fill('INCORPORATED_IN');
+  await page.getByTestId('hop-input').press('Enter');
+  await expect(page.getByTestId('refusal')).toContainText('INCORPORATED_IN');
+  await expect(size(page)).toHaveText('612');
+
+  // Step 8: the officer_of row (in, from Officer) leaves 3 officers; Group by + Run gives each one's count.
+  await page.locator('[data-testid="hop"][data-type="officer_of"][data-dir="in"]').click();
+  await expect(size(page)).toHaveText('3');
+  await page.getByTestId('shape-group').click();
+  await cypherIs(page, GROUPED);
+  await page.getByTestId('run').click();
+  const rows = page.getByTestId('answer').locator('tbody tr');
+  await expect(rows).toHaveCount(3);
+  await expect(rows.nth(0)).toHaveText(/FIRST SHAREHOLDERS LIMITED\s*363/);
+  await expect(rows.nth(1)).toHaveText(/CUSTODIAN LTD\.\s*5/);
+  await expect(rows.nth(2)).toHaveText(/CONSTANT LTD\.\s*1/);
+  await page.locator('.centre').evaluate((e) => (e as HTMLElement).scrollTo(0, 0));
+  await shoot(page, 'http-1440-officers');
 
   expect(errors).toEqual([]);
 });
