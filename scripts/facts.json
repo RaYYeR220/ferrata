@@ -35,7 +35,11 @@
   "pins": {
    "eval/results/small-T1.jsonl": "12313668ef57ea43c14e5df83a521a2f52ec601a7475204fd9aa0cced1082330",
    "eval/results/small-T2.jsonl": "4eaadb1349fddcac88485d06a70ca3cf384a005b8614159db88858e3919c5a00",
-   "eval/results/small-F.jsonl": "17357640fd9ba8bd695ed1435364241ec3124ed73da44e62640b3aff4a8bf37c"
+   "eval/results/small-F.jsonl": "17357640fd9ba8bd695ed1435364241ec3124ed73da44e62640b3aff4a8bf37c",
+   "eval/results/small-T1.v2.jsonl": "90f36121c153dcd2a2c0fa50d0a33c03c08e5642daf84776d49e5af1e1681992",
+   "eval/results/small-T2.v2.jsonl": "7ee55b3ca834fa9d3b3434bf9272fa3f4cd6cfdb135ccddc94ef4981fa987ddb",
+   "eval/results/small-F.v2.jsonl": "d2ec70acc03554abf001a6210a7b2582cfc38757bf82dc522931325d3ab8ad3c",
+   "eval/results/small-FR.jsonl": "b07bc416d381d9cfbd3203b98c34b2cd6310841d254690966f01266c84d86516"
   },
   "columns": {
    "v1": {
@@ -46,14 +50,9 @@
    },
    "v2": {
     "label": "Small · v2",
-    "note": "Same frozen prompt, tools, model and scorer as v1; only cursor-engine fixes for the engine errors v1 exposed. The baselines do not use the cursor, so v2 compares against the same T1 and T2 runs.",
-    "summary": "eval/results/v2/summary.json",
-    "runs": {
-     "T1": { "summary": "eval/results/summary.json", "key": "small-T1" },
-     "T2": { "summary": "eval/results/summary.json", "key": "small-T2" },
-     "F": "small-F",
-     "FR": "small-FR"
-    }
+    "note": "Same frozen prompt, tools, model and scorer as v1; only cursor-engine fixes for the engine errors v1 exposed. T1 and T2 are the cached v1 candidates re-executed with the shared paging executor (scripts/rescore.mjs, no new LLM calls). FR is the first FR run and ran on this engine.",
+    "summary": "eval/results/summary.json",
+    "runs": { "T1": "small-T1.v2", "T2": "small-T2.v2", "F": "small-F.v2", "FR": "small-FR" }
    },
    "strong": {
     "label": "Strong",
