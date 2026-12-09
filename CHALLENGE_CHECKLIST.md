@@ -7,7 +7,7 @@ Each judging criterion, and where to look or what to run for it. Commands run fr
 | What | Where / command |
 |---|---|
 | Relate is the engine of every surface: the CLI, the MCP server, the workbench (native over HTTP locally, WASM in the browser) and the eval | `packages/engine-native`, `packages/engine-wasm`, `packages/engine-http`; one `Engine` seam in `packages/core/src/engine.ts` |
-| The committed persistent store, **directory mode**, and why | `stores/offshoreleaks/` (<!-- num:store.mb -->171.0 MB<!-- /num -->, <!-- num:store.parts -->12<!-- /num --> parts); README, [How it uses Relate](README.md#how-it-uses-relate) |
+| The committed persistent store, **directory mode**, and why | `stores/offshoreleaks/` (<!-- num:store.mb -->172.7 MB<!-- /num -->, <!-- num:store.parts -->12<!-- /num --> parts); README, [How it uses Relate](README.md#how-it-uses-relate) |
 | Pulled from Neo4j with `relate pull` | `scripts/pull.cypher`, `scripts/neo4j.env`; CLAIMS D2 |
 | Connected context: answers come from walking real relationships, one typed choice at a time, with counts served by the store | `packages/core/src/cursor.ts`, `menu.ts`; workbench Walk tab |
 | The ledger is part of the graph: walks link to the data nodes they saw and answered with, and become routes recalled by vector search | `packages/core/src/ledger.ts`, `routes.ts`; JUDGES [step 4](JUDGES.md#4-where-the-ledger-is) |
