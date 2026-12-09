@@ -99,6 +99,33 @@ describe('ferrata cli', () => {
     expect(r.err).toContain('usage: ferrata eval');
   });
 
+  it('an unknown flag fails with the valid flags listed', async () => {
+    const r = await ferrata(['routes', '--from-cache']);
+    expect(r.code).toBe(2);
+    expect(r.err).toContain("unknown option '--from-cache'");
+    expect(r.err).toContain("valid flags for 'ferrata routes'");
+    expect(r.err).toContain('--store <dir>');
+    expect(r.err).toContain('--json');
+  });
+
+  it('a value flag never takes the next flag as its value', async () => {
+    for (const args of [['routes', '--store', '--json'], ['seed', '--out', '--store', 'x'], ['ui', '--port', '--record']]) {
+      const r = await ferrata(args);
+      expect(r.code, args.join(' ')).toBe(2);
+      expect(r.err).toMatch(/needs a value, got the flag --/);
+    }
+  });
+
+  it('eval rejects unknown flags and flag-valued values, listing the valid flags', async () => {
+    const a = await ferrata(['eval', 'report', '--from-cache']);
+    expect(a.code).toBe(2);
+    expect(a.err).toContain("unknown flag '--from-cache' for 'eval report'");
+    const b = await ferrata(['eval', 'run', '--out', '--fresh']);
+    expect(b.code).toBe(2);
+    expect(b.err).toContain('--out needs a value (got --fresh)');
+    expect(b.err).toContain('--run-tag <value>');
+  });
+
   it('never runs scripts planted in the cwd', async () => {
     const fake = join(dir, 'fake-cwd');
     mkdirSync(join(fake, 'scripts'), { recursive: true });

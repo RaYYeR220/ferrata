@@ -1,4 +1,4 @@
-import { Command, CommanderError } from 'commander';
+import { Command, CommanderError, InvalidArgumentError } from 'commander';
 import { describeError, err, UsageError } from './commands/common';
 import { loadDotEnv } from './env';
 
@@ -7,7 +7,7 @@ const storeOpt = '--store <dir>';
 const storeDesc = 'store directory (default: <repo>/stores/offshoreleaks; stores/offshoreleaks-slice for low RAM)';
 
 /** The `ferrata` command tree. Commands load their code on use, so --help stays instant. */
-export function buildProgram(run: (code: number) => void): Command {
+export function buildProgram(run: (code: number) => void, argv: string[] = []): Command {
   const program = new Command('ferrata')
     .description(`A graph-walking cursor for AI agents over Relate.\n${FULL_NOTE}`)
     .version('0.1.0')
@@ -104,7 +104,37 @@ export function buildProgram(run: (code: number) => void): Command {
       }),
     );
 
+  strictFlags(program, argv);
   return program;
+}
+
+/**
+ * Hardens every subcommand: an unknown flag fails with the command's valid flags listed, and a flag that takes a value
+ * never accepts another flag as that value (`--out --record` is an error, not a file named "--record").
+ */
+function strictFlags(program: Command, argv: string[]): void {
+  // configureOutput is shared by all commands, so the failing command is found from the arguments.
+  const listed = new Map<string, string[]>();
+  for (const cmd of program.commands) {
+    const flags = cmd.options.map((o) => o.flags.replace(/\s+/g, ' ')).concat('-h, --help');
+    for (const o of cmd.options) {
+      if (!o.required) continue;
+      const parse = o.parseArg;
+      o.argParser((v: string, prev: unknown) => {
+        if (/^--[^\s]/.test(v)) throw new InvalidArgumentError(`${o.long ?? o.flags} needs a value, got the flag ${v}`);
+        return parse ? parse(v, prev) : v;
+      });
+    }
+    // eval passes its arguments to eval/src/cli.ts, which checks them against its own per-subcommand flag list.
+    if (cmd.name() !== 'eval') listed.set(cmd.name(), flags);
+  }
+  const name = argv.find((a) => listed.has(a));
+  if (!name) return;
+  program.configureOutput({
+    outputError: (str, write) => {
+      write(/unknown option/.test(str) ? `${str.replace(/\n$/, '')}\n  valid flags for 'ferrata ${name}': ${listed.get(name)!.join(' | ')}\n` : str);
+    },
+  });
 }
 
 /** Runs the CLI; returns the process exit code. */
@@ -116,7 +146,7 @@ export async function main(argv: string[]): Promise<number> {
     err(`ferrata: could not read .env: ${e instanceof Error ? e.message.split(/\r?\n/)[0] : String(e)}`);
     return 2;
   }
-  const program = buildProgram((c) => (code = c));
+  const program = buildProgram((c) => (code = c), argv);
   try {
     await program.parseAsync(argv, { from: 'user' });
     return code;

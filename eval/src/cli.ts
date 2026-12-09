@@ -20,6 +20,7 @@ import { dirname, join, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
 import { cursorTools, DEFAULT_PRICES, SYSTEM_PROMPT } from '@ferrata/agent';
 import { loadCatalog, type Catalog, type Engine } from '@ferrata/core';
+import { checkEvalArgs } from './args';
 import { fetchGold } from './gold';
 import { evalRoot, goldPath, loadQuestions, TUNE_SEED, TUNE_SIZE, tuningSubset, type Split } from './questions';
 import { loadT1Prompt } from './methods/t1';
@@ -274,6 +275,11 @@ async function tune(args: string[]): Promise<number> {
 
 async function main(argv: string[]): Promise<number> {
   const [cmd, ...rest] = argv;
+  const bad = cmd ? checkEvalArgs(cmd, rest) : null;
+  if (bad) {
+    console.error(bad);
+    return 2;
+  }
   switch (cmd) {
     case 'fetch-gold': {
       const which = flag(rest, '--split') ?? 'all';
