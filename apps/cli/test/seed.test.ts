@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Cursor, ensureLedgerSchema, loadCatalog, recordWalk, type Engine, type WalkRecord } from '@ferrata/core';
 import { openNative } from '@ferrata/engine-native';
 import { openFixture } from '../../../packages/core/test/fixture/open';
+import { backfillGoals } from '../src/commands/backfill';
 import { exportSeed, pickWalks, SEED_EPOCH, SeedCapError, SeedStoryError, selectSlice, STORY_WALK_ID, storyWalk, type StoryPins } from '../src/commands/seed';
 
 const REPO = fileURLToPath(new URL('../../../', import.meta.url));
@@ -279,5 +280,41 @@ describe('seed replays', () => {
   it('fails on an unknown walk id', async () => {
     const err = await exportSeed({ ...quiet, engine: e, out: join(tmp(), 'seed'), sliceStore: null, top: 1, walkIds: ['w_nope'] }).catch((x) => x);
     expect(err.message).toMatch(/walkIds not in the ledger: w_nope/);
+  });
+});
+
+describe('ledger backfill', () => {
+  it('gives MCP-recorded strong walks and their routes the question text, once, and leaves real goals alone', async () => {
+    const e = await openFixture();
+    await ensureLedgerSchema(e);
+    const emb = new Float32Array(384).map((_, i) => (i % 3) / 3);
+    const w = (runId: string, goal: string, questionId?: string): WalkRecord => ({
+      goal, method: 'ferrata', runId, ...(questionId ? { questionId } : {}), outcome: 'answered', ms: 1, steps: [],
+      pattern: { anchor: { v: 'i0', label: 'Intermediary', filters: [], nodeId: 3001 }, hops: [] },
+    });
+    await recordWalk(e, w('eval-strong-F-v2.q2', '(unspecified)'), emb);
+    await recordWalk(e, w('eval-strong-F-v2.q1', '(unspecified)'), emb); // same route as q2: the smaller question id names it
+    await recordWalk(e, w('eval-strong-F.q9', '(unspecified)'));
+    await recordWalk(e, w('eval-small-F-v2.q3', '(unspecified)')); // not a backfilled run
+    await recordWalk(e, w('eval-strong-F-v2.q4', 'a real goal', 'q4'));
+    const questions = [1, 2, 3, 4, 9].map((n) => ({ id: `q${n}`, question: `question ${n}` }));
+    const embedText = async (s: string) => new Float32Array(384).map((_, i) => (i + s.length) / 1000);
+    expect(await backfillGoals(e, questions, { dryRun: true, embedText })).toEqual({ walks: 3, routes: 1, missingQuestions: [] });
+    expect((await e.query("MATCH (w:Walk) WHERE w.goal = '(unspecified)' RETURN count(w) AS c")).rows).toEqual([{ c: 4 }]);
+    expect(await backfillGoals(e, questions, { embedText })).toEqual({ walks: 3, routes: 1, missingQuestions: [] });
+    const walks = (await e.query('MATCH (w:Walk) RETURN w.runId AS r, w.goal AS g, w.questionId AS q ORDER BY r')).rows;
+    expect(walks).toEqual([
+      { r: 'eval-small-F-v2.q3', g: '(unspecified)', q: null },
+      { r: 'eval-strong-F-v2.q1', g: 'question 1', q: 'q1' },
+      { r: 'eval-strong-F-v2.q2', g: 'question 2', q: 'q2' },
+      { r: 'eval-strong-F-v2.q4', g: 'a real goal', q: 'q4' },
+      { r: 'eval-strong-F.q9', g: 'question 9', q: 'q9' },
+    ]);
+    expect((await e.query('MATCH (r:Route) RETURN r.goal AS g ORDER BY g')).rows).toEqual([{ g: 'question 1' }]);
+    // Idempotent; a question missing from the set is reported, not guessed.
+    expect(await backfillGoals(e, questions, { embedText })).toEqual({ walks: 0, routes: 0, missingQuestions: [] });
+    await recordWalk(e, w('eval-strong-F.q77', '(unspecified)'));
+    expect((await backfillGoals(e, questions, { embedText })).missingQuestions).toEqual(['q77']);
+    await e.close();
   });
 });
