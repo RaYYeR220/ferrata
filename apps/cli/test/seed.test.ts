@@ -4,10 +4,10 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { Cursor, loadCatalog, type Engine } from '@ferrata/core';
+import { Cursor, ensureLedgerSchema, loadCatalog, recordWalk, type Engine, type WalkRecord } from '@ferrata/core';
 import { openNative } from '@ferrata/engine-native';
 import { openFixture } from '../../../packages/core/test/fixture/open';
-import { exportSeed, SEED_EPOCH, SeedCapError, SeedStoryError, selectSlice, storyWalk, type StoryPins } from '../src/commands/seed';
+import { exportSeed, pickWalks, SEED_EPOCH, SeedCapError, SeedStoryError, selectSlice, STORY_WALK_ID, storyWalk, type StoryPins } from '../src/commands/seed';
 
 const REPO = fileURLToPath(new URL('../../../', import.meta.url));
 const SLICE_STORE = join(REPO, 'stores', 'offshoreleaks-slice');
@@ -187,4 +187,97 @@ describe('seed slice', () => {
       await slice.close();
     }
   }, 120_000);
+});
+
+describe('seed replays', () => {
+  const step = (i: number, op: string, ok = true) => ({ i, op, args: {}, ok, ...(ok ? {} : { refusal: 'unknown_key' as const }), frontier: 2, menuSize: 10, sawNodeIds: [3001], ms: 1 });
+  // The runner writes runId `<run>.<question id>` (no questionId); the first runs wrote runId `<run>` and a questionId.
+  const walk = (questionId: string, ops: [string, boolean?][], extra: Partial<WalkRecord> = {}): WalkRecord => ({
+    goal: `goal of ${questionId}`, method: 'ferrata', outcome: 'answered', ms: 5,
+    ...(['q-nohop', 'q-wrong'].includes(questionId) ? { runId: 'eval-test', questionId } : { runId: `eval-test.${questionId}` }),
+    steps: ops.map(([op, ok], i) => step(i, op, ok ?? true)),
+    pattern: { anchor: { v: 'i0', label: 'Intermediary', filters: [], nodeId: 3001 }, hops: [] },
+    answerNodeIds: [1001],
+    ...extra,
+  });
+  const ids: Record<string, string> = {};
+  let e: Engine;
+  let correctFile: string;
+  let questionsFile: string;
+  beforeAll(async () => {
+    e = await openFixture();
+    await ensureLedgerSchema(e);
+    const emb = new Float32Array(384).map((_, i) => (i % 5) / 5);
+    for (const [q, ops] of [
+      ['q-hop', [['start'], ['hop'], ['answer']]],
+      ['q-hop-long', [['start'], ['hop'], ['hop'], ['hop'], ['hop'], ['hop'], ['answer']]],
+      ['q-refused', [['start'], ['filter', false], ['hop'], ['answer']]],
+      ['q-nohop', [['start'], ['filter'], ['answer']]],
+      ['q-wrong', [['start'], ['hop'], ['answer']]],
+    ] as [string, [string, boolean?][]][]) {
+      ids[q] = (await recordWalk(e, walk(q, ops, q === 'q-hop' ? { goal: '(unspecified)' } : {}), emb)).walkId;
+    }
+    correctFile = join(tmp(), 'results.jsonl');
+    questionsFile = join(tmp(), 'questions.json');
+    writeFileSync(questionsFile, JSON.stringify([{ id: 'q-hop', question: 'What does q-hop ask?' }]));
+    const line = (qid: string, correct: boolean) => JSON.stringify({ qid, correct });
+    writeFileSync(correctFile, ['q-hop', 'q-hop-long', 'q-refused', 'q-nohop'].map((q) => line(q, true)).concat(line('q-wrong', false), line('q-nohop', false)).join('\n') + '\n');
+  });
+  afterAll(async () => {
+    await e.close();
+  });
+
+  it('picks the correct, short, clean walks that hop, fewest steps first', async () => {
+    const picked = await pickWalks(e, { runId: 'eval-test', correctFile, max: 5, maxSteps: 6 });
+    // q-hop-long is over the step cap, q-refused had a refused step, q-nohop never hopped (and a later line marks it wrong), q-wrong is wrong.
+    expect(picked.map((w) => w.questionId)).toEqual(['q-hop']);
+    expect(picked[0]).toMatchObject({ id: ids['q-hop'], steps: 3, goal: '(unspecified)' });
+    // With the questions file the walk's goal is its question's text.
+    const asked = await pickWalks(e, { runId: 'eval-test', correctFile, questionsFile, max: 5, maxSteps: 6 });
+    expect(asked[0]).toMatchObject({ goal: 'What does q-hop ask?', storedGoal: '(unspecified)' });
+    expect(await pickWalks(e, { runId: 'eval-test', correctFile, max: 5, maxSteps: 9 })).toHaveLength(2);
+    expect(await pickWalks(e, { runId: 'eval-tes', correctFile, max: 5, maxSteps: 9 })).toHaveLength(0);
+    expect(await pickWalks(e, { runId: 'eval-test', correctFile, max: 1, maxSteps: 9 })).toHaveLength(1);
+  });
+
+  it('keeps only the chosen walks, adds the story walk, and is reproducible', async () => {
+    const run = async (o: Parameters<typeof exportSeed>[0]) => {
+      const out = join(tmp(), 'seed');
+      const r = await exportSeed({ ...quiet, engine: e, out, sliceStore: null, top: 1, ...o });
+      const files = readdirSync(out).sort();
+      return { r, manifest: JSON.parse(readFileSync(join(out, 'manifest.json'), 'utf8')), bytes: files.map((f) => readFileSync(join(out, f)).toString('base64')) };
+    };
+    const all = await run({});
+    expect(all.manifest.labels.Walk).toBe(5);
+    const one = await run({ walkIds: [ids['q-hop']!] });
+    expect(one.manifest.labels).toMatchObject({ Walk: 1, Step: 3 });
+    expect(one.manifest.slice.rule).toMatch(/keeps only the 1 chosen walks\.$/);
+    expect(one.manifest.slice.counts.ledgerNodes).toBe(one.manifest.labels.Walk + one.manifest.labels.Step + one.manifest.labels.Route);
+    const picked = await run({ pick: { runId: 'eval-test', correctFile, max: 3, maxSteps: 9 } });
+    expect(picked.manifest.labels.Walk).toBe(2);
+    // A picked walk gets its question as goal, and its route is re-embedded for it.
+    const store = join(tmp(), 'slice');
+    await exportSeed({ ...quiet, engine: e, out: join(tmp(), 'seed'), sliceStore: store, top: 1, pick: { runId: 'eval-test', correctFile, questionsFile, max: 1, maxSteps: 6 } });
+    const sliceEngine = openNative(store, { readOnly: true });
+    try {
+      expect((await sliceEngine.query('MATCH (w:Walk) RETURN w.goal AS g')).rows).toEqual([{ g: 'What does q-hop ask?' }]);
+      expect((await sliceEngine.query('MATCH (:Walk)-[:FOLLOWED]->(r:Route) RETURN r.goal AS g')).rows).toEqual([{ g: 'What does q-hop ask?' }]);
+    } finally {
+      await sliceEngine.close();
+    }
+    const story = await run({ walkIds: [ids['q-hop']!], recordStory: true });
+    expect(story.manifest.labels).toMatchObject({ Walk: 2, Step: 9 });
+    expect(story.manifest.labels.FerrataCatalog).toBe(1);
+    expect(story.manifest.slice.rule).toMatch(/and adds the canonical story walk\.$/);
+    const again = await run({ walkIds: [ids['q-hop']!], recordStory: true });
+    expect(again.bytes).toEqual(story.bytes);
+    expect(story.r.storyCheck?.slice.canonical).toBe(3);
+    // The story walk is in the seed under its fixed id, a person's walk with the answer's query.
+    expect(STORY_WALK_ID).toBe('w_story_canonical');
+  });
+
+  it('fails on an unknown walk id', async () => {
+    const err = await exportSeed({ ...quiet, engine: e, out: join(tmp(), 'seed'), sliceStore: null, top: 1, walkIds: ['w_nope'] }).catch((x) => x);
+    expect(err.message).toMatch(/walkIds not in the ledger: w_nope/);
+  });
 });

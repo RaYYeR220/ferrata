@@ -358,13 +358,14 @@ const stable = (v: unknown) => JSON.stringify(v);
 /**
  * Reads a selection out of a store: the selected data nodes (by label and node_id) with every property, every
  * relationship between two selected nodes; with `ledger`, the whole walk ledger plus the data nodes its walks saw
- * or answered with; with `catalog`, the whole catalog. Rows are ordered by key, so the same store always gives
- * the same parts.
+ * or answered with; with `catalog`, the whole catalog. With `walkIds` the ledger is only those walks (their
+ * steps, the routes they followed, what they saw and answered with). Rows are ordered by key, so the same store
+ * always gives the same parts.
  */
 export async function exportSeedParts(
   engine: Engine,
   selection: Map<string, Iterable<number>>,
-  opts: { ledger?: boolean; catalog?: boolean } = {},
+  opts: { ledger?: boolean; catalog?: boolean; walkIds?: readonly string[] } = {},
 ): Promise<SeedParts> {
   const sel = new Map<string, Set<number>>();
   for (const [label, ids] of selection) {
@@ -376,10 +377,28 @@ export async function exportSeedParts(
   const wholeLabels = [...ledgerLabels, ...(opts.catalog ? [...CATALOG_LABELS].filter((l) => allLabels.has(l)).sort() : [])];
   const isWhole = (l: string) => wholeLabels.includes(l);
 
+  // With walkIds: the element ids of those walks, their steps and their routes; every other ledger node is left out.
+  let allowed: Set<string> | null = null;
+  if (opts.walkIds && ledgerLabels.length) {
+    allowed = new Set<string>();
+    for (const part of chunks([...opts.walkIds])) {
+      const r = await engine.query(
+        'MATCH (w:Walk) WHERE w.id IN $ids OPTIONAL MATCH (w)-[:STEP]->(s:Step) OPTIONAL MATCH (w)-[:FOLLOWED]->(r:Route) RETURN elementId(w) AS w, elementId(s) AS s, elementId(r) AS r',
+        { ids: part },
+      );
+      for (const row of r.rows) for (const k of ['w', 's', 'r'] as const) if (row[k] != null) allowed.add(String(row[k]));
+    }
+    const found = new Set((await engine.query('MATCH (w:Walk) WHERE w.id IN $ids RETURN w.id AS id', { ids: [...opts.walkIds] })).rows.map((x) => String(x.id)));
+    const missing = opts.walkIds.filter((id) => !found.has(id));
+    if (missing.length) throw new Error(`walkIds not in the ledger: ${missing.slice(0, 5).join(', ')}${missing.length > 5 ? ', ...' : ''}`);
+  }
+  const keep = (eid: string) => allowed === null || allowed.has(eid);
+
   // The data nodes the ledger points at belong to the slice too.
   for (const l of ledgerLabels) {
-    const r = await engine.query(`MATCH (:${quoteIdent(l)})-[]->(n) WHERE n.node_id IS NOT NULL RETURN DISTINCT labels(n) AS ls, n.node_id AS id`);
+    const r = await engine.query(`MATCH (a:${quoteIdent(l)})-[]->(n) WHERE n.node_id IS NOT NULL RETURN DISTINCT elementId(a) AS a, labels(n) AS ls, n.node_id AS id`);
     for (const row of r.rows) {
+      if (!keep(String(row.a))) continue;
       const p = primaryLabel(row.ls as string[]);
       if (p) (sel.get(p) ?? sel.set(p, new Set()).get(p)!).add(toNum(row.id as Num, 'node_id'));
     }
@@ -485,7 +504,7 @@ export async function exportSeedParts(
     for (const label of wholeLabels) {
       const types = coercions(sch.node, label);
       const r = await engine.query(`MATCH (n:${quoteIdent(label)}) RETURN elementId(n) AS eid, properties(n) AS p`);
-      const items = r.rows.map((row) => {
+      const items = r.rows.filter((row) => !LEDGER_LABELS.has(label) || keep(String(row.eid))).map((row) => {
         const p = sortedProps(row.p, types, label);
         const eid = String(row.eid);
         const key = label === 'Walk' ? String(p.id ?? '') : label === 'Route' ? String(p.signature ?? '') : (stepKey.get(eid) ?? '');
@@ -503,6 +522,7 @@ export async function exportSeedParts(
         const all = row.ls as string[];
         const wholeTo = all.find(isWhole);
         const to = wholeTo ?? primaryLabel(all) ?? '';
+        if (!sid.has(String(row.a)) || (wholeTo && !sid.has(String(row.b)))) continue; // a ledger node left out by walkIds
         const s = sid.get(String(row.a))!;
         const t = String(row.t);
         let e: number;

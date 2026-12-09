@@ -7,16 +7,18 @@
 // rank order until the node cap. Relationships: every one whose two ends are in the slice. The slice's own catalog
 // is computed natively here and shipped in the seed, so the page never builds one.
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { gunzipSync, gzipSync } from 'node:zlib';
 import {
   buildCatalog,
   Cursor,
+  embed,
   ensureLedgerSchema,
   EXCLUDED_LABELS,
   FULLTEXT_DDL,
   loadCatalog,
+  recordWalk,
   writeCatalog,
   type Engine,
 } from '@ferrata/core';
@@ -24,6 +26,7 @@ import { openNative } from '@ferrata/engine-native';
 import {
   encodeSeed,
   exportSeedParts,
+  CATALOG_LABELS,
   LEDGER_LABELS,
   loadSeed,
   prepareSeeded,
@@ -43,6 +46,7 @@ export const SLICE_MAX_STORE_BYTES = 20_000_000;
 export const SEED_EPOCH = '1970-01-01T00:00:00.000Z';
 /** Room kept under the node cap for the catalog nodes the seed carries (about 150 on the full slice). */
 const CATALOG_RESERVE = 500;
+const CATALOG_LABEL_SET: ReadonlySet<string> = CATALOG_LABELS;
 
 export const SLICE_RULE =
   'S = (a) every Intermediary and Other; (b) every ledger node (Walk, Step, Route) and the data nodes their SAW/ANSWERED_WITH ' +
@@ -83,6 +87,12 @@ export interface SeedOptions {
   /** Node cap; also the budget the top intermediaries fill. Default 120,000. */
   maxNodes?: number;
   story?: StoryPins;
+  /** Keep only these ledger walks (ids) in the slice; default: the whole ledger. */
+  walkIds?: string[];
+  /** Also keep the walks pickWalks chooses on the source store. */
+  pick?: PickWalks;
+  /** Record the canonical story walk in the slice's ledger (fixed id and time, so the seed stays reproducible). */
+  recordStory?: boolean;
   /** Run the story walk on the source and on the slice and fail when they differ. Default true. */
   checkStory?: boolean;
   maxGzBytes?: number;
@@ -243,7 +253,7 @@ async function byName(engine: Engine, labels: string[], name: string): Promise<N
 /** Which data nodes the slice holds, step by step (see SLICE_RULE). */
 export async function selectSlice(
   engine: Engine,
-  o: { top?: number; maxNodes?: number; story?: StoryPins } = {},
+  o: { top?: number; maxNodes?: number; story?: StoryPins; walkIds?: string[] } = {},
 ): Promise<SliceSelection> {
   const topN = o.top ?? SEED_TOP;
   if (!Number.isInteger(topN) || topN < 0) throw new Error(`top must be a non-negative integer, got ${topN}`);
@@ -264,9 +274,23 @@ export async function selectSlice(
   const present = new Set((await engine.query('CALL db.labels() YIELD label RETURN label')).rows.map((r) => String(r.label)));
   let ledgerNodes = 0;
   const ledger: Ids = new Map();
-  for (const l of [...LEDGER_LABELS].filter((x) => present.has(x))) {
-    ledgerNodes += num((await engine.query(`MATCH (n:${quoteIdent(l)}) RETURN count(n) AS c`)).rows[0]?.c);
-    collect((await engine.query(`MATCH (:${quoteIdent(l)})-->(n) WHERE n.node_id IS NOT NULL RETURN DISTINCT labels(n) AS ls, n.node_id AS id`)).rows, ledger);
+  if (o.walkIds) {
+    // Only the chosen walks: themselves, their steps and routes, and what they saw and answered with.
+    const ids = { ids: o.walkIds };
+    if (present.has('Walk')) {
+      const c = (await engine.query('MATCH (w:Walk) WHERE w.id IN $ids OPTIONAL MATCH (w)-[:STEP]->(s:Step) RETURN count(DISTINCT w) AS w, count(DISTINCT s) AS s', ids)).rows[0];
+      const r = (await engine.query('MATCH (w:Walk)-[:FOLLOWED]->(r:Route) WHERE w.id IN $ids RETURN count(DISTINCT r) AS r', ids)).rows[0];
+      ledgerNodes = num(c?.w) + num(c?.s) + num(r?.r);
+      for (const q of [
+        'MATCH (w:Walk)-[:ANSWERED_WITH]->(n) WHERE w.id IN $ids AND n.node_id IS NOT NULL RETURN DISTINCT labels(n) AS ls, n.node_id AS id',
+        'MATCH (w:Walk)-[:STEP]->(:Step)-[:SAW]->(n) WHERE w.id IN $ids AND n.node_id IS NOT NULL RETURN DISTINCT labels(n) AS ls, n.node_id AS id',
+      ]) collect((await engine.query(q, ids)).rows, ledger);
+    }
+  } else {
+    for (const l of [...LEDGER_LABELS].filter((x) => present.has(x))) {
+      ledgerNodes += num((await engine.query(`MATCH (n:${quoteIdent(l)}) RETURN count(n) AS c`)).rows[0]?.c);
+      collect((await engine.query(`MATCH (:${quoteIdent(l)})-->(n) WHERE n.node_id IS NOT NULL RETURN DISTINCT labels(n) AS ls, n.node_id AS id`)).rows, ledger);
+    }
   }
   counts.ledger = add(ledger);
 
@@ -318,6 +342,83 @@ export async function selectSlice(
   const selection = new Map<string, Set<number>>();
   for (const [l, id] of all.values()) (selection.get(l) ?? selection.set(l, new Set()).get(l)!).add(id);
   return { selection, counts, ledgerNodes, story: { intermediaries: pinned, named }, top, stoppedAt };
+}
+
+export interface PickWalks {
+  /** The eval run whose walks to pick from, e.g. eval-strong-F-v2: Walk.runId is that, or that + '.' + the question id (then Walk.questionId is empty). */
+  runId: string;
+  /** The run's results JSONL; only questions it marks correct qualify. */
+  correctFile: string;
+  /** The questions JSON ([{ id, question }]): the walk's goal when the ledger kept none (the MCP walker recorded '(unspecified)'). */
+  questionsFile?: string;
+  max: number;
+  /** Walks of at most this many steps, none of them refused, with at least one hop. */
+  maxSteps: number;
+}
+
+/** Correct, short, clean walks of one eval run, fewest steps first, then question id: the browser's readable replays. */
+export async function pickWalks(engine: Engine, o: PickWalks): Promise<{ id: string; questionId: string; goal: string; storedGoal: string; steps: number }[]> {
+  const question = new Map<string, string>();
+  if (o.questionsFile) for (const q of JSON.parse(readFileSync(o.questionsFile, 'utf8')) as { id: string; question: string }[]) question.set(q.id, q.question);
+  const correct = new Set<string>();
+  for (const line of readFileSync(o.correctFile, 'utf8').split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    const c = JSON.parse(line) as { qid?: string; correct?: boolean };
+    if (c.qid) c.correct === true ? correct.add(c.qid) : correct.delete(c.qid); // a resumed run appends: the last line wins
+  }
+  const rows = (
+    await engine.query(
+      `MATCH (w:Walk) WHERE (w.runId = $run OR w.runId STARTS WITH $dotted) AND w.outcome = 'answered' AND w.steps <= $max
+       MATCH (w)-[:STEP]->(s:Step)
+       WITH w, collect(s.op) AS ops, sum(CASE WHEN s.ok THEN 0 ELSE 1 END) AS bad
+       WHERE bad = 0 AND 'hop' IN ops
+       RETURN w.id AS id, coalesce(w.questionId, substring(w.runId, $skip)) AS q, w.goal AS goal, w.steps AS steps`,
+      { run: o.runId, dotted: `${o.runId}.`, skip: o.runId.length + 1, max: o.maxSteps },
+    )
+  ).rows
+    .map((r) => ({ id: String(r.id), questionId: String(r.q), goal: String(r.goal), storedGoal: String(r.goal), steps: num(r.steps) }))
+    .map((w) => ({ ...w, goal: question.get(w.questionId) ?? w.goal }))
+    .filter((w) => correct.has(w.questionId))
+    .sort((a, b) => a.steps - b.steps || (a.questionId < b.questionId ? -1 : a.questionId > b.questionId ? 1 : 0));
+  return rows.slice(0, o.max);
+}
+
+/** Fixed, so the same store and options give the same seed bytes. */
+export const STORY_WALK_ID = 'w_story_canonical';
+
+/**
+ * Records the canonical story walk (the officers variant) into a writable engine's ledger, as a person's walk with
+ * a fixed id and time, and no timings (a seed built twice must be the same bytes). Returns the walk id.
+ */
+export async function recordStoryWalk(engine: Engine, anchor = STORY.intermediaries[0]!): Promise<string> {
+  const cat = (await loadCatalog(engine)) ?? (await buildCatalog(engine));
+  const c = new Cursor(engine, cat, { goal: STORY_GOAL });
+  for (const s of [
+    () => c.focus(anchor),
+    () => c.hop('intermediary_of', 'out', 'Entity'),
+    () => c.filter('jurisdiction', '=', 'BVI'),
+    () => c.filter('status', '=', 'Shelf company'),
+    () => c.hop('officer_of', 'in', 'Officer'),
+  ]) {
+    const r = await s();
+    if (!r.ok) throw new SeedStoryError(`story walk refused: ${r.refusal.message}`);
+  }
+  const a = await c.answer({ return: [{ v: 'o2', key: 'name' }, { v: 'e1', agg: 'count', distinct: true }], orderBy: [{ item: 1, desc: true }, { item: 0 }], limit: 10 });
+  if (!a.ok) throw new SeedStoryError(`story answer refused: ${a.refusal.message}`);
+  const st = c.state();
+  let emb: Float32Array | undefined;
+  try {
+    emb = await embed(STORY_GOAL);
+  } catch {
+    emb = undefined; // no local model: the walk is still recorded, without a route
+  }
+  const { walkId } = await recordWalk(
+    engine,
+    { goal: STORY_GOAL, method: 'human', steps: st.steps.map((x) => ({ ...x, ms: 0 })), pattern: st.pattern, outcome: 'answered', cypher: a.result.cypher, params: a.result.params, ms: 0 },
+    emb,
+    { id: STORY_WALK_ID, startedAt: SEED_EPOCH },
+  );
+  return walkId;
 }
 
 /**
@@ -454,9 +555,20 @@ export async function exportSeed(o: SeedOptions = {}): Promise<SeedReport> {
     const tOpen = performance.now();
     if (owned) log(`opened the source store read-only in ${secs(tOpen - t0)}`);
 
+    const walkIds = o.walkIds || o.pick ? [...(o.walkIds ?? [])] : undefined;
+    /** Walks whose stored goal is replaced by the question's text (in the slice only). */
+    const regoal = new Map<string, string>();
+    if (walkIds && o.pick) {
+      for (const w of await pickWalks(source, o.pick)) {
+        log(`walk ${w.id} ${w.questionId} (${w.steps} steps): ${w.goal.slice(0, 90)}`);
+        walkIds.push(w.id);
+        if (w.goal !== w.storedGoal) regoal.set(w.id, w.goal);
+      }
+    }
+    if (walkIds && walkIds.length === 0 && !o.recordStory) throw new SeedStoryError('no walk chosen for the slice');
     const size = await sourceSize(source);
     const catalogBuiltAt = (await loadCatalog(source))?.builtAt ?? SEED_EPOCH;
-    const sel = await selectSlice(source, { top: topN, maxNodes: maxNodes - CATALOG_RESERVE, story });
+    const sel = await selectSlice(source, { top: topN, maxNodes: maxNodes - CATALOG_RESERVE, story, ...(walkIds ? { walkIds } : {}) });
     const tSelect = performance.now();
     const c = sel.counts;
     log(
@@ -472,13 +584,14 @@ export async function exportSeed(o: SeedOptions = {}): Promise<SeedReport> {
     const storySource = checkStory ? await storyWalk(source, story.intermediaries[0]) : null;
     if (storySource) log(`story on the source: canonical ${storySource.canonical}; officers ${storySource.officers.slice(0, 3).map((x) => `${x.name} (${x.companies})`).join(', ')}`);
 
-    const parts = await exportSeedParts(source, sel.selection, { ledger: true });
+    const parts = await exportSeedParts(source, sel.selection, { ledger: true, ...(walkIds ? { walkIds } : {}) });
     const tExport = performance.now();
     log(`exported ${fmt(parts.nodes.reduce((s, n) => s + n.rows.length, 0))} nodes, ${fmt(parts.rels.reduce((s, r) => s + r.rows.length, 0))} relationships (${fmt(parts.cut)} cut at the edge) in ${secs(tExport - tSelect)}`);
 
     // The slice's own catalog, computed natively in memory, and the story walked on the slice.
     const mem = openNative(':memory:');
     let catalogParts: SeedParts;
+    let dataParts = parts;
     let storySlice: StoryResult | null = null;
     try {
       const r = reader(parts);
@@ -492,7 +605,21 @@ export async function exportSeed(o: SeedOptions = {}): Promise<SeedReport> {
           throw new SeedStoryError(`the story walks differently on the slice: source ${JSON.stringify(storySource)}, slice ${JSON.stringify(storySlice)}`);
         }
       }
-      catalogParts = await exportSeedParts(mem, new Map(), { catalog: true });
+      if (o.recordStory || regoal.size) {
+        // The story walk joins the ledger in memory, and picked walks get their question as goal (and their route its
+        // embedding); the whole slice is read back with it (the data is the same).
+        for (const [id, goal] of regoal) {
+          await mem.query('MATCH (w:Walk {id: $id}) SET w.goal = $goal', { id, goal });
+          const emb = await embed(goal).catch(() => null);
+          if (emb) await mem.query('MATCH (:Walk {id: $id})-[:FOLLOWED]->(r:Route) SET r.goal = $goal, r.goalEmbedding = vector($emb, 384, FLOAT32)', { id, goal, emb: Array.from(emb) });
+        }
+        if (o.recordStory) await recordStoryWalk(mem, story.intermediaries[0]);
+        const all = await exportSeedParts(mem, sel.selection, { ledger: true, catalog: true });
+        dataParts = { ...all, nodes: all.nodes.filter((n) => !CATALOG_LABEL_SET.has(n.label)), rels: all.rels.filter((r) => !CATALOG_LABEL_SET.has(r.from)) };
+        catalogParts = { ...all, nodes: all.nodes.filter((n) => CATALOG_LABEL_SET.has(n.label)), rels: all.rels.filter((r) => CATALOG_LABEL_SET.has(r.from)) };
+      } else {
+        catalogParts = await exportSeedParts(mem, new Map(), { catalog: true });
+      }
     } finally {
       await mem.close();
     }
@@ -502,13 +629,13 @@ export async function exportSeed(o: SeedOptions = {}): Promise<SeedReport> {
     const dataNodes = c.total;
     const banner = `browser slice · story-centred ${fmt(dataNodes)} of ${fmt(size.nodes)} nodes`;
     const enc = encodeSeed(
-      { nodes: [...parts.nodes, ...catalogParts.nodes], rels: [...parts.rels, ...catalogParts.rels], cut: parts.cut },
+      { nodes: [...dataParts.nodes, ...catalogParts.nodes], rels: [...dataParts.rels, ...catalogParts.rels], cut: dataParts.cut },
       (s) => gzipSync(s, { level: 9 }),
       {
         source: size,
         banner,
         slice: {
-          rule: SLICE_RULE,
+          rule: walkIds ? `${SLICE_RULE} Of the ledger, (b) keeps only the ${walkIds.length} chosen walks${o.recordStory ? ' and adds the canonical story walk' : ''}.` : SLICE_RULE,
           maxNodes,
           counts: { ...c, ledgerNodes: sel.ledgerNodes, catalogNodes: catalogParts.nodes.reduce((s, n) => s + n.rows.length, 0) },
           catalogBuiltAt,
@@ -516,7 +643,7 @@ export async function exportSeed(o: SeedOptions = {}): Promise<SeedReport> {
           topConsidered: topN,
           top: sel.top.map((t) => ({ nodeId: t.nodeId, degree: t.degree })),
           stoppedAt: sel.stoppedAt ? { rank: sel.stoppedAt.rank, nodeId: sel.stoppedAt.nodeId, degree: sel.stoppedAt.degree, wouldBe: sel.stoppedAt.wouldBe } : null,
-          cut: parts.cut,
+          cut: dataParts.cut,
           ...(storySource ? { storyWalk: storySource } : {}),
         },
       },
@@ -560,7 +687,7 @@ export async function exportSeed(o: SeedOptions = {}): Promise<SeedReport> {
       files: enc.files.length,
       labels: m.labels,
       relTypes: m.relTypes,
-      cut: parts.cut,
+      cut: dataParts.cut,
       counts: c,
       story: sel.story,
       top: sel.top,

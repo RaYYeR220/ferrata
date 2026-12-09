@@ -98,14 +98,15 @@ export async function recordWalk(
   engine: Engine,
   w: WalkRecord,
   embedding?: Float32Array,
-  opts?: { labels?: string[] },
+  /** `id` and `startedAt` fix what is otherwise random and clock-based (a seed built twice must be the same bytes). */
+  opts?: { labels?: string[]; id?: string; startedAt?: string },
 ): Promise<{ walkId: string; routeId: string | null }> {
   if (engine.readOnly) throw new Error('recordWalk needs a writable engine; this one is read-only');
   if (!engine.transaction) throw new Error('recordWalk needs an engine with transactions (native)');
   if (embedding && embedding.length !== 384) throw new Error(`goal embedding must have 384 dimensions, got ${embedding.length}`);
 
-  const walkId = newWalkId();
-  const startedAt = new Date(Date.now() - Math.max(0, w.ms)).toISOString();
+  const walkId = opts?.id ?? newWalkId();
+  const startedAt = opts?.startedAt ?? new Date(Date.now() - Math.max(0, w.ms)).toISOString();
   const compiled = w.pattern && !w.cypher ? compile(w.pattern) : null;
   const cypher = w.cypher ?? compiled?.cypher ?? null;
   const params = w.params ?? compiled?.params ?? null;

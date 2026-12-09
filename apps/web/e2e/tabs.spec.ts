@@ -40,7 +40,8 @@ test('connect two names, walk the path, record it, walk the route', async ({ pag
   await page.getByTestId('save-walk').click();
   await expect(page.getByTestId('saved-line')).toContainText('route');
   await page.getByTestId('tab-routes').click();
-  const route = page.getByTestId('route').filter({ hasText: '[intermediary_of{}]' }).first();
+  // The seed carries a few routes of its own; this path has two intermediary_of hops, theirs have one.
+  const route = page.getByTestId('route').filter({ hasText: /\[intermediary_of\{\}\].*\[intermediary_of\{\}\]/ }).first();
   await expect(route).toBeVisible();
   await route.click();
   await shoot(page, 'http-1440-routes');

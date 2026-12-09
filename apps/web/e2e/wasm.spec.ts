@@ -56,11 +56,16 @@ test('boots the browser slice and finds both namesakes', async ({ page }) => {
   await expect.poll(() => page.getByTestId('cypher').textContent()).toBe('MATCH (i0:Intermediary)\nRETURN count(i0) AS count_i0');
   await page.getByTestId('replay-next').click();
   await expect(page.getByTestId('frontier-size')).toHaveText('2');
-  // The seed has no ledger yet: that reads as empty, not as an error.
-  await expect(page.getByTestId('ledger-walks')).toContainText('No walks recorded');
+  // The seed's ledger: five correct eval walks and the canonical story walk, each with its route.
+  const walks = page.getByTestId('ledger-walks').getByTestId('replay-item');
+  await expect(walks).toHaveCount(6);
   await expect(page.getByTestId('ledger-error')).toHaveCount(0);
+  await walks.filter({ hasText: 'Who are the officers of the shelf companies' }).click();
+  await page.getByTestId('replay-end').click();
+  await expect(page.getByTestId('replay-pos')).toHaveText('step 6 of 6');
+  await expect(page.getByTestId('cypher')).toContainText('officer_of');
   await page.getByTestId('tab-routes').click();
-  await expect(page.getByText(/No routes yet/)).toBeVisible();
+  await expect(page.getByTestId('route')).toHaveCount(6);
   await expect(page.getByTestId('routes-error')).toHaveCount(0);
   await page.getByTestId('tab-walk').click();
   const bootMs = Number(await page.locator('html').getAttribute('data-boot-ms'));
