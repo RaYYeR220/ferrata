@@ -184,7 +184,8 @@ describe('cursor', () => {
     const m = menuOf(await cursor().start('Entity'));
     expect(JSON.stringify(m).length).toBeLessThanOrEqual(6000);
     expect(m.at).toEqual({ v: 'e0', label: 'Entity', size: 10 });
-    expect(m.props.length).toBeLessThanOrEqual(12);
+    // Every key of the label (node_id aside) is listed (8e).
+    expect(m.props.map((p) => p.key).sort()).toEqual(cat.props.filter((p) => p.ownerKind === 'node' && p.owner === 'Entity' && p.key !== 'node_id').map((p) => p.key).sort());
     for (const p of m.props) expect((p.top ?? []).length).toBeLessThanOrEqual(8);
     const nodes = m.hops.map((h) => h.nodes);
     expect(nodes).toEqual([...nodes].sort((a, b) => b - a));

@@ -43,6 +43,8 @@ export interface Menu {
   cypher: string;
   /** Present when facets and samples were computed over the first `used` of `of` frontier nodes. */
   sampled?: { of: number; used: number };
+  /** Present when some keys are listed without values: how to get a key's real values. */
+  values?: string;
 }
 
 export interface MenuOptions {
@@ -80,7 +82,13 @@ export interface BuiltMenu {
   staged?: true;
 }
 
+/**
+ * Keys beyond this many (by fill) are listed without examples (text) or ranges (numbers, dates); every key of the
+ * label is always listed, and enum/bool keys keep their top values while the menu has room.
+ */
 export const MAX_PROPS = 12;
+/** The menu's note for keys listed without values: the existing refusal returns a key's real values. */
+export const VALUES_NOTE = "A key listed without values: filter(key, '=', any value) is refused with that key's real values and their counts here.";
 export const MAX_TOP = 8;
 const MAX_REL_KEYS = 3;
 
@@ -166,12 +174,32 @@ export function withHint(base: string, hint: string): string {
   return hint ? base.replace(/^(MATCH [^\n]*)/, `$1\n${hint}`) : base;
 }
 
-/** Node keys worth a facet: by fill, node_id excluded (samples carry it). */
+/**
+ * Every node key of the label, by fill, node_id excluded (samples carry it). A menu lists them all: a key cut
+ * from the list (the 12 best-filled used to be the only ones) is a key the agent cannot know exists.
+ */
 export function facetKeys(cat: Catalog, label: string): PropInfo[] {
   return cat.props
     .filter((p) => p.ownerKind === 'node' && p.owner === label && p.key !== 'node_id')
-    .sort((a, b) => b.fill - a.fill || a.key.localeCompare(b.key))
-    .slice(0, MAX_PROPS);
+    .sort((a, b) => b.fill - a.fill || a.key.localeCompare(b.key));
+}
+
+/**
+ * Value previews by rank (keys sorted by fill): enum/bool keys keep their top values; text keys their examples
+ * and number/date keys their range only among the first MAX_PROPS keys.
+ */
+function preview(props: PropFacet[]): PropFacet[] {
+  props.forEach((f, i) => {
+    if (i >= MAX_PROPS) delete f.examples;
+  });
+  return props;
+}
+
+/** The note on keys listed without values, when there are any. */
+function withValuesNote(m: Menu): Menu {
+  delete m.values;
+  if (m.props.some((f) => !f.top?.length && !f.examples?.length)) m.values = VALUES_NOTE;
+  return m;
 }
 
 function relFacetKeys(cat: Catalog, type: string): PropInfo[] {
@@ -225,7 +253,7 @@ async function wholeLabelMenu(engine: Engine, cat: Catalog, p: Pattern, o: MenuO
   const at = lastVar(p);
   const size = cat.labels.find((l) => l.name === at.label)?.count ?? 0;
   const hops = catalogHops(cat, at.label);
-  const props = facetKeys(cat, at.label).map(catalogFacet);
+  const props = preview(facetKeys(cat, at.label).map(catalogFacet));
   const label = ident(at.label);
   const deg = degreeExpr(cat, 'n');
   let samples: Menu['samples'] = [];
@@ -347,7 +375,8 @@ async function filteredMenu(engine: Engine, cat: Catalog, p: Pattern, o: MenuOpt
   const distinct = p.hops.length ? 'DISTINCT ' : '';
   const keys = facetKeys(cat, at.label);
   const col = (k: PropInfo) => `n.${ident(k.key)}`;
-  const ranged = (k: PropInfo) => k.kind === 'number' || k.kind === 'date-string';
+  // A range (min/max) only for the best-filled keys: the others are listed without one (see preview).
+  const ranged = (k: PropInfo) => (k.kind === 'number' || k.kind === 'date-string') && keys.indexOf(k) < MAX_PROPS;
   const scalars = ['size', ...keys.map((_, i) => `f${i}`), ...keys.flatMap((k, i) => (ranged(k) ? [`lo${i}`, `hi${i}`] : []))];
   const aggs = [
     'count(*) AS size',
@@ -432,11 +461,16 @@ async function filteredMenu(engine: Engine, cat: Catalog, p: Pattern, o: MenuOpt
   }
   const sampled = capped || size > seen;
 
+  // Every key of the label, by fill on the frontier (a key no frontier node has shows fill 0).
   const props: PropFacet[] = [];
   for (const [i, pi] of keys.entries()) {
     const filled = num(head[`f${i}`] ?? 0);
-    if (!filled) continue;
     const f: PropFacet = { key: pi.key, fill: round(filled / seen), kind: pi.kind };
+    if (!filled) {
+      if (sampled) f.approx = true;
+      props.push(f);
+      continue;
+    }
     if (grouped(pi.kind)) {
       const gi = lists.indexOf(i) + 1;
       f.top = q1.rows
@@ -449,6 +483,8 @@ async function filteredMenu(engine: Engine, cat: Catalog, p: Pattern, o: MenuOpt
     if (sampled) f.approx = true;
     props.push(f);
   }
+  props.sort((a, b) => b.fill - a.fill);
+  preview(props);
 
   // Once the sample is full the size query took the second slot, so hops come from the catalog (approx).
   const hops = seen >= o.sampleAbove || partial ? catalogHops(cat, at.label) : await exactHops(engine, cat, p, base, params, ids);
@@ -551,7 +587,7 @@ const clip = (v: Scalar, n: number): Scalar => (typeof v === 'string' && v.lengt
  */
 export function fitMenu(full: Menu, maxChars: number): Menu {
   const len = (m: Menu) => JSON.stringify(m).length;
-  const m = structuredClone(full);
+  const m = withValuesNote(structuredClone(full));
   if (len(m) <= maxChars) return m;
   const stages: ((m: Menu) => void)[] = [
     (m) => {
@@ -571,7 +607,7 @@ export function fitMenu(full: Menu, maxChars: number): Menu {
       m.samples = m.samples.slice(0, 3);
     },
     (m) => {
-      m.props = m.props.slice(0, 8);
+      for (const f of m.props.slice(8)) delete f.examples;
       for (const h of m.hops.slice(6)) h.relProps = [];
     },
     (m) => {
@@ -579,18 +615,20 @@ export function fitMenu(full: Menu, maxChars: number): Menu {
       for (const f of m.props) delete f.examples;
     },
     (m) => {
-      m.props = m.props.slice(0, 5);
       for (const f of m.props) if (f.top) f.top = f.top.slice(0, 2);
       m.samples = m.samples.slice(0, 1);
     },
   ];
+  // Keys and hops are never dropped while values can go: the least-filled key's values go first.
+  const fits = () => len(withValuesNote(m)) <= maxChars;
   for (const stage of stages) {
     stage(m);
-    if (len(m) <= maxChars) return m;
+    if (fits()) return m;
   }
-  while (len(m) > maxChars && m.hops.length) m.hops.pop();
-  while (len(m) > maxChars && m.props.length) m.props.pop();
-  while (len(m) > maxChars && m.samples.length) m.samples.pop();
-  while (len(m) > maxChars && m.cypher.length) m.cypher = m.cypher.slice(0, Math.max(0, m.cypher.length - 64));
+  for (let i = m.props.length - 1; i >= 0 && !fits(); i--) delete m.props[i]!.top;
+  while (!fits() && m.hops.length) m.hops.pop();
+  while (!fits() && m.samples.length) m.samples.pop();
+  while (!fits() && m.cypher.length) m.cypher = m.cypher.slice(0, Math.max(0, m.cypher.length - 64));
+  while (!fits() && m.props.length) m.props.pop();
   return m;
 }

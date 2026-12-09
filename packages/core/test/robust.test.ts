@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { buildCatalog, checkGrounding, compile, Cursor, ensureLedgerSchema, executeQuery, recordWalk, splitFinalReturn, stagedFrontierCypher, type Catalog, type Engine, type Pattern } from '@ferrata/core';
+import { buildCatalog, checkGrounding, compile, Cursor, ensureLedgerSchema, executeQuery, fitMenu, recordWalk, VALUES_NOTE, splitFinalReturn, stagedFrontierCypher, type Catalog, type Engine, type Pattern } from '@ferrata/core';
 // Test-only: small synthetic stores, through the workspace alias (as fixture/open.ts does).
 import { openNative } from '@ferrata/engine-native';
 import { openFixture } from './fixture/open';
@@ -458,5 +458,57 @@ describe('a statement the engine stops is a refusal, and the walk stays put (8c 
     const cur = new Cursor(e, cat);
     expect((await cur.start('Entity')).ok).toBe(true);
     await expect(cur.hop('officer_of', 'in', 'Officer')).rejects.toThrow('disk on fire');
+  });
+});
+
+describe('every key of the label is in the menu, a low-fill one too (8e)', () => {
+  /**
+   * 300 entities with 14 well-filled keys (k01..k14, each with 3 values) and `jurisdiction`; `status` is on 30 of
+   * them only (fill 0.1): the 12-key cut used to hide it, so a walk could not know it existed.
+   */
+  let e: Engine;
+  let c: Catalog;
+  beforeAll(async () => {
+    e = openNative(':memory:');
+    const ks = Array.from({ length: 14 }, (_, k) => `k${String(k + 1).padStart(2, '0')}: 'v' + toString((i + ${0}) % 3)`).join(', ');
+    await e.query(`UNWIND range(1, 300) AS i CREATE (:Entity {node_id: i, name: 'E' + toString(i), jurisdiction: CASE WHEN i % 2 = 0 THEN 'BVI' ELSE 'PMA' END, ${ks}})`);
+    await e.query("MATCH (x:Entity) WHERE x.node_id % 10 = 0 SET x.status = CASE WHEN x.node_id % 20 = 0 THEN 'Shelf company' ELSE 'Active' END");
+    c = await buildCatalog(e);
+  });
+
+  it('start, filter and look all list status with its values; a filter on them is accepted', async () => {
+    const cur = new Cursor(e, c);
+    const start = await cur.start('Entity');
+    if (!start.ok) throw new Error(start.refusal.message);
+    const keys = c.props.filter((p) => p.ownerKind === 'node' && p.owner === 'Entity' && p.key !== 'node_id').map((p) => p.key);
+    expect(keys.length).toBeGreaterThan(12);
+    expect(start.menu.props.map((p) => p.key).sort()).toEqual([...keys].sort());
+    expect(start.menu.props.find((p) => p.key === 'status')).toMatchObject({ fill: 0.1, kind: 'enum' });
+    const bvi = await cur.filter('jurisdiction', '=', 'BVI');
+    if (!bvi.ok) throw new Error(bvi.refusal.message);
+    const status = bvi.menu.props.find((p) => p.key === 'status');
+    expect(status).toMatchObject({ key: 'status', fill: 0.2, kind: 'enum' });
+    expect(status!.top).toEqual([{ value: 'Active', count: 15 }, { value: 'Shelf company', count: 15 }]);
+    expect(bvi.menu.props.map((p) => p.key).sort()).toEqual([...keys].sort());
+    expect(JSON.stringify(bvi.menu).length).toBeLessThanOrEqual(6000);
+    const look = await cur.look();
+    if (!look.ok) throw new Error(look.refusal.message);
+    expect(look.menu.props.find((p) => p.key === 'status')?.top?.map((t) => t.value)).toContain('Shelf company');
+    const shelf = await cur.filter('status', '=', 'Shelf company');
+    if (!shelf.ok) throw new Error(shelf.refusal.message);
+    expect(shelf.menu.at.size).toBe(15);
+  });
+
+  it('a menu over its budget drops values before keys, and says how to get them', () => {
+    const props = Array.from({ length: 40 }, (_, i) => ({
+      key: `key_${i}`, fill: 1 - i / 100, kind: 'enum' as const,
+      top: Array.from({ length: 8 }, (_, j) => ({ value: `a fairly long enum value number ${j} for key ${i}`, count: 100 - j })),
+    }));
+    const m = fitMenu({ at: { v: 'e0', label: 'Entity', size: 10 }, hops: [], props, samples: [], cypher: 'MATCH (e0:Entity)\nRETURN e0.node_id AS e0_node_id' }, 3000);
+    expect(JSON.stringify(m).length).toBeLessThanOrEqual(3000);
+    expect(m.props.map((p) => p.key)).toEqual(props.map((p) => p.key));
+    expect(m.props[0]!.top?.length).toBeGreaterThan(0);
+    expect(m.props.at(-1)!.top).toBeUndefined();
+    expect(m.values).toBe(VALUES_NOTE);
   });
 });
