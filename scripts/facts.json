@@ -75,7 +75,7 @@
   "columns": {
    "small": {
     "label": "Small",
-    "note": "Menu key-cap fix: menus listed at most 12 property keys and left out low-fill ones (such as `status` once the BVI filter is applied), so a stock agent could not narrow the BVI companies to the shelf companies. Found by a clean-clone check of the judge path, fixed in the cursor core with no prompt, tool or parameter change; F re-run on both tiers. T1 and T2 are the small tier's re-executed baseline runs; FR ran on the v2 engine and was not re-run.",
+    "note": "Menu key-cap fix: menus listed at most 12 property keys and left out low-fill ones (such as `status` once the BVI filter is applied), so a stock agent could not narrow the BVI companies to the shelf companies. Found by a clean-clone run of JUDGES.md, fixed in the cursor core with no prompt, tool or parameter change; F re-run on both tiers. T1 and T2 are the small tier's re-executed baseline runs; FR ran on the v2 engine and was not re-run.",
     "summary": "eval/results/summary.json",
     "runs": {
      "T1": "small-T1.v2",
@@ -86,7 +86,7 @@
    },
    "strong": {
     "label": "Strong",
-    "note": "Menu key-cap fix: menus listed at most 12 property keys and left out low-fill ones (such as `status` once the BVI filter is applied), so a stock agent could not narrow the BVI companies to the shelf companies. Found by a clean-clone check of the judge path, fixed in the cursor core with no prompt, tool or parameter change; F re-run on both tiers.",
+    "note": "Menu key-cap fix: menus listed at most 12 property keys and left out low-fill ones (such as `status` once the BVI filter is applied), so a stock agent could not narrow the BVI companies to the shelf companies. Found by a clean-clone run of JUDGES.md, fixed in the cursor core with no prompt, tool or parameter change; F re-run on both tiers.",
     "summary": "eval/results/summary.json",
     "runs": {
      "T1": "strong-T1",

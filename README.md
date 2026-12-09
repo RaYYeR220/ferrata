@@ -282,7 +282,7 @@ v3 changed the cursor's menus: they had hidden low-fill property keys such as `s
 
 - **v2, small:** <!-- num:v2.note -->Engine robustness fixes for the step timeouts and value-size limits v1 hit; same prompt, tools, model and scorer. T1 and T2 are the v1 candidates re-executed with the shared paging executor (scripts/rescore.mjs, no new model calls); FR is the first FR run, on this engine.<!-- /num -->
 - **v2, strong:** <!-- num:strongV2.note -->Ferrata's MCP server serves the evaluated agent's tuned tool descriptions, and its system prompt as the server instructions; same model, caps and isolation.<!-- /num -->
-- **v3, both tiers:** <!-- num:strong.note -->Menu key-cap fix: menus listed at most 12 property keys and left out low-fill ones (such as `status` once the BVI filter is applied), so a stock agent could not narrow the BVI companies to the shelf companies. Found by a clean-clone check of the judge path, fixed in the cursor core with no prompt, tool or parameter change; F re-run on both tiers.<!-- /num --> Each earlier version stays reported as it ran.
+- **v3, both tiers:** <!-- num:strong.note -->Menu key-cap fix: menus listed at most 12 property keys and left out low-fill ones (such as `status` once the BVI filter is applied), so a stock agent could not narrow the BVI companies to the shelf companies. Found by a clean-clone run of JUDGES.md, fixed in the cursor core with no prompt, tool or parameter change; F re-run on both tiers.<!-- /num --> Each earlier version stays reported as it ran.
 
 </details>
 
