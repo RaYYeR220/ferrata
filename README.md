@@ -166,6 +166,18 @@ The server answers the client at once and opens the store in the background; the
 
 Then ask, for example: *How many BVI shelf companies did the Panama Mossack Fonseca intermediary register?* Other MCP clients: a stdio server with command `node` and args `["<repo>/apps/cli/dist/bin.js", "mcp", "--store", "<repo>/stores/offshoreleaks-slice"]`. Add `--record` to write the agent's walks into the ledger (that process becomes the store's writer), or `--http <port>` to serve streamable HTTP on 127.0.0.1.
 
+**Headless (`claude -p`, scripts, CI).** Save this as `ferrata.json` in the repo root:
+
+```json
+{ "mcpServers": { "ferrata": { "command": "npx", "args": ["ferrata", "mcp", "--store", "./stores/offshoreleaks-slice"] } } }
+```
+
+```sh
+claude -p "How many BVI shelf companies did the Panama Mossack Fonseca intermediary register?"   --mcp-config ferrata.json --strict-mcp-config --allowedTools "mcp__ferrata"
+```
+
+Headless mode cannot ask for permission, so without the `--allowedTools` allow-list every Ferrata call is denied; `mcp__ferrata` allows all of that server's tools, and `--strict-mcp-config` keeps any other configured MCP server out of the run.
+
 **Walk it in the terminal:** `npx ferrata walk --store stores/offshoreleaks-slice` (a numbered menu; `f <key> <op> <value>`, `back`, `answer`).
 
 **Ask with a model of your choice:** `npx ferrata ask "<question>" --store stores/offshoreleaks-slice` prints every step, the compiled Cypher, the rows and the cost. By default it calls Venice's API (`https://api.venice.ai/api/v1`) with `qwen-4-35b-a3b`, the eval's small-tier model, using `VENICE_API_KEY`. `FERRATA_BASE_URL`, `FERRATA_API_KEY` and `FERRATA_MODEL` point it at any other chat-completions endpoint with tool calling, local servers included. Put them in `.env` (copy `.env.example`; the CLI reads `<repo>/.env`) or export them.

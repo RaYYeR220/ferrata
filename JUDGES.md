@@ -59,6 +59,18 @@ The server answers at once and opens the store in the background, so the first t
 
 Ask: *How many BVI shelf companies did the Panama Mossack Fonseca intermediary register?* The agent calls `find`, picks between the namesakes, hops and filters from the menus, and `answer` returns the rows with the compiled Cypher; the right answer is <!-- num:story.sizes.4 -->612<!-- /num -->. The server has no tool that takes Cypher. Other MCP clients: stdio, command `node`, args `["<repo>/apps/cli/dist/bin.js", "mcp", "--store", "<repo>/stores/offshoreleaks-slice"]`.
 
+**Headless (`claude -p`, scripts, CI).** Save this as `ferrata.json` in the repo root:
+
+```json
+{ "mcpServers": { "ferrata": { "command": "npx", "args": ["ferrata", "mcp", "--store", "./stores/offshoreleaks-slice"] } } }
+```
+
+```sh
+claude -p "How many BVI shelf companies did the Panama Mossack Fonseca intermediary register?"   --mcp-config ferrata.json --strict-mcp-config --allowedTools "mcp__ferrata"
+```
+
+Headless mode cannot ask for permission, so without the `--allowedTools` allow-list every Ferrata call is denied; `mcp__ferrata` allows all of that server's tools, and `--strict-mcp-config` keeps any other configured MCP server out of the run.
+
 ## 4. Where the ledger is
 
 In the store, next to the data. A walk recorded with `--record` is a `Walk` node whose `STEP`s point (`SAW`) at the data nodes it passed through, with `ANSWERED_WITH` edges to its answer and a `FOLLOWED` edge to its `Route`. To record your own without touching the committed store, copy the slice first:
