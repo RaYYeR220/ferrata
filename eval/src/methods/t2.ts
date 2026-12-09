@@ -22,7 +22,7 @@ export const LIMIT_REACHED = `The limit of ${T2_MAX_TOOL_CALLS} tool calls is re
 
 /** Relate MCP's own read guard wording. */
 export const READ_ONLY_REJECTION = 'Only MATCH queries are allowed for read-query';
-const WRITE = /\b(CREATE|MERGE|DELETE|DETACH|SET|REMOVE|DROP|LOAD\s+CSV|FOREACH|ALTER|GRANT|DENY|REVOKE)\b|\bIN\s+TRANSACTIONS\b/i;
+const WRITE = /\b(CREATE|MERGE|INSERT|DELETE|DETACH|SET|REMOVE|DROP|LOAD\s+CSV|FOREACH|ALTER|GRANT|DENY|REVOKE)\b|\bIN\s+TRANSACTIONS\b/i;
 
 /** The same two tools Relate MCP serves for reading (descriptions and argument names as Relate's). */
 export const T2_TOOLS = [

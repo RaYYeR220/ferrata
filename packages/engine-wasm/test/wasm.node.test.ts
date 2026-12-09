@@ -92,8 +92,31 @@ describe('write guard', () => {
       "CALL apoc.cypher.runWrite('CREATE (n)', {})",
       'CALL apoc.do.when(true, $q, $q, {})',
       'CALL dbms.components()',
+      // GQL writes that Relate 1.5 runs.
+      'INSERT (:X {a: 1})',
+      'INSERT (n:X) RETURN n',
+      'MATCH (a) INSERT (a)-[:R]->(:Y)',
+      'CALL () { INSERT (:Q) }',
+      'CALL { INSERT (:Q) } RETURN 1 AS r',
+      'FOR x IN [1, 2] INSERT (:F {v: x})',
+      'ALTER CURRENT GRAPH TYPE ADD {(p:Person => {name :: STRING})}',
+      // A backslash escapes a line break in a string, so the comment opener is inside the literal.
+      "MATCH (n) WITH n, '\\\n/*' AS s DETACH DELETE n",
+      // An unclosed string or comment hides nothing that follows it.
+      'MATCH (n) RETURN 1 /* DETACH DELETE n',
+      "MATCH (n) RETURN 'x DETACH DELETE n",
+      'MATCH (n) RETURN `x DETACH DELETE n',
     ]) {
       expect(writeRefusal(cypher), cypher).not.toBeNull();
+    }
+  });
+
+  it('reads a long unclosed string or comment in linear time', () => {
+    for (const unit of ['/* ', "'\\", '"\\', '`a``']) {
+      const cypher = 'MATCH (n) RETURN ' + unit.repeat(Math.ceil(120_000 / unit.length));
+      const t = performance.now();
+      expect(writeRefusal(cypher), unit).toBeNull();
+      expect(performance.now() - t, unit).toBeLessThan(100);
     }
   });
 
@@ -111,6 +134,8 @@ describe('write guard', () => {
       'MATCH (n) // x DELETE n',
       'MATCH (n)-[r:`CREATE`]->(m) RETURN m.`merge` AS x',
       "MATCH (n) WHERE n.name STARTS WITH \"LOAD CSV\" RETURN n",
+      "MATCH (n) WHERE n.name = 'O\\'BRIEN /* INSERT' RETURN n.insert AS i, n.`alter` AS a",
+      "MATCH (n) WHERE n.name = '\\\nDELETE' RETURN n",
     ]) {
       expect(writeRefusal(cypher), cypher).toBeNull();
     }

@@ -1,12 +1,17 @@
-/** A statement that starts with a write clause (the UI server's first check). */
-export const WRITE_CLASS = /^\s*(CREATE|MERGE|DELETE|SET|REMOVE|DROP|LOAD)/i;
+/**
+ * A statement that starts with a write clause (the UI server's first check). INSERT is GQL's CREATE and ALTER
+ * changes the graph type (ALTER CURRENT GRAPH TYPE ADD …); Relate 1.5 runs both.
+ */
+export const WRITE_CLASS = /^\s*(CREATE|MERGE|INSERT|DELETE|SET|REMOVE|DROP|ALTER|LOAD)/i;
 
 /** String literals, quoted names and comments, matched together so that one never starts inside another. */
 // A // comment ends at any line terminator Cypher's lexer knows (\n, \r, U+2028, U+2029), not only \n: the
-// terminator is left in place, so what follows it is still read.
-const TOKENS = /'(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*"|`(?:[^`]|``)*`|\/\/[^\n\r\u2028\u2029]*|\/\*[\s\S]*?\*\//g;
+// terminator is left in place, so what follows it is still read. A backslash escapes any character in a string,
+// a line break included, as in Relate's lexer. Every token runs to its closer or to the end of the text and never
+// backtracks, so the scan is linear in the text's length; the closer's capture group is empty when it is unclosed.
+const TOKENS = /'(?:[^'\\]|\\[\s\S]?)*(')?|"(?:[^"\\]|\\[\s\S]?)*(")?|`(?:[^`]|``)*(`)?|\/\/[^\n\r\u2028\u2029]*|\/\*[\s\S]*?(?:(\*\/)|$)/g;
 const LOAD_CSV = /(^|[^.\w$])LOAD[^\w$]*CSV(?![\w$])/i;
-const WRITE_CLAUSE = /(^|[^.\w$])(CREATE|MERGE|DELETE|DETACH|SET|REMOVE|DROP|LOAD|FOREACH)(?![\w$])/i;
+const WRITE_CLAUSE = /(^|[^.\w$])(CREATE|MERGE|INSERT|DELETE|DETACH|SET|REMOVE|DROP|ALTER|LOAD|FOREACH)(?![\w$])/i;
 /** The name after CALL (a procedure, with or without parentheses), and dotted function calls a.b.c(…). */
 const CALL_NAME = /(?:^|[^.\w$])CALL[^\w$]*((?:[A-Za-z_$][\w$]*\s*\.\s*)*[A-Za-z_$][\w$]*)/gi;
 const DOTTED_CALL = /(?:^|[^\w$.])((?:[A-Za-z_$][\w$]*\s*\.\s*)+[A-Za-z_$][\w$]*)\s*\(/g;
@@ -33,10 +38,13 @@ const WORD_CHAR = /[\w$]/;
  * `names`, its bare text, so CALL `db`.`create`.x still reads as a call to db.create.x; otherwise a placeholder, so
  * a quoted label, key or alias that is a write word (n:`Set`, n.`delete`, AS `set`) is never read as a clause.
  * Either way it is padded with a space where it touches a word character, because Cypher reads DELETE`n` as two
- * tokens: the keyword keeps its word boundary.
+ * tokens: the keyword keeps its word boundary. An unclosed string, quoted name or block comment (Relate rejects the
+ * statement) is kept as it is, so it hides nothing.
  */
 function normalise(cypher: string, names: boolean): string {
-  return cypher.replace(TOKENS, (t, at: number, all: string) => {
+  type Closer = string | undefined;
+  return cypher.replace(TOKENS, (t: string, q: Closer, dq: Closer, bq: Closer, bc: Closer, at: number, all: string) => {
+    if (!(q ?? dq ?? bq ?? bc) && !t.startsWith('//')) return t;
     if (t.startsWith('/')) return ' ';
     if (!t.startsWith('`')) return "''";
     const text = names ? t.slice(1, -1).replace(/``/g, '`').replace(/[^\w$]/g, '_') : '_q_';
@@ -59,5 +67,3 @@ export function writeRefusal(cypher: string): string | null {
   if (writesByName(normalise(cypher, true))) return 'write procedures are refused: this engine is read-only';
   return null;
 }
-
-export const isWriteStatement = (cypher: string): boolean => writeRefusal(cypher) !== null;

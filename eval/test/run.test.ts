@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { buildCatalog, type Catalog, type Engine } from '@ferrata/core';
 import { ANSWER_SHAPE, SYSTEM_PROMPT, type LlmClient, type LlmTurn } from '@ferrata/agent';
 import { T1_INSTRUCTION, loadT1Prompt } from '../src/methods/t1';
-import { T2_SYSTEM } from '../src/methods/t2';
+import { READ_ONLY_REJECTION, T2_SYSTEM } from '../src/methods/t2';
 import { openFixture } from '../../packages/core/test/fixture/open';
 import { assertNotPinned, openBudget, resultsDir, runEval, runOutputs, validRunTag, type Candidate, type Method } from '../src/run';
 import { writeSummary } from '../src/report';
@@ -146,6 +146,13 @@ describe('runEval', () => {
     const [d] = await runEval(base({ method: 'T2', llm: b.llm, out: join(dir, 't2b.jsonl'), questions: [Q[1]!] }));
     expect(d!.cypher).toBe('MATCH (i:Intermediary) RETURN count(i)');
     expect(d!.correct).toBe(true);
+  });
+
+  it('T2 read_cypher refuses writes, GQL INSERT included', async () => {
+    const writes = ['INSERT (:X {a: 1})', 'MATCH (i:Intermediary) INSERT (i)-[:R]->(:Y)', 'MATCH (i) DETACH DELETE i'];
+    const { llm } = fake((i) => (i < writes.length ? { call: ['read_cypher', { statement: writes[i]! }] } : { text: 'done' }));
+    const [c] = await runEval(base({ method: 'T2', llm, out: join(dir, 't2write.jsonl'), questions: [Q[1]!] }));
+    expect(c!.trace).toEqual(writes.map((statement) => ({ tool: 'read_cypher', statement, ok: false, error: READ_ONLY_REJECTION })));
   });
 
   it('T2 stops after 6 tool calls', async () => {

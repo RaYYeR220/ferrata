@@ -204,7 +204,7 @@ describe('ui server --record', () => {
     const auth = { token: rec.token };
     try {
       expect((await fetchMeta(rec.url)).record).toBe(true);
-      for (const cypher of ['MATCH (n:Entity) DETACH DELETE n', 'MATCH (n:Entity) SET n.x = 1 RETURN n', 'CREATE (:X)']) {
+      for (const cypher of ['MATCH (n:Entity) DETACH DELETE n', 'MATCH (n:Entity) SET n.x = 1 RETURN n', 'CREATE (:X)', 'INSERT (:X)', 'MATCH (a:Entity) INSERT (a)-[:R]->(:Y)']) {
         expect((await raw(rec.port, 'POST', '/query', { cypher })).status, cypher).toBe(403);
       }
       const { walkId, routeId } = await postWalk(rec.url, {
