@@ -3,7 +3,10 @@
 // A number sits between `<!-- num:key -->` and `<!-- /num -->`; this script owns what is in between.
 //
 // Sources (a missing source renders "pending", never a made-up number):
-//   eval columns    the summary.json and per-question JSONL each column of scripts/facts.json `eval.columns` names
+//   eval columns    the summary.json and per-question JSONL each column of scripts/facts.json `eval.columns` names;
+//                   within a column, Ferrata against each baseline question by question (paired counts and an exact
+//                   McNemar test); `eval.pairs` compares any two runs the same way; `eval.history` lists the columns
+//                   whose F runs make up Ferrata's version history
 //   gold            eval/gold/offshoreleaks-test.json, parity.json, headline-set.json, offshoreleaks-train-sample.json,
 //                   eval/questions/offshoreleaks-test.json, eval/results/tuning/subset.json
 //   store           stores/offshoreleaks/manifest.json, stores/offshoreleaks-slice/{manifest,slice}.json,
@@ -86,18 +89,24 @@ export function collect(root) {
     return Array.isArray(g) ? new Set(g.filter((e) => e.status === 'ok').map((e) => e.id)) : null;
   })();
   const setIds = setName === 'goldOk' ? goldOkIds : headlineIds;
+  const goldById = (() => {
+    const g = readJson('eval/gold/offshoreleaks-test.json');
+    return Array.isArray(g) ? new Map(g.map((e) => [e.id, e])) : null;
+  })();
 
   for (const [col, conf] of Object.entries(facts.eval?.columns ?? {})) {
     set(`${col}.label`, conf.label ?? col, 'scripts/facts.json');
     set(`${col}.note`, conf.note ?? PENDING, 'scripts/facts.json');
     const got = {};
+    const lines = {};
     for (const method of METHODS) {
       const ref = conf.runs?.[method];
       const summaryRel = typeof ref === 'object' && ref ? ref.summary ?? conf.summary : conf.summary;
       const key = typeof ref === 'object' && ref ? ref.key : ref;
       const p = `${col}.${method}`;
       const keys = ['acc', 'correct', 'produced', 'offSchema', 'offSchemaOfProduced', 'invalid', 'empty', 'errors', 'tieOrder',
-        'calls', 'tokensIn', 'tokensOut', 'seconds', 'usd', 'usdPerQ', 'model', 'n', 'accAll', 'outcomes', 'stepCap', 'engineErrors'];
+        'calls', 'tokensIn', 'tokensOut', 'seconds', 'usd', 'usdPerQ', 'model', 'n', 'accAll', 'outcomes', 'stepCap', 'engineErrors',
+        'wrong', 'wrongCount', 'wrongColumns'];
       for (const k of keys) pending(`${p}.${k}`, summaryRel ?? 'scripts/facts.json');
       if (!key || !summaryRel) continue;
       const summary = readJson(summaryRel);
@@ -118,6 +127,17 @@ export function collect(root) {
 
       const src = `${summaryRel} results.${key}.${setName}`;
       got[method] = m;
+      if (setIds && existsSync(join(root, jsonlRel))) {
+        const text = readFileSync(join(root, jsonlRel), 'utf8');
+        lines[method] = { rel: jsonlRel, byQ: verdicts(text, setIds) };
+        // Queries that ran and came back wrong, and how many of those return a different number of columns from the gold.
+        if (goldById) {
+          const w = wrongAnswers(text, setIds, goldById);
+          set(`${p}.wrong`, frac(w.wrong, m.n), `${jsonlRel} + eval/gold/offshoreleaks-test.json`);
+          set(`${p}.wrongCount`, int(w.wrong), `${jsonlRel} + eval/gold/offshoreleaks-test.json`);
+          set(`${p}.wrongColumns`, int(w.columns), `${jsonlRel} + eval/gold/offshoreleaks-test.json`, w.detail);
+        }
+      }
       if (isNum(m.accuracy)) set(`${p}.acc`, pct(m.accuracy), src);
       set(`${p}.correct`, frac(m.correct, m.scored), src);
       set(`${p}.produced`, frac(m.produced, m.n), src);
@@ -155,13 +175,68 @@ export function collect(root) {
     const model = ['F', 'FR', 'T1', 'T2'].map(modelOf).find((x) => x && x !== PENDING);
     set(`${col}.model`, model ?? PENDING, conf.summary);
     set(`${col}.n`, first ? int(first.n) : PENDING, conf.summary);
-    set(`${col}.verdict`, verdict(got.F, got.T1, got.T2), conf.summary);
-    set(`${col}.verdictShort`, got.F && got.T1 && isNum(got.F.accuracy) && isNum(got.T1.accuracy) ? `${compare(got.F, got.T1)} one-shot text2cypher` : PENDING, conf.summary);
+    // Ferrata against each baseline, question by question, on the same set.
+    const vs = {};
+    for (const [base, name] of [['T1', 'one-shot text2cypher'], ['T2', 'agentic text2cypher']]) {
+      const k = `${col}.vs${base}`;
+      for (const f of ['onlyF', 'onlyBase', 'both', 'neither', 'p', 'text']) pending(`${k}.${f}`, conf.summary);
+      if (!lines.F || !lines[base] || !setIds) continue;
+      const c = pairCounts(lines.F.byQ, lines[base].byQ, setIds);
+      vs[base] = c;
+      const src = `${lines.F.rel} × ${lines[base].rel}`;
+      set(`${k}.onlyF`, int(c.onlyA), src);
+      set(`${k}.onlyBase`, int(c.onlyB), src);
+      set(`${k}.both`, int(c.both), src);
+      set(`${k}.neither`, int(c.neither), src);
+      set(`${k}.p`, c.p.toFixed(2), src);
+      set(`${k}.text`, `Ferrata alone right on ${int(c.onlyA)}, ${name} alone on ${int(c.onlyB)}, both on ${int(c.both)}, neither on ${int(c.neither)} (exact McNemar p = ${c.p.toFixed(2)})`, src);
+    }
+    set(`${col}.verdict`, verdict(got.F, got.T1, got.T2, vs.T1), conf.summary);
+    set(`${col}.verdictShort`, got.F && got.T1 && isNum(got.F.accuracy) && isNum(got.T1.accuracy) ? `${standing(got.F, got.T1, vs.T1)} one-shot text2cypher` : PENDING, conf.summary);
     // A column with no finished run is work in progress: its method is a plan, not something to rerun yet.
     const mapped = METHODS.filter((meth) => conf.runs?.[meth]).length;
     const done = Object.keys(got).length;
     set(`${col}.state`, done === 0 ? 'in progress, with no runs or results in this repository yet' : done < mapped ? `partial: ${done} of ${mapped} runs` : 'complete', conf.summary);
   }
+
+  // ---------------------------------------------------------------- any two runs, question by question
+  const resultsDir = 'eval/results';
+  for (const [name, conf] of Object.entries(facts.eval?.pairs ?? {})) {
+    const k = `pair.${name}`;
+    for (const f of ['onlyA', 'onlyB', 'both', 'neither', 'flips', 'p']) pending(`${k}.${f}`, resultsDir);
+    const rels = [conf.a, conf.b].map((run) => `${conf.dir ?? resultsDir}/${run}.jsonl`);
+    if (!setIds || !rels.every((rel) => existsSync(join(root, rel)))) continue;
+    const bad = rels.filter((rel) => facts.eval?.pins?.[rel] && facts.eval.pins[rel] !== sha256(readFileSync(join(root, rel))));
+    if (bad.length) {
+      for (const rel of bad) problems.push(`pair ${name}: ${rel} changed since it was pinned; update scripts/facts.json`);
+      continue;
+    }
+    const [A, B] = rels.map((rel) => verdicts(readFileSync(join(root, rel), 'utf8'), setIds));
+    const c = pairCounts(A, B, setIds);
+    const src = rels.join(' × ');
+    set(`${k}.onlyA`, int(c.onlyA), src);
+    set(`${k}.onlyB`, int(c.onlyB), src);
+    set(`${k}.both`, int(c.both), src);
+    set(`${k}.neither`, int(c.neither), src);
+    set(`${k}.flips`, int(c.onlyA + c.onlyB), src);
+    set(`${k}.p`, c.p.toFixed(2), src);
+  }
+
+  // ---------------------------------------------------------------- Ferrata's version history
+  const history = (facts.eval?.history ?? []).map((col) => {
+    const conf = facts.eval?.columns?.[col];
+    const ref = conf?.runs?.F;
+    const summaryRel = typeof ref === 'object' && ref ? ref.summary ?? conf.summary : conf?.summary;
+    const key = typeof ref === 'object' && ref ? ref.key : ref;
+    const m = summaryRel && key ? readJson(summaryRel)?.results?.[key]?.[setName] : null;
+    return m && m.missing === 0 ? m : null;
+  });
+  const hsrc = 'scripts/facts.json eval.history';
+  if (history.length && history.every(Boolean)) {
+    set('history.runs', int(history.length), hsrc);
+    set('history.offSchemaRuns', int(history.filter((m) => m.hallucinated > 0).length), hsrc);
+    set('history.emptyRuns', int(history.filter((m) => m.empty > 0).length), hsrc);
+  } else for (const k of ['runs', 'offSchemaRuns', 'emptyRuns']) pending(`history.${k}`, hsrc);
 
   // ---------------------------------------------------------------- gold answers (Neo4j's demo server) and parity
   const gold = readJson('eval/gold/offshoreleaks-test.json');
@@ -328,13 +403,84 @@ function outcomes(text, ids) {
   };
 }
 
-/** The walk against one-shot text2cypher on the same tier and set, said plainly whichever way it goes. */
-const compare = (F, T1) => (F.accuracy < T1.accuracy ? 'lower than' : F.accuracy > T1.accuracy ? 'higher than' : 'the same as');
+/** Correct or not, per question on the set (the last line per question wins; budget stops never replace a result). */
+function verdicts(text, ids) {
+  const latest = new Map();
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    let c;
+    try {
+      c = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (ids.has(c.qid) && (c.error !== 'budget' || !latest.has(c.qid))) latest.set(c.qid, !!c.correct);
+  }
+  return latest;
+}
 
-function verdict(F, T1, T2) {
+/** Produced queries that came back wrong; `columns` counts those whose column count differs from the gold's. */
+function wrongAnswers(text, ids, goldById) {
+  const latest = new Map();
+  for (const line of text.split(/\r?\n/)) {
+    if (!line.trim()) continue;
+    let c;
+    try {
+      c = JSON.parse(line);
+    } catch {
+      continue;
+    }
+    if (ids.has(c.qid) && (c.error !== 'budget' || !latest.has(c.qid))) latest.set(c.qid, c);
+  }
+  const wrong = [...latest.values()].filter((c) => c.cypher && !c.correct);
+  const off = wrong.filter((c) => {
+    const g = goldById.get(c.qid);
+    return Array.isArray(g?.columns) && Array.isArray(c.columns) && g.columns.length !== c.columns.length;
+  });
+  return { wrong: wrong.length, columns: off.length, detail: off.map((c) => `${c.qid}: ${c.columns.length} columns, gold ${goldById.get(c.qid).columns.length}`).join('\n') || undefined };
+}
+
+/** Two runs question by question: right only in A, only in B, in both, in neither, and the exact McNemar p-value. */
+function pairCounts(A, B, ids) {
+  let onlyA = 0, onlyB = 0, both = 0, neither = 0;
+  for (const q of ids) {
+    const a = A.get(q) === true, b = B.get(q) === true;
+    if (a && b) both++;
+    else if (a) onlyA++;
+    else if (b) onlyB++;
+    else neither++;
+  }
+  return { onlyA, onlyB, both, neither, p: mcnemar(onlyA, onlyB) };
+}
+
+/** Two-sided exact McNemar test (a binomial test on the discordant pairs). */
+function mcnemar(b, c) {
+  const n = b + c;
+  if (n === 0) return 1;
+  let tail = 0;
+  let coef = 1;
+  for (let k = 0; k <= Math.min(b, c); k++) {
+    tail += coef;
+    coef = (coef * (n - k)) / (k + 1);
+  }
+  return Math.min(1, (2 * tail) / 2 ** n);
+}
+
+/**
+ * The walk against one-shot text2cypher, said plainly whichever way it goes. A walk that trails is "lower than", however
+ * small the gap; a lead counts only when the paired test supports it (p < 0.05), otherwise it is "on par with".
+ */
+const standing = (F, T1, pair) =>
+  F.correct < T1.correct ? 'lower than' : F.correct > T1.correct && pair && pair.p < 0.05 ? 'higher than' : 'on par with';
+
+function verdict(F, T1, T2, pair) {
   if (!F || !T1 || !isNum(F.accuracy) || !isNum(T1.accuracy)) return PENDING;
-  let s = `The walk scored ${compare(F, T1)} one-shot text2cypher on this tier: ${pct(F.accuracy)} (${int(F.correct)} of ${int(F.scored)}) ` +
-    `vs ${pct(T1.accuracy)} (${int(T1.correct)} of ${int(T1.scored)}) correct.`;
+  const st = standing(F, T1, pair);
+  const counts = `${pct(F.accuracy)} (${int(F.correct)} of ${int(F.scored)}) vs ${pct(T1.accuracy)} (${int(T1.correct)} of ${int(T1.scored)}) correct`;
+  let s = st === 'on par with'
+    ? `The walk is on par with one-shot text2cypher on this tier: ${counts}, a difference within run-to-run noise.`
+    : `The walk scored ${st} one-shot text2cypher on this tier: ${counts}.`;
+  if (pair) s += ` Question by question: Ferrata alone right on ${int(pair.onlyA)}, text2cypher alone on ${int(pair.onlyB)} (exact McNemar p = ${pair.p.toFixed(2)}).`;
   if (T2 && isNum(T2.accuracy)) s += ` Agentic text2cypher: ${pct(T2.accuracy)}.`;
   return s;
 }

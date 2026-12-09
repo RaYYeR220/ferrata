@@ -217,3 +217,66 @@ test('a column may name a .v2 run: its numbers come from that run and its own JS
   assert.match(outcomes, /^4 of 4 produced a query/);
   assert.equal(state, 'complete');
 });
+
+/** A fixture whose small-F and small-T1 runs are right on the given questions, with both JSONLs on disk. */
+function paired({ fRight, tRight, readme, extra = {} }) {
+  const root = fixture({ readme });
+  const lines = (method, right) => ['q1', 'q2', 'q3', 'q4'].map((qid) => ({
+    qid, method, model: 'm-small', cypher: 'MATCH (n) RETURN n', correct: right.includes(qid), reason: right.includes(qid) ? 'match' : 'mismatch', outcome: 'answered',
+    columns: right.includes(qid) || qid === 'q4' ? ['n'] : ['n', 'extra'],
+  }));
+  writeFileSync(join(root, 'eval/gold/offshoreleaks-test.json'), JSON.stringify(['q1', 'q2', 'q3', 'q4'].map((id) => ({ id, status: 'ok', columns: ['n'], rows: [[1]] }))));
+  const m = (right) => metrics({ correct: right.length, accuracy: right.length / 4, produced: 4, producedRate: 1, hallucinated: 0, hallucinationRate: 0 });
+  writeFileSync(join(root, 'eval/results/small-F.jsonl'), jsonl(lines('F', fRight)));
+  writeFileSync(join(root, 'eval/results/small-T1.jsonl'), jsonl(lines('T1', tRight)));
+  writeFileSync(join(root, 'eval/results/summary.json'), JSON.stringify({ results: {
+    'small-T1': { tier: 'small', method: 'T1', split: 'test', models: ['m-small'], headline: m(tRight) },
+    'small-F': { tier: 'small', method: 'F', split: 'test', models: ['m-small'], headline: m(fRight) },
+  } }));
+  const facts = JSON.parse(readFileSync(join(root, 'scripts/facts.json'), 'utf8'));
+  Object.assign(facts.eval, extra);
+  writeFileSync(join(root, 'scripts/facts.json'), JSON.stringify(facts));
+  return root;
+}
+const plain = (root) => readme(root).replace(/<!--[^>]*-->/g, '');
+
+test('paired comparison from the JSONL; a lead the pairs cannot support reads "on par", never "higher"', (t) => {
+  const keys = ['onlyF', 'onlyBase', 'both', 'neither', 'p'].map((k) => `<!-- num:v1.vsT1.${k} -->?<!-- /num -->`).join('|');
+  const root = paired({ fRight: ['q1', 'q2', 'q4'], tRight: ['q1', 'q3'], readme: `${keys}|<!-- num:v1.verdictShort -->?<!-- /num -->\n<!-- num:v1.verdict -->?<!-- /num -->\n` });
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  assert.equal(run(root).code, 0);
+  const [cells, sentence] = plain(root).trim().split('\n');
+  assert.equal(cells, '2|1|1|0|1.00|on par with one-shot text2cypher');
+  assert.match(sentence, /on par with one-shot text2cypher/);
+  assert.match(sentence, /within run-to-run noise/);
+  assert.doesNotMatch(sentence, /higher|beats/);
+});
+
+test('a walk that trails stays "lower than", with its paired counts', (t) => {
+  const root = paired({ fRight: ['q1'], tRight: ['q1', 'q2', 'q3'], readme: '<!-- num:v1.verdictShort -->?<!-- /num -->|<!-- num:v1.vsT1.text -->?<!-- /num -->\n' });
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  assert.equal(run(root).code, 0);
+  const [short, text] = plain(root).trim().split('|');
+  assert.equal(short, 'lower than one-shot text2cypher');
+  assert.match(text, /Ferrata alone right on 0, one-shot text2cypher alone on 2, both on 1, neither on 1 \(exact McNemar p = 0\.50\)/);
+});
+
+test('named pairs of runs and the F history are computed, not typed', (t) => {
+  const root = paired({
+    fRight: ['q1', 'q2'], tRight: ['q2', 'q3', 'q4'],
+    extra: { pairs: { rep: { a: 'small-F', b: 'small-T1' } }, history: ['v1'] },
+    readme: ['onlyA', 'onlyB', 'both', 'neither', 'flips'].map((k) => `<!-- num:pair.rep.${k} -->?<!-- /num -->`).join('|') +
+      '|<!-- num:history.runs -->?<!-- /num -->|<!-- num:history.offSchemaRuns -->?<!-- /num -->|<!-- num:history.emptyRuns -->?<!-- /num -->\n',
+  });
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  assert.equal(run(root).code, 0);
+  assert.equal(plain(root).trim(), '1|2|1|0|3|1|0|0');
+});
+
+test('wrong answers, and how many of them return a different set of columns from the gold', (t) => {
+  const root = paired({ fRight: ['q1'], tRight: ['q1', 'q2'], readme: '<!-- num:v1.F.wrong -->?<!-- /num -->|<!-- num:v1.F.wrongColumns -->?<!-- /num -->|<!-- num:v1.T1.wrong -->?<!-- /num -->|<!-- num:v1.T1.wrongColumns -->?<!-- /num -->\n' });
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  assert.equal(run(root).code, 0);
+  // F: q2, q3, q4 wrong; q2 and q3 carry an extra column. T1: q3, q4 wrong; q3 carries one.
+  assert.equal(plain(root).trim(), '3 / 4|2|2 / 4|1');
+});
