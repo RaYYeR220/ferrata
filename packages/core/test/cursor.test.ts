@@ -184,7 +184,7 @@ describe('cursor', () => {
     const m = menuOf(await cursor().start('Entity'));
     expect(JSON.stringify(m).length).toBeLessThanOrEqual(6000);
     expect(m.at).toEqual({ v: 'e0', label: 'Entity', size: 10 });
-    // Every key of the label (node_id aside) is listed (8e).
+    // Every key of the label (node_id aside) is listed.
     expect(m.props.map((p) => p.key).sort()).toEqual(cat.props.filter((p) => p.ownerKind === 'node' && p.owner === 'Entity' && p.key !== 'node_id').map((p) => p.key).sort());
     for (const p of m.props) expect((p.top ?? []).length).toBeLessThanOrEqual(8);
     const nodes = m.hops.map((h) => h.nodes);
@@ -496,7 +496,7 @@ describe('look() cost', () => {
   });
 });
 
-describe('grounding on real-shaped data (review fixes)', () => {
+describe('grounding on real-shaped data', () => {
   /** The countries trap: `countries` also holds 'British Virgin Islands', on PMA entities too. */
   async function trapStore(): Promise<{ e: Engine; c: Catalog }> {
     const e = openNative(':memory:');
@@ -603,7 +603,7 @@ describe('large frontiers', () => {
     expect(m.at).toEqual({ v: 'e0', label: 'Entity', size: 5 });
     expect(m.sampled).toEqual({ of: 5, used: 4 });
     expect(m.props.length).toBeGreaterThan(0);
-    // A sampled menu says so once (m.sampled), not on every key (8e round 1).
+    // A sampled menu says so once (m.sampled), not on every key.
     expect(m.props.every((p) => p.approx === undefined)).toBe(true);
     expect(m.hops.length).toBeGreaterThan(0);
     expect(m.hops.every((h) => h.approx === true)).toBe(true);

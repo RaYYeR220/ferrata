@@ -14,7 +14,7 @@ function openSmallValues(bytes: number) {
   }
 }
 
-describe("runQuery: every method's candidate gets core's paging fallback (8c fix round 1)", () => {
+describe("runQuery: every method's candidate gets core's paging fallback", () => {
   it('a candidate over the value limit is read in pages and marked; too many rows is a too_costly error', async () => {
     const e = openSmallValues(200_000);
     await e.query("UNWIND range(1, 1200) AS i CREATE (:Entity {node_id: i, note: reduce(s = '', k IN range(1, 40) | s + 'note......')})");

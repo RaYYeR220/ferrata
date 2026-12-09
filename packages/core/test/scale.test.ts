@@ -130,7 +130,7 @@ describe('menus pick an index-friendly plan', () => {
   });
 });
 
-describe('review fixes (8b round 1)', () => {
+describe('bounded scans, namesakes, trails and refusals at scale', () => {
   it('a bounded type check that misses a value does not refuse it when the frontier has it', async () => {
     // link as a text key (as on the full store): no catalog shortcut, so the bounded edge scan runs.
     const textCat = await buildCatalog(engine, { enumMaxDistinct: 2 });
@@ -248,7 +248,7 @@ describe('a frontier only a scan can find is scanned once per menu', () => {
   });
 });
 
-describe('capped frontiers (8b round 2)', () => {
+describe('capped frontiers', () => {
   /** 10 Officers on one hop from a single Entity: sizeCap 4 caps the hop frontier at "4+". */
   async function hubStore(): Promise<{ e: Engine; c: Catalog }> {
     const e = openNative(':memory:');

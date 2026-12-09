@@ -132,7 +132,7 @@ describe('large gold digests', () => {
   });
 });
 
-describe('review fixes', () => {
+describe('endpoints, LIMIT handling and tie order', () => {
   it('resolves relationship endpoints inside maps', () => {
     const rel = { type: 'officer_of', startNodeElementId: 'a', endNodeElementId: 'b' };
     expect(unresolvedEndpoints([[{ r: rel }]])).toEqual(['a', 'b']);

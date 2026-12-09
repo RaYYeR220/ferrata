@@ -114,26 +114,26 @@ describe('native engine', () => {
     expect((await e.query('MATCH (n:TxProbe) RETURN count(n) AS c')).rows[0]?.c).toBe(2);
   });
 
-  it('a nested transaction fails fast instead of waiting for itself (8c fix round 1)', async () => {
+  it('a nested transaction fails fast instead of waiting for itself', async () => {
     const e = await openFixture();
     await expect(e.transaction!(async () => e.transaction!(async () => 1))).rejects.toThrow(/nested transaction/);
     expect(await e.transaction!(async (t) => (await t.query('RETURN 1 AS x')).rows[0]?.x)).toBe(1);
   });
 
-  it('plain queries from another session never run inside an open transaction (8d)', async () => {
+  it('plain queries from another session never run inside an open transaction', async () => {
     const e = await openFixture();
     // Session A: a two-statement transaction with a pause in between (a ledger write).
     const a = e.transaction!(async (t) => {
-      await t.query('CREATE (:Probe8d {n: 1})');
+      await t.query('CREATE (:TxSession {n: 1})');
       await new Promise((r) => setTimeout(r, 30));
-      await t.query('CREATE (:Probe8d {n: 2})');
+      await t.query('CREATE (:TxSession {n: 2})');
       return 'a';
     });
-    // Session B, meanwhile: reads of the probe and a statement that fails (it used to fail A's transaction).
+    // Session B, meanwhile: reads of the probe and a statement that fails, which must not fail A's transaction.
     const b = (async () => {
       const seen: number[] = [];
       for (let i = 0; i < 10; i++) {
-        seen.push(Number((await e.query('MATCH (p:Probe8d) RETURN count(p) AS c')).rows[0]?.c));
+        seen.push(Number((await e.query('MATCH (p:TxSession) RETURN count(p) AS c')).rows[0]?.c));
         await e.query('RETURN nosuchfunction(1)').catch(() => undefined);
       }
       return seen;
@@ -141,10 +141,10 @@ describe('native engine', () => {
     expect(await a).toBe('a');
     // B asked after A: it waited for the commit and never saw half of it.
     expect(await b).toEqual(Array.from({ length: 10 }, () => 2));
-    expect((await e.query('MATCH (p:Probe8d) RETURN count(p) AS c')).rows[0]?.c).toBe(2);
+    expect((await e.query('MATCH (p:TxSession) RETURN count(p) AS c')).rows[0]?.c).toBe(2);
   });
 
-  it('a walk recorded in one session while another walks the same store: both complete (8d, mcp --http --record)', async () => {
+  it('a walk recorded in one session while another walks the same store: both complete (mcp --http --record)', async () => {
     const e = await openFixture();
     const cat = await buildCatalog(e);
     await ensureLedgerSchema(e);
@@ -169,7 +169,7 @@ describe('native engine', () => {
     expect(rows).toEqual([{ goal: 'session one', steps: 4 }, { goal: 'session two', steps: 4 }]);
   });
 
-  it('a transaction body that never settles is rolled back by the watchdog, and the others go on (8d round 1)', async () => {
+  it('a transaction body that never settles is rolled back by the watchdog, and the others go on', async () => {
     const e = openNative(':memory:', { txBodyMs: 200 });
     let resume!: () => void;
     let late: Promise<unknown> | undefined;
@@ -190,7 +190,7 @@ describe('native engine', () => {
     expect(await e.transaction!(async (t) => (await t.query('RETURN 1 AS x')).rows[0]?.x)).toBe(1);
   });
 
-  it('a commit that fails releases the gate; a waiting plain query and profile then run (8d round 1)', async () => {
+  it('a commit that fails releases the gate; a waiting plain query and profile then run', async () => {
     const e = await openFixture();
     const tx = e.transaction!(async (t) => {
       await t.query('CREATE (:Fail8d {n: 1})');
@@ -205,7 +205,7 @@ describe('native engine', () => {
     expect((await prof).rows[0]?.c).toBe(0);
   });
 
-  it('profile from another session waits for an open transaction too (8d round 1)', async () => {
+  it('profile from another session waits for an open transaction too', async () => {
     const e = await openFixture();
     const tx = e.transaction!(async (t) => {
       await t.query('CREATE (:Prof8d {n: 1})');

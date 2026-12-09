@@ -5,7 +5,7 @@ import { openNative } from '@ferrata/engine-native';
 import { openFixture } from './fixture/open';
 
 /**
- * Engine robustness from the small-tier eval (8c): queries that timed out or hit Relate's 256 MB value
+ * Engine robustness from the small-tier eval: queries that timed out or hit Relate's 256 MB value
  * limit on the full store, reproduced at fixture scale with a short statement timeout or a small
  * RELATE_EXPRESSION_MEMORY_LIMIT (read once per Database.open).
  */
@@ -54,7 +54,7 @@ function relateError(kind: 'timeout' | 'value'): Error {
   return e;
 }
 
-describe('a multi-hop frontier through a hub is built hop by hop (8c: 30692, 30891, 30921, 31390)', { timeout: 30_000 }, () => {
+describe('a multi-hop frontier through a hub is built hop by hop (eval questions 30692, 30891, 30921, 31390)', { timeout: 30_000 }, () => {
   /**
    * 3,000 entities on one hub intermediary, 1,500 of them SAM: e0{SAM} <- hub -> e2 has 4.5M paths but
    * 3,000 frontier nodes. SOLO's only edge leads back to its own SAM entity (the same edge twice: not a
@@ -112,7 +112,7 @@ describe('a multi-hop frontier through a hub is built hop by hop (8c: 30692, 308
     expect(a.result.rows).toEqual([{ e2_name: 'TWIN CO' }, { e2_name: 'TWIN CO' }]);
   });
 
-  it('a set-valued answer on that walk is read hop by hop; a path-counting one is refused, never thrown (8c: 31390)', async () => {
+  it('a set-valued answer on that walk is read hop by hop; a path-counting one is refused, never thrown (eval question 31390)', async () => {
     const cur = new Cursor(e, c);
     await cur.start('Entity');
     await cur.filter('jurisdiction', '=', 'SAM');
@@ -153,7 +153,7 @@ describe('a multi-hop frontier through a hub is built hop by hop (8c: 30692, 308
     expect(r.menu.at).toEqual({ v: 'a3', label: 'Address', size: 2, sizeCapped: true });
   });
 
-  it('on a hop-by-hop frontier a value the label lacks is refused before the candidate menu is built (8e round 1)', async () => {
+  it('on a hop-by-hop frontier a value the label lacks is refused before the candidate menu is built', async () => {
     const log = wrapped(e);
     const cur = new Cursor(log, c);
     await cur.start('Entity');
@@ -171,7 +171,7 @@ describe('a multi-hop frontier through a hub is built hop by hop (8c: 30692, 308
     expect((await cur.filter('name', '=', 'E2')).ok).toBe(true);
   });
 
-  it('a stage the engine cannot hold falls back to the single MATCH, as before (8c: 31405 third hop)', async () => {
+  it('a stage the engine cannot hold falls back to the single MATCH (eval question 31405, third hop)', async () => {
     // 300 SAM entities on one hub with 300 entities: 90,000 paths, 300 frontier nodes. Every hop-by-hop
     // statement is refused as if its grouping were over the value limit.
     const s = openNative(':memory:');
@@ -212,7 +212,7 @@ describe('a multi-hop frontier through a hub is built hop by hop (8c: 30692, 308
   });
 });
 
-describe('answers over the engine value limit are read in pages (8c: 21321, 21336)', { timeout: 30_000 }, () => {
+describe('answers over the engine value limit are read in pages (eval questions 21321, 21336)', { timeout: 30_000 }, () => {
   /** 1,200 entities with a ~400-byte note: a whole-node answer is ~0.5 MB, over a 200 KB value limit; names stay short. */
   let small: Engine;
   let normal: Engine;
@@ -235,7 +235,7 @@ describe('answers over the engine value limit are read in pages (8c: 21321, 2133
     await expect(small.query('MATCH (e0:Entity) RETURN e0')).rejects.toThrow(/single value/);
   });
 
-  it('a whole-node answer is read in node id order, complete, and marked as paged (8c fix round 1: keyset)', async () => {
+  it('a whole-node answer is read in node id order, complete, and marked as paged (keyset paging)', async () => {
     const log = wrapped(small);
     // A 100-node menu sample keeps the menu's own sort (whole sample nodes) under this tiny limit.
     const cur = new Cursor(log, c, { sampleAbove: 100 });
@@ -291,7 +291,7 @@ describe('answers over the engine value limit are read in pages (8c: 21321, 2133
     expect(a.refusal.message).toContain('it has 1,200 rows, more than the 500 read in pages');
   });
 
-  it('the shared executor pages a hand-written query the same way (T1/T2 candidates, 8c fix round 1)', async () => {
+  it('the shared executor pages a hand-written query the same way (T1/T2 candidates)', async () => {
     const r = await executeQuery(small, "MATCH (e:Entity) WHERE e.jurisdiction = 'BVI' RETURN e;", {});
     if (!r.ok) throw new Error(r.reason);
     expect(r.rows).toHaveLength(800);
@@ -302,7 +302,7 @@ describe('answers over the engine value limit are read in pages (8c: 21321, 2133
     expect(capped).toEqual({ ok: false, reason: 'the result has 1,200 rows, more than the 1,000 read in pages' });
   });
 
-  it('paging stops at its time limit with a refusal (8c fix round 1)', async () => {
+  it('paging stops at its time limit with a refusal', async () => {
     const slow: Engine = {
       ...small,
       profile: undefined,
@@ -319,7 +319,7 @@ describe('answers over the engine value limit are read in pages (8c: 21321, 2133
     expect(a.refusal.message).toMatch(/reading the result in pages ran past 0 s \(\d+ rows read\)/);
   });
 
-  it('pages that do not add up to the counted rows are refused, never thrown (8c fix round 1)', async () => {
+  it('pages that do not add up to the counted rows are refused, never thrown', async () => {
     let dropped = false;
     const lossy: Engine = {
       ...small,
@@ -340,7 +340,7 @@ describe('answers over the engine value limit are read in pages (8c: 21321, 2133
   });
 });
 
-describe('an ordered answer over the value limit sorts in a WITH (8c: 44585)', { timeout: 30_000 }, () => {
+describe('an ordered answer over the value limit sorts in a WITH (eval question 44585)', { timeout: 30_000 }, () => {
   /**
    * 60,000 officers on 2,000 entities, 29,003 distinct names; the three HUB names hold ~667 entities each.
    * Under a 24 MB value limit Relate refuses `RETURN name, count ORDER BY ... LIMIT 3` (the RETURN builds every
@@ -408,7 +408,7 @@ describe('splitFinalReturn reads only the final RETURN of a query', () => {
   });
 });
 
-describe('a statement the engine stops is a refusal, and the walk stays put (8c safety net)', () => {
+describe('a statement the engine stops is a refusal, and the walk stays put', () => {
   let fixture: Engine;
   let cat: Catalog;
   beforeAll(async () => {
@@ -432,7 +432,7 @@ describe('a statement the engine stops is a refusal, and the walk stays put (8c 
     expect(after.pattern).toEqual(before.pattern);
     expect(after.frontier).toBe(before.frontier);
     expect(after.steps.at(-1)).toMatchObject({ op: 'hop', ok: false, refusal: 'too_costly' });
-    // The step keeps the engine's code and message and the statement it stopped (8c fix round 1).
+    // The step keeps the engine's code and message and the statement it stopped.
     expect(after.steps.at(-1)!.engineError).toEqual({
       code: 'Neo.ClientError.Transaction.TransactionTimedOutClientConfiguration',
       message: 'query timed out after 60s',
@@ -456,7 +456,7 @@ describe('a statement the engine stops is a refusal, and the walk stays put (8c 
     expect(!v.ok && v.refusal.message).toContain("memory limit (256 MB)");
   });
 
-  it("the ledger keeps a too_costly step's engine error and a paged answer's pages (8c fix round 1)", async () => {
+  it("the ledger keeps a too_costly step's engine error and a paged answer's pages", async () => {
     const w = await openFixture();
     const e = wrapped(w, (q) => (q.includes('officer_of') ? relateError('value') : undefined));
     const cur = new Cursor(e, await buildCatalog(w));
@@ -479,10 +479,10 @@ describe('a statement the engine stops is a refusal, and the walk stays put (8c 
   });
 });
 
-describe('every key of the label is in the menu, a low-fill one too (8e)', () => {
+describe('every key of the label is in the menu, a low-fill one too', () => {
   /**
    * 300 entities with 14 well-filled keys (k01..k14, each with 3 values) and `jurisdiction`; `status` is on 30 of
-   * them only (fill 0.1): the 12-key cut used to hide it, so a walk could not know it existed.
+   * them only (fill 0.1): a menu cut to the best-filled keys would hide it, so a walk could not know it existed.
    */
   let e: Engine;
   let c: Catalog;
@@ -531,7 +531,7 @@ describe('every key of the label is in the menu, a low-fill one too (8e)', () =>
   });
 });
 
-describe('menus: fill, absent keys and the values note (8e round 1)', () => {
+describe('menus: fill, absent keys and the values note', () => {
   /** 300 entities: `rare` on 1, `former_name` '' on all but 3, `gone` only on PMA ones, `code` text everywhere. */
   let e: Engine;
   let c: Catalog;

@@ -2,7 +2,7 @@
 // Load order: nodes, relationships, then the fulltext index (the last statement).
 // Statements end with ';' at end of line.
 //
-// FACTS other tasks rely on (do not change without updating them):
+// FACTS the tests rely on (do not change without updating them):
 //  * Intermediary 'MOSSACK FONSECA & CO.' with countries:'Panama' (node_id 3001) has exactly 6
 //    intermediary_of edges to Entities:
 //      3 x (jurisdiction 'BVI', status 'Shelf company')   node_id 1001, 1002, 1003

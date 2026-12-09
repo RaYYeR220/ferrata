@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Full-store smoke check: opens the store ONCE, read-only, and times the cursor on the real graph.
 // Budgets: look() <= 1.5 s with a menu <= 6,000 chars; anything over 3 s is flagged.
-// Needs the packages built (`npm run build`) and a built store (scripts/build-store.mjs).
+// Needs the packages built (`npm run build`) and a built store (`npx ferrata build`).
 //
 //   node scripts/smoke-full.mjs [stores/offshoreleaks]
 process.env.RELATE_TELEMETRY = '0';
@@ -106,7 +106,7 @@ console.log(`open ${store} read-only: ${fmt(openMs)}, ${(process.memoryUsage().r
 const tc = performance.now();
 const catalog = await loadCatalog(engine);
 if (!catalog) {
-  console.error('smoke-full: no catalog in the store; run scripts/build-store.mjs first');
+  console.error('smoke-full: no catalog in the store; run `npx ferrata build` first');
   process.exit(1);
 }
 console.log(`loadCatalog: ${fmt(performance.now() - tc)}; ${catalog.labels.map((l) => `${l.name} ${l.count}`).join(', ')}`);
@@ -216,7 +216,7 @@ let bvi = null;
   must(r?.ok, `BVI filter refused: ${r?.refusal?.message}`);
   bvi = r?.ok ? r.menu.at.size : null;
   await step('look()           [Entity BVI]', () => c.look(), { look: true });
-  // A guessed value of a text key, listed without values on this 165k sampled frontier (8e round 1).
+  // A guessed value of a text key, listed without values on this 165k sampled frontier.
   await step("filter('ibcRUC','=','zz-guess')  [Entity BVI, refusal]", () => c.filter('ibcRUC', '=', 'zz-guess'), { budget: STEP_MS });
   const hop = await step("hop('officer_of','in','Officer')  [from Entity BVI]", () => c.hop('officer_of', 'in', 'Officer'));
   must(hop?.ok, `officer_of in from BVI refused: ${hop?.refusal?.message}`);
@@ -254,8 +254,8 @@ if (panama) {
   must(n === 612, `focus walk answered ${n}, expected 612`);
 }
 
-// ------------------------------------------------------------------ naive agent: only what the menus show (Task 8e)
-// A stock agent answered 1,372 instead of 612: the BVI frontier's menu listed 11 keys and never `status`.
+// ------------------------------------------------------------------ naive agent: only what the menus show
+// A stock agent reaches 612 only if the BVI frontier's menu lists `status` (without it, it answers 1,372).
 // The intermediary's name and country are given (as the question gives them); from the hop on, every key and
 // value comes off the menu itself, and a missing one fails the smoke. The values note's path (a guessed value
 // of a key listed without values is refused with the real ones) and a refusal on a key the frontier lacks
@@ -302,9 +302,9 @@ if (panama) {
   }
 }
 
-// ------------------------------------------------------------------ eval failures (Task 8c)
-// Steps of the small-tier eval walks that timed out or hit Relate's 256 MB value limit. Each must now
-// answer (no engine error, no too_costly refusal).
+// ------------------------------------------------------------------ eval walks at the engine's limits
+// Steps of small-tier eval walks that can time out or hit Relate's 256 MB value limit. Each must answer
+// (no engine error, no too_costly refusal).
 {
   const accepted = async (name, fn, opts) => {
     const r = await step(name, fn, opts);
@@ -314,23 +314,23 @@ if (panama) {
   // 30692 / 30941: SAM entities -> their addresses <- every entity there (a hub's paths multiply).
   {
     const c = new Cursor(engine, catalog);
-    await step("start('Entity')  [8c 30692]", () => c.start('Entity'));
+    await step("start('Entity')  [eval 30692]", () => c.start('Entity'));
     await accepted("filter('jurisdiction','=','SAM')", () => c.filter('jurisdiction', '=', 'SAM'));
     await accepted("hop('registered_address','out','Address')", () => c.hop('registered_address', 'out', 'Address'));
-    // Known slow: 2.7 s in 8c, 3.0-3.4 s since 8e listed every key; flagged only past 3.5 s.
+    // Known slow: 3.0-3.4 s with every key listed; flagged only past 3.5 s.
     const r = await accepted("hop('registered_address','in','Entity')  [hop by hop]", () => c.hop('registered_address', 'in', 'Entity'), { baseline: 3500 });
     if (r) console.log(`  ${r.menu.at.size}${r.menu.at.sizeCapped ? '+' : ''} entities`);
-    // Known over the 1.5 s look budget: 1.34-1.53 s in 8c, 1.6-2.0 s since 8e; flagged only past 2.1 s.
-    await accepted('look()           [8c 30692]', () => c.look(), { look: true, baseline: 2100 });
-    // A guessed value of a text key on this hop-by-hop frontier: refused after one label lookup (8e round 1).
-    await step("filter('ibcRUC','=','zz-guess')  [8c 30692, refusal]", () => c.filter('ibcRUC', '=', 'zz-guess'), { budget: STEP_MS });
+    // Known over the 1.5 s look budget (1.6-2.0 s measured); flagged only past 2.1 s.
+    await accepted('look()           [eval 30692]', () => c.look(), { look: true, baseline: 2100 });
+    // A guessed value of a text key on this hop-by-hop frontier: refused after one label lookup.
+    await step("filter('ibcRUC','=','zz-guess')  [eval 30692, refusal]", () => c.filter('ibcRUC', '=', 'zz-guess'), { budget: STEP_MS });
   }
   // 30891: SAM entities <- Mossack Fonseca intermediaries -> all their entities.
   {
     const c = new Cursor(engine, catalog);
-    await step("start('Entity')  [8c 30891]", () => c.start('Entity'));
+    await step("start('Entity')  [eval 30891]", () => c.start('Entity'));
     await accepted("filter('jurisdiction','=','SAM')", () => c.filter('jurisdiction', '=', 'SAM'));
-    // Known slow path, not one of the eval's failures (v1 6.2 s, 8c 5.8 s): the exact hop list expands every edge
+    // Known slow path, not one of the eval's failures (5.8-6.2 s measured): the exact hop list expands every edge
     // of the 1,469 intermediaries, hubs included.
     await accepted("hop('intermediary_of','in','Intermediary')", () => c.hop('intermediary_of', 'in', 'Intermediary'), { slowOk: true });
     await accepted("filter('name','CONTAINS','MOSSACK FONSECA')", () => c.filter('name', 'CONTAINS', 'MOSSACK FONSECA'));
@@ -339,7 +339,7 @@ if (panama) {
   // 31390: a DISTINCT answer on the last node of a walk whose paths multiply is read hop by hop.
   {
     const c = new Cursor(engine, catalog);
-    await step("start('Entity')  [8c 31390]", () => c.start('Entity'));
+    await step("start('Entity')  [eval 31390]", () => c.start('Entity'));
     await accepted("hop('intermediary_of','in','Intermediary')", () => c.hop('intermediary_of', 'in', 'Intermediary'));
     await accepted("filter('status','=','ACTIVE')", () => c.filter('status', '=', 'ACTIVE'));
     await accepted("hop('intermediary_of','out','Entity')", () => c.hop('intermediary_of', 'out', 'Entity'));
@@ -349,7 +349,7 @@ if (panama) {
   // 44585: top officers by entity count (an ordered aggregate over ~750k groups sorts in a WITH).
   {
     const c = new Cursor(engine, catalog);
-    await step("start('Officer')  [8c 44585]", () => c.start('Officer'));
+    await step("start('Officer')  [eval 44585]", () => c.start('Officer'));
     await accepted("hop('officer_of','out','Entity')", () => c.hop('officer_of', 'out', 'Entity'));
     const a = await accepted('answer(o0.name, count(e1)) top 3', () =>
       c.answer({ return: [{ v: 'o0', key: 'name' }, { v: 'e1', agg: 'count' }], orderBy: [{ item: 1, desc: true }], limit: 3 }),
@@ -362,7 +362,7 @@ if (panama) {
   // 21336: 175,888 whole Bahamas Leaks entities (over 256 MB in one value) come back in pages.
   {
     const c = new Cursor(engine, catalog);
-    await step("start('Entity')  [8c 21336]", () => c.start('Entity'));
+    await step("start('Entity')  [eval 21336]", () => c.start('Entity'));
     await accepted("filter('sourceID','=','Bahamas Leaks')", () => c.filter('sourceID', '=', 'Bahamas Leaks'));
     // Slow by design: ~176k whole nodes decode at ~0.3 ms each.
     const a = await accepted('answer(e0)  [whole nodes, paged]', () => c.answer({ return: [{ v: 'e0' }] }), { slowOk: true });
@@ -383,7 +383,7 @@ if (panama) {
   const a = await pick('WINTRIS INC.');
   await pick('MOSSACK FONSECA & CO. (B.V.I.) LTD.'); // namesakes; not connected to WINTRIS within 6 hops
   // THE BEARER 12021078 is 4 hops from WINTRIS; WINTRIS also has two parallel officer_of edges from one
-  // officer, which used to pad SHORTEST k with trails that revisit it.
+  // officer, which could pad SHORTEST k with trails that revisit it.
   const bearer = 12021078;
   if (a) {
     for (const to of [bearer, 11005663]) {
