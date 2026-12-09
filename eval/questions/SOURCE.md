@@ -121,6 +121,10 @@ none changes (all five are wrong either way).
   tool call every turn, and runs only the first call of a turn. Claude Code keeps the whole conversation, may make
   several calls in one turn (each counts toward the cap), and may stop with a text reply.
 - *Output budget.* 800 tokens per small-tier call; Claude Code's default (128,000) per strong-tier call.
+- *F's tool results.* The small tier's agent caps each tool result at 6,500 characters (`packages/agent/src/run.ts`,
+  lists shortened first). Ferrata's MCP server caps only `answer`, at 50 rows / 20,000 characters
+  (`apps/cli/src/mcp/session.ts`), and passes its other results on uncut (menus are fit by the cursor itself on
+  both tiers).
 - *T2's tools.* The small tier emulates Relate's two tools in process (`get_schema` from Ferrata's catalog,
   `read_cypher` capped at 50 rows / 8,000 characters). The strong tier calls Relate's own server: its `get_schema`
   lists every label in the store, Ferrata's catalog labels included (the model queried them in 21114 and 21321;

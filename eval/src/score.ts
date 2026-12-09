@@ -147,6 +147,11 @@ export function compactEntry(g: GoldEntry): GoldEntry {
   };
 }
 
+/** A gold-ok question whose answer cannot be checked: LIMIT without ORDER BY over a truncated unlimited pool. */
+export function isUnverifiable(gold: GoldEntry, goldCypher: string): boolean {
+  return gold.status === 'ok' && !!gold.rowsNoLimitTruncated && hasLimit(goldCypher) && !hasOrderBy(goldCypher);
+}
+
 /**
  * Execution-match scoring, with set semantics (ruling R1, eval/questions/SOURCE.md): duplicate rows are ignored on
  * both sides. `cand.rows` must already be normalized the same way as the gold
@@ -158,11 +163,6 @@ export function compactEntry(g: GoldEntry): GoldEntry {
  * LIMIT without ORDER BY: the candidate's distinct rows lie in the unlimited gold pool and are as many as the gold's
  * distinct rows. Questions whose unlimited pool was truncated are 'unverifiable' (neither correct nor wrong).
  */
-/** A gold-ok question whose answer cannot be checked: LIMIT without ORDER BY over a truncated unlimited pool. */
-export function isUnverifiable(gold: GoldEntry, goldCypher: string): boolean {
-  return gold.status === 'ok' && !!gold.rowsNoLimitTruncated && hasLimit(goldCypher) && !hasOrderBy(goldCypher);
-}
-
 export function score(
   gold: GoldEntry,
   cand: { columns: string[]; rows: unknown[][] } | null,
