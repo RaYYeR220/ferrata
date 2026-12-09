@@ -15,7 +15,7 @@ Live demo, no install: <!-- num:links.pagesApp.link -->[https://rayyer220.github
 | Ran but silently returned nothing | <!-- num:v1.F.empty -->0 / 95<!-- /num --> | <!-- num:v1.T1.empty -->9 / 95<!-- /num --> |
 | Correct | <!-- num:v1.F.correct -->18 / 95<!-- /num --> (<!-- num:v1.F.acc -->18.9%<!-- /num -->) | <!-- num:v1.T1.correct -->34 / 95<!-- /num --> (<!-- num:v1.T1.acc -->35.8%<!-- /num -->) |
 
-Walking scored <!-- num:v1.verdictShort -->lower than one-shot text2cypher<!-- /num --> on accuracy. The walks that produced no query stopped at the step cap (<!-- num:v1.F.stepCap -->21 / 95<!-- /num -->) or on an engine error: <!-- num:v1.F.engineErrors -->14 / 95 (9 timeouts, 5 value-size limits)<!-- /num -->. v2, the same run on the engine fixes: <!-- num:v2.F.acc -->18.9%<!-- /num -->. Strong tier: <!-- num:strong.state -->complete<!-- /num -->. Details in [Results](#results) and [Honest limits](#honest-limits).
+Walking scored <!-- num:v1.verdictShort -->lower than one-shot text2cypher<!-- /num --> on accuracy. The walks that produced no query stopped at the step cap (<!-- num:v1.F.stepCap -->21 / 95<!-- /num -->) or on an engine error: <!-- num:v1.F.engineErrors -->14 / 95 (9 timeouts, 5 value-size limits)<!-- /num -->. v2, the same run on the engine fixes: <!-- num:v2.F.acc -->18.9%<!-- /num -->. Strong tier: <!-- num:strong.state -->complete<!-- /num -->; headline v2 F <!-- num:strongV2.F.acc -->28.4%<!-- /num -->. Details in [Results](#results) and [Honest limits](#honest-limits).
 
 ## Use case
 
@@ -64,7 +64,7 @@ Why this data: the Panama Papers graph is the best-known investigative use of a 
 
 ### Why this mode
 
-- **The whole graph fits in git as is.** The full store is <!-- num:store.mb -->172.7 MB<!-- /num --> of Parquet in <!-- num:store.parts -->12<!-- /num --> parts, the largest <!-- num:store.maxPartMb -->30.3 MB<!-- /num -->. A single `.rl` file would put the whole graph in one file, past GitHub's 100 MB per-file limit; the directory layout keeps every file small, so a plain `git clone` brings the graph, with no LFS and no download step.
+- **The whole graph fits in git as is.** The full store is <!-- num:store.mb -->172.8 MB<!-- /num --> of Parquet in <!-- num:store.parts -->12<!-- /num --> parts, the largest <!-- num:store.maxPartMb -->30.3 MB<!-- /num -->. A single `.rl` file would put the whole graph in one file, past GitHub's 100 MB per-file limit; the directory layout keeps every file small, so a plain `git clone` brings the graph, with no LFS and no download step.
 - **Many readers beside one writer.** Ferrata opens the store read-only for everything except building it and recording walks. The one process that records (any Ferrata command run with `--record`, such as `ferrata mcp --record`) is the store's single writer, and read-only openers keep working next to it: the workbench, the eval, or `relate query --read-only=live`, which follows the writer's commits. A `.rl` file opens only while no writer holds it.
 - **A fresh clone opens.** The WAL segment and the lock files are part of the store and are committed with it, so the clone opens read-only without a rebuild, and read-only opens never write to it.
 
@@ -204,6 +204,8 @@ Everything is in this repository and on your disk. There is no database server a
 
 The ledger lives with the data. `--record` on `ferrata ui`, `ferrata mcp`, `ferrata ask` or `ferrata walk` writes walks into whichever store it opened; the workbench's Replays tab and `npx ferrata routes` read them back.
 
+The strong tier's walks were recorded through MCP, where a walk's `goal` is optional, so the ledger first held them with goal "(unspecified)"; their goals, question ids and routes' goal text and embeddings were backfilled from the question set by `scripts/ledger-backfill.mjs`.
+
 ## Results
 
 A pre-registered eval on Neo4j's own `text2cypher-2025v1` benchmark: the <!-- num:gold.questions -->115<!-- /num --> test questions written for this database (`neo4jlabs_demo_db_offshoreleaks`), each with Neo4j's gold Cypher. The rules were recorded before any test run: [eval/questions/SOURCE.md](eval/questions/SOURCE.md).
@@ -220,16 +222,19 @@ A pre-registered eval on Neo4j's own `text2cypher-2025v1` benchmark: the <!-- nu
 
 **Accuracy on the headline set** (correct of the questions in the set):
 
-| Method | <!-- num:v1.label -->Small · v1<!-- /num --> | <!-- num:v2.label -->Small · v2<!-- /num --> | <!-- num:strong.label -->Strong<!-- /num --> |
-|---|---|---|---|
-| T1 one-shot text2cypher | <!-- num:v1.T1.acc -->35.8%<!-- /num --> (<!-- num:v1.T1.correct -->34 / 95<!-- /num -->) | <!-- num:v2.T1.acc -->35.8%<!-- /num --> (<!-- num:v2.T1.correct -->34 / 95<!-- /num -->) | <!-- num:strong.T1.acc -->33.7%<!-- /num --> (<!-- num:strong.T1.correct -->32 / 95<!-- /num -->) |
-| T2 agentic text2cypher | <!-- num:v1.T2.acc -->34.7%<!-- /num --> (<!-- num:v1.T2.correct -->33 / 95<!-- /num -->) | <!-- num:v2.T2.acc -->34.7%<!-- /num --> (<!-- num:v2.T2.correct -->33 / 95<!-- /num -->) | <!-- num:strong.T2.acc -->34.7%<!-- /num --> (<!-- num:strong.T2.correct -->33 / 95<!-- /num -->) |
-| F Ferrata | <!-- num:v1.F.acc -->18.9%<!-- /num --> (<!-- num:v1.F.correct -->18 / 95<!-- /num -->) | <!-- num:v2.F.acc -->18.9%<!-- /num --> (<!-- num:v2.F.correct -->18 / 95<!-- /num -->) | <!-- num:strong.F.acc -->27.4%<!-- /num --> (<!-- num:strong.F.correct -->26 / 95<!-- /num -->) |
-| FR Ferrata + routes | — | <!-- num:v2.FR.acc -->21.1%<!-- /num --> (<!-- num:v2.FR.correct -->20 / 95<!-- /num -->) | — |
+**Strong-tier headline: v2** (MCP parity, the product as shipped): same model and caps as the first run, with the MCP server serving the tuned tool text and instructions; the first run used the MCP's own shorter tool text.
+
+| Method | <!-- num:v1.label -->Small · v1<!-- /num --> | <!-- num:v2.label -->Small · v2<!-- /num --> | <!-- num:strong.label -->Strong · first run<!-- /num --> | <!-- num:strongV2.label -->Strong · v2<!-- /num --> |
+|---|---|---|---|---|
+| T1 one-shot text2cypher | <!-- num:v1.T1.acc -->35.8%<!-- /num --> (<!-- num:v1.T1.correct -->34 / 95<!-- /num -->) | <!-- num:v2.T1.acc -->35.8%<!-- /num --> (<!-- num:v2.T1.correct -->34 / 95<!-- /num -->) | <!-- num:strong.T1.acc -->33.7%<!-- /num --> (<!-- num:strong.T1.correct -->32 / 95<!-- /num -->) | <!-- num:strongV2.T1.acc -->33.7%<!-- /num --> (<!-- num:strongV2.T1.correct -->32 / 95<!-- /num -->) |
+| T2 agentic text2cypher | <!-- num:v1.T2.acc -->34.7%<!-- /num --> (<!-- num:v1.T2.correct -->33 / 95<!-- /num -->) | <!-- num:v2.T2.acc -->34.7%<!-- /num --> (<!-- num:v2.T2.correct -->33 / 95<!-- /num -->) | <!-- num:strong.T2.acc -->34.7%<!-- /num --> (<!-- num:strong.T2.correct -->33 / 95<!-- /num -->) | <!-- num:strongV2.T2.acc -->34.7%<!-- /num --> (<!-- num:strongV2.T2.correct -->33 / 95<!-- /num -->) |
+| F Ferrata | <!-- num:v1.F.acc -->18.9%<!-- /num --> (<!-- num:v1.F.correct -->18 / 95<!-- /num -->) | <!-- num:v2.F.acc -->18.9%<!-- /num --> (<!-- num:v2.F.correct -->18 / 95<!-- /num -->) | <!-- num:strong.F.acc -->27.4%<!-- /num --> (<!-- num:strong.F.correct -->26 / 95<!-- /num -->) | <!-- num:strongV2.F.acc -->28.4%<!-- /num --> (<!-- num:strongV2.F.correct -->27 / 95<!-- /num -->) |
+| FR Ferrata + routes | — | <!-- num:v2.FR.acc -->21.1%<!-- /num --> (<!-- num:v2.FR.correct -->20 / 95<!-- /num -->) | — | — |
 
 - <!-- num:v1.label -->Small · v1<!-- /num -->: <!-- num:v1.note -->Prompt and tool descriptions frozen after train-only tuning (ruling R3), cursor core as of the freeze.<!-- /num --> <!-- num:v1.verdict -->The walk scored lower than one-shot text2cypher on this tier: 18.9% (18 of 95) vs 35.8% (34 of 95) correct. Agentic text2cypher: 34.7%.<!-- /num -->
 - <!-- num:v2.label -->Small · v2<!-- /num -->: <!-- num:v2.note -->Same frozen prompt, tools, model and scorer as v1; only cursor-engine fixes for the engine errors v1 exposed. T1 and T2 are the cached v1 candidates re-executed with the shared paging executor (scripts/rescore.mjs, no new LLM calls). FR is the first FR run and ran on this engine.<!-- /num --> <!-- num:v2.verdict -->The walk scored lower than one-shot text2cypher on this tier: 18.9% (18 of 95) vs 35.8% (34 of 95) correct. Agentic text2cypher: 34.7%.<!-- /num -->
-- <!-- num:strong.label -->Strong<!-- /num -->: <!-- num:strong.verdict -->The walk scored lower than one-shot text2cypher on this tier: 27.4% (26 of 95) vs 33.7% (32 of 95) correct. Agentic text2cypher: 34.7%.<!-- /num -->
+- <!-- num:strong.label -->Strong · first run<!-- /num -->: <!-- num:strong.verdict -->The walk scored lower than one-shot text2cypher on this tier: 27.4% (26 of 95) vs 33.7% (32 of 95) correct. Agentic text2cypher: 34.7%.<!-- /num -->
+- <!-- num:strongV2.label -->Strong · v2<!-- /num -->: <!-- num:strongV2.note -->Same model, caps and isolation as Strong; Ferrata's MCP server now carries the evaluated agent's own tool descriptions and serves its system prompt as the server instructions. The baselines do not use Ferrata's MCP server, so v2 compares against the same T1 and T2 runs.<!-- /num --> <!-- num:strongV2.verdict -->The walk scored lower than one-shot text2cypher on this tier: 28.4% (27 of 95) vs 33.7% (32 of 95) correct. Agentic text2cypher: 34.7%.<!-- /num -->
 
 **What each run produced**, every count over the same denominator (the questions in the set):
 
@@ -242,7 +247,8 @@ A pre-registered eval on Neo4j's own `text2cypher-2025v1` benchmark: the <!-- nu
 | v2 · FR | <!-- num:v2.FR.produced -->71 / 95<!-- /num --> | <!-- num:v2.FR.offSchema -->0 / 95<!-- /num --> | <!-- num:v2.FR.invalid -->0 / 95<!-- /num --> | <!-- num:v2.FR.empty -->0 / 95<!-- /num --> | <!-- num:v2.FR.calls -->9.1<!-- /num --> | <!-- num:v2.FR.tokensIn -->27,169<!-- /num --> | <!-- num:v2.FR.usd -->$0.115<!-- /num --> |
 | strong · T1 | <!-- num:strong.T1.produced -->95 / 95<!-- /num --> | <!-- num:strong.T1.offSchema -->0 / 95<!-- /num --> | <!-- num:strong.T1.invalid -->3 / 95<!-- /num --> | <!-- num:strong.T1.empty -->1 / 95<!-- /num --> | <!-- num:strong.T1.calls -->1.0<!-- /num --> | <!-- num:strong.T1.tokensIn -->4,555<!-- /num --> | <!-- num:strong.T1.usd -->$0 (subscription)<!-- /num --> |
 | strong · T2 | <!-- num:strong.T2.produced -->95 / 95<!-- /num --> | <!-- num:strong.T2.offSchema -->1 / 95<!-- /num --> | <!-- num:strong.T2.invalid -->1 / 95<!-- /num --> | <!-- num:strong.T2.empty -->1 / 95<!-- /num --> | <!-- num:strong.T2.calls -->2.6<!-- /num --> | <!-- num:strong.T2.tokensIn -->8,782<!-- /num --> | <!-- num:strong.T2.usd -->$0 (subscription)<!-- /num --> |
-| strong · F | <!-- num:strong.F.produced -->94 / 95<!-- /num --> | <!-- num:strong.F.offSchema -->0 / 95<!-- /num --> | <!-- num:strong.F.invalid -->0 / 95<!-- /num --> | <!-- num:strong.F.empty -->0 / 95<!-- /num --> | <!-- num:strong.F.calls -->5.9<!-- /num --> | <!-- num:strong.F.tokensIn -->56,168<!-- /num --> | <!-- num:strong.F.usd -->$0 (subscription)<!-- /num --> |
+| strong · F (first run) | <!-- num:strong.F.produced -->94 / 95<!-- /num --> | <!-- num:strong.F.offSchema -->0 / 95<!-- /num --> | <!-- num:strong.F.invalid -->0 / 95<!-- /num --> | <!-- num:strong.F.empty -->0 / 95<!-- /num --> | <!-- num:strong.F.calls -->5.9<!-- /num --> | <!-- num:strong.F.tokensIn -->56,168<!-- /num --> | <!-- num:strong.F.usd -->$0 (subscription)<!-- /num --> |
+| strong · F v2 (headline) | <!-- num:strongV2.F.produced -->90 / 95<!-- /num --> | <!-- num:strongV2.F.offSchema -->0 / 95<!-- /num --> | <!-- num:strongV2.F.invalid -->0 / 95<!-- /num --> | <!-- num:strongV2.F.empty -->0 / 95<!-- /num --> | <!-- num:strongV2.F.calls -->6.2<!-- /num --> | <!-- num:strongV2.F.tokensIn -->53,959<!-- /num --> | <!-- num:strongV2.F.usd -->$0 (subscription)<!-- /num --> |
 
 How Ferrata's small-tier walks ended: v1, <!-- num:v1.F.outcomes -->60 of 95 produced a query (18 correct); 21 hit the step cap; 14 stopped on an engine error (9 timeouts, 5 value-size limits).<!-- /num --> v2, <!-- num:v2.F.outcomes -->68 of 95 produced a query (18 correct); 27 hit the step cap; 0 stopped on an engine error.<!-- /num -->
 

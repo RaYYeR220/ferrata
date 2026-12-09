@@ -55,7 +55,7 @@
     "runs": { "T1": "small-T1.v2", "T2": "small-T2.v2", "F": "small-F.v2", "FR": "small-FR" }
    },
    "strong": {
-    "label": "Strong",
+    "label": "Strong · first run",
     "summary": "eval/results/summary.json",
     "runs": { "T1": "strong-T1", "T2": "strong-T2", "F": "strong-F" }
    },
