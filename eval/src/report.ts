@@ -94,9 +94,9 @@ function latest(cands: Candidate[]): Candidate[] {
   return [...m.values()];
 }
 
-// `.v2` marks a run on the engine-fix cursor (`small-F.v2.jsonl`); `.r2`/`.r3` are its unrecorded repeats.
-const RUN_FILE = /^(small|strong)-(T1|T2|F|FR)(\.v2)?(-train)?\.jsonl$/;
-const REPEAT_FILE = /^(small|strong)-(T1|T2|F|FR)(\.v2)?(-repeat|\.r\d+)\.jsonl$/;
+// `.vN` marks a later run on a fixed cursor (`small-F.v2.jsonl`, `strong-F.v3.jsonl`); `.r2`/`.r3` are its unrecorded repeats.
+const RUN_FILE = /^(small|strong)-(T1|T2|F|FR)(\.v\d+)?(-train)?\.jsonl$/;
+const REPEAT_FILE = /^(small|strong)-(T1|T2|F|FR)(\.v\d+)?(-repeat|\.r\d+)\.jsonl$/;
 
 export const DEFINITIONS = {
   sets:

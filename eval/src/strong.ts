@@ -806,7 +806,7 @@ export async function runStrong(o: StrongOptions): Promise<StrongRun> {
 // ---------------------------------------------------------------- the arms' servers
 
 /** Free RAM needed before a process opens the full store (~7-8 GB). */
-export const MIN_FREE_RAM = 9e9;
+export const MIN_FREE_RAM = Number(process.env.FERRATA_MIN_FREE_RAM_GB ?? 9) * 1e9;
 /** Where the servers themselves listen; Claude Code reaches them through the gateway on the eval/mcp/*.json port. */
 export const UPSTREAM_PORT = { T2: 17477, F: 17478 } as const;
 

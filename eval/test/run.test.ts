@@ -285,6 +285,7 @@ describe('writeSummary', () => {
     ];
     writeFileSync(join(res, 'small-T1.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
     writeFileSync(join(res, 'small-T1.v2.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
+    writeFileSync(join(res, 'small-T1.v3.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
     writeFileSync(join(res, 'small-T1.v2.r2.jsonl'), [rows[0]!].map((r) => JSON.stringify(r)).join('\n') + '\n');
     writeFileSync(join(res, 'small-T1-repeat.jsonl'), [rows[0]!, { ...rows[1]!, correct: false, reason: 'mismatch' }].map((r) => JSON.stringify(r)).join('\n') + '\n');
     await writeSummary(res);
@@ -303,6 +304,7 @@ describe('writeSummary', () => {
     // a `.v2` run is its own entry, and its `.r2` repeat is compared with it
     expect(s.results['small-T1.v2'].headline.correct).toBe(2);
     expect(s.variance['small-T1.v2.r2'].agreement).toBe(1);
+    expect(s.results['small-T1.v3'].headline.correct).toBe(2);
   });
 
   it('is byte-identical when regenerated from the same results, dated by the newest result line', async () => {
