@@ -184,6 +184,13 @@ export async function recordWalk(
           steps: json(w.steps.filter((s) => s.ok).map((s) => ({ op: s.op, args: s.args }))), winInc: win ? 1 : 0,
         },
       );
+      if (win) {
+        // A route's first win names it: recall matches routes by goal, so a won route carries the goal it won on,
+        // not the goal of whichever walk created it.
+        await tx.query('MATCH (r:Route {signature: $sig}) WHERE r.wins = 1 SET r.goal = $goal, r.goalEmbedding = vector($emb, 384, FLOAT32)', {
+          sig: signature, goal: w.goal, emb: Array.from(embedding),
+        });
+      }
     }
     return { walkId, routeId };
   });

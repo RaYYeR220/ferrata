@@ -7,7 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Cursor, ensureLedgerSchema, loadCatalog, recordWalk, type Engine, type WalkRecord } from '@ferrata/core';
 import { openNative } from '@ferrata/engine-native';
 import { openFixture } from '../../../packages/core/test/fixture/open';
-import { backfillGoals } from '../src/commands/backfill';
+import { backfillGoals, relabelWonRoutes } from '../src/commands/backfill';
 import { attribution, exportSeed, pickWalks, SEED_EPOCH, SeedCapError, SeedStoryError, selectSlice, STORY_WALK_ID, storyWalk, type StoryPins } from '../src/commands/seed';
 
 const REPO = fileURLToPath(new URL('../../../', import.meta.url));
@@ -326,6 +326,37 @@ describe('ledger backfill', () => {
     expect(await backfillGoals(e, questions, { embedText })).toEqual({ walks: 0, routes: 0, missingQuestions: [] });
     await recordWalk(e, w('eval-strong-F.q77', '(unspecified)'));
     expect((await backfillGoals(e, questions, { embedText })).missingQuestions).toEqual(['q77']);
+    await e.close();
+  });
+
+  it('never gives a won route a test question; won routes take their first winning walk goal', async () => {
+    const e = await openFixture();
+    await ensureLedgerSchema(e);
+    const emb = new Float32Array(384).map((_, i) => (i % 3) / 3);
+    // Two route shapes: an Intermediary anchor (3001) and an Entity anchor (1001).
+    const pattern = (nodeId: number) => ({ anchor: { v: 'i0', label: nodeId === 3001 ? 'Intermediary' : 'Entity', filters: [], nodeId }, hops: [] });
+    const w = (runId: string, goal: string, nodeId: number): WalkRecord => ({
+      goal, method: 'ferrata', runId, outcome: 'answered', ms: 1, steps: [], pattern: pattern(nodeId),
+    });
+    // Route A: created by a goal-less strong test walk, then won by a train walk (confirmed afterwards, so it keeps
+    // the placeholder until relabelled). Route B: created by a small test walk with the test text, won by train.
+    const a = await recordWalk(e, w('eval-strong-F-v2.q1', '(unspecified)', 3001), emb);
+    const won = await recordWalk(e, w('eval-small-FR-v2-train.t1', 'train question 1', 3001), emb);
+    await e.query('MATCH (w:Walk {id: $id}) SET w.confirmed = true WITH w MATCH (w)-[:FOLLOWED]->(r:Route) SET r.wins = r.wins + 1', { id: won.walkId });
+    const b = await recordWalk(e, w('eval-small-F.q2', 'question 2', 1001), emb);
+    await e.query('MATCH (r:Route {id: $id}) SET r.wins = 1', { id: b.routeId });
+    await recordWalk(e, w('eval-small-FR-v2-train.t2', 'train question 2', 1001), emb);
+    await e.query("MATCH (w:Walk {runId: 'eval-small-FR-v2-train.t2'}) SET w.confirmed = true");
+    const questions = [1, 2].map((n) => ({ id: `q${n}`, question: `question ${n}` }));
+    const embedText = async (s: string) => new Float32Array(384).map((_, i) => (i + s.length) / 1000);
+    const goals = async () => (await e.query('MATCH (r:Route) RETURN r.id AS id, r.goal AS g ORDER BY id')).rows;
+    // The walk gets its question; the won route does not.
+    expect(await backfillGoals(e, questions, { embedText })).toEqual({ walks: 1, routes: 0, missingQuestions: [] });
+    expect(await goals()).toEqual([a.routeId, b.routeId].sort().map((id) => ({ id, g: id === a.routeId ? '(unspecified)' : 'question 2' })));
+    expect(await relabelWonRoutes(e, { dryRun: true, embedText })).toEqual({ routes: [a.routeId, b.routeId].sort() });
+    expect(await relabelWonRoutes(e, { embedText })).toEqual({ routes: [a.routeId, b.routeId].sort() });
+    expect(await goals()).toEqual([a.routeId, b.routeId].sort().map((id) => ({ id, g: id === a.routeId ? 'train question 1' : 'train question 2' })));
+    expect(await relabelWonRoutes(e, { embedText })).toEqual({ routes: [] });
     await e.close();
   });
 });

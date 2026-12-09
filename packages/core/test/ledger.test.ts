@@ -127,6 +127,23 @@ describe('ledger', () => {
     expect([Number(row.u), Number(row.w)]).toEqual([2, 2]);
   }, 60000);
 
+  it("a route's first win gives it the winning walk's goal; later wins keep it", async () => {
+    const e = await openFixture();
+    try {
+      await ensureLedgerSchema(e);
+      const goalOf = async () => (await e.query('MATCH (r:Route) RETURN r.goal AS g')).rows.map((r) => r.g);
+      await recordWalk(e, walk({ goal: 'the creating walk' }), await embed('the creating walk'));
+      await recordWalk(e, walk({ goal: 'the winning walk', win: true }), await embed('the winning walk'));
+      expect(await goalOf()).toEqual(['the winning walk']);
+      const [hit] = await recallRoutes(e, await embed('the winning walk'), 1, 1);
+      expect(hit!.score).toBeGreaterThan(0.99);
+      await recordWalk(e, walk({ goal: 'a second win', win: true }), await embed('a second win'));
+      expect(await goalOf()).toEqual(['the winning walk']);
+    } finally {
+      await e.close();
+    }
+  }, 60000);
+
   it('resolves SAW and answers on data labels only, never catalog or ledger labels', async () => {
     await writeCatalog(engine, await buildCatalog(engine));
     const log: string[] = [];
