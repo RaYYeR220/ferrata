@@ -56,6 +56,16 @@ describe('landing data', () => {
   });
 });
 
+describe('landing slice counts', () => {
+  it('match the slice store the walk was run on (stores/offshoreleaks-slice/slice.json)', () => {
+    const j = JSON.parse(readFileSync(new URL('../../../stores/offshoreleaks-slice/slice.json', import.meta.url), 'utf8')) as {
+      rels: number;
+      slice: { counts: { total: number } };
+    };
+    expect(data.slice).toEqual({ nodes: j.slice.counts.total, rels: j.rels });
+  });
+});
+
 describe('landing eval slot', () => {
   it('links to the workbench Eval tab and carries no numbers', () => {
     expect(APP_EVAL).toBe('app/#eval');

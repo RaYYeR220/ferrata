@@ -180,8 +180,8 @@
   "question": "Who holds the shares in Mossack Fonseca’s BVI shelf companies?"
  },
  "slice": {
-  "nodes": 111037,
-  "rels": 94546
+  "nodes": 111069,
+  "rels": 94730
  },
  "walk": {
   "question": "Who holds the shares in Mossack Fonseca’s BVI shelf companies?",
@@ -451,7 +451,7 @@
   ],
   "profile": {
    "dbHits": 5661,
-   "ms": 64.4,
+   "ms": 5.3,
    "runs": 7,
    "engine": "Relate 1.5.0 native, read-only",
    "store": "offshoreleaks-slice"
@@ -505,7 +505,7 @@
     },
     "profile": {
      "dbHits": 4923,
-     "ms": 19.1
+     "ms": 3.1
     }
    },
    {
@@ -556,7 +556,7 @@
     },
     "profile": {
      "dbHits": 4923,
-     "ms": 46.4
+     "ms": 2.9
     }
    },
    {
@@ -607,7 +607,7 @@
     },
     "profile": {
      "dbHits": 4923,
-     "ms": 47.2
+     "ms": 2.6
     }
    },
    {
@@ -658,7 +658,7 @@
     },
     "profile": {
      "dbHits": 4923,
-     "ms": 49
+     "ms": 2.8
     }
    },
    {
@@ -709,7 +709,7 @@
     },
     "profile": {
      "dbHits": 4923,
-     "ms": 84.4
+     "ms": 2.8
     }
    },
    {
@@ -760,7 +760,7 @@
     },
     "profile": {
      "dbHits": 4923,
-     "ms": 150.6
+     "ms": 2.8
     }
    },
    {
@@ -811,7 +811,7 @@
     },
     "profile": {
      "dbHits": 4923,
-     "ms": 89.3
+     "ms": 2.7
     }
    },
    {
@@ -862,7 +862,7 @@
     },
     "profile": {
      "dbHits": 4923,
-     "ms": 84.6
+     "ms": 2.9
     }
    },
    {
@@ -913,7 +913,7 @@
     },
     "profile": {
      "dbHits": 4923,
-     "ms": 110.9
+     "ms": 2.9
     }
    },
    {
@@ -964,7 +964,7 @@
     },
     "profile": {
      "dbHits": 4923,
-     "ms": 202.1
+     "ms": 3.2
     }
    },
    {
@@ -1015,7 +1015,7 @@
     },
     "profile": {
      "dbHits": 4923,
-     "ms": 121.4
+     "ms": 3.4
     }
    },
    {
@@ -1066,7 +1066,7 @@
     },
     "profile": {
      "dbHits": 4923,
-     "ms": 82.2
+     "ms": 2.9
     }
    },
    {
@@ -1117,7 +1117,7 @@
     },
     "profile": {
      "dbHits": 4923,
-     "ms": 102.7
+     "ms": 2.9
     }
    },
    {
@@ -1168,7 +1168,7 @@
     },
     "profile": {
      "dbHits": 4923,
-     "ms": 145.4
+     "ms": 2.9
     }
    }
   ]
