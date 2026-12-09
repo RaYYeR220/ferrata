@@ -93,6 +93,36 @@ describe('ferrata cli', () => {
     expect(r.err).toContain('FERRATA_API_KEY');
   });
 
+  it('a numeric option that is not a number exits 2, naming the option', async () => {
+    const cases: [string[], string][] = [
+      [['ask', 'hi', '--budget', 'abc'], '--budget must be a number > 0 (USD), got "abc"'],
+      [['ask', 'hi', '--max-steps', '0'], '--max-steps must be a whole number >= 1, got "0"'],
+      [['ask', 'hi', '--max-steps', '2.5'], '--max-steps must be a whole number >= 1'],
+      [['routes', '--top', 'x'], '--top must be a whole number >= 1, got "x"'],
+    ];
+    for (const [args, msg] of cases) {
+      const r = await ferrata(args);
+      expect(r.code, args.join(' ')).toBe(2);
+      expect(r.err, args.join(' ')).toContain(msg);
+    }
+  });
+
+  it('eval usage errors exit 2 before anything is spent; committed evidence needs --force or --out', async () => {
+    const cases: [string[], string][] = [
+      [['eval', 'run', '--tier', 'small', '--method', 'XX'], '--method is one of T1, T2, F, FR'],
+      [['eval', 'run', '--tier', 'small', '--method', 'F', '--limit', 'abc'], '--limit is a whole number >= 1'],
+      [['eval', 'run', '--tier', 'strong', '--method', 'T1', '--run-tag', 'v9'], '--run-tag applies to F'],
+      [['eval', 'pilot'], 'committed pilot evidence'],
+      [['eval', 'tune', '--iter', '1'], 'committed tuning evidence'],
+      [['eval', 'fetch-gold', '--split', 'test'], 'committed gold'],
+    ];
+    for (const [args, msg] of cases) {
+      const r = await ferrata(args);
+      expect(r.code, args.join(' ')).toBe(2);
+      expect(r.err, args.join(' ')).toContain(msg);
+    }
+  }, 120_000);
+
   it('eval with an unknown subcommand exits 2', async () => {
     const r = await ferrata(['eval', 'nonsense']);
     expect(r.code).toBe(2);

@@ -168,6 +168,11 @@ export async function runEval(o: RunOptions): Promise<Candidate[]> {
 
   mkdirSync(dirname(o.out), { recursive: true });
   const prior = o.resume ? readCandidates(o.out) : [];
+  // Resuming adds to a run of this method and model only; another run's lines would be taken as done.
+  const other = prior.find((c) => c.method !== o.method || (c.model !== undefined && c.model !== o.llm.model));
+  if (other) {
+    throw new Error(`${o.out} holds ${other.method} ${other.model} lines; this run is ${o.method} ${o.llm.model}: pass --fresh to start it over, or --out for another file`);
+  }
   const kept = prior.filter((c) => c.error !== 'budget');
   if (!o.resume || kept.length !== prior.length) writeFileSync(o.out, kept.map((c) => JSON.stringify(c) + '\n').join(''));
   const done = new Map(kept.map((c) => [c.qid, c]));
@@ -279,7 +284,8 @@ export function runOutputs(method: Method, repeat: boolean, out?: string, tag?: 
     return { test, train: test.replace(/(\.jsonl)?$/i, '-train.jsonl') };
   }
   if (tag) {
-    const base = `small-${method}${repeat ? '-repeat' : ''}.${tag}`;
+    // A tagged repeat is `small-<method>.<tag>-repeat.jsonl`, the name the report pairs with `small-<method>.<tag>`.
+    const base = `small-${method}.${tag}${repeat ? '-repeat' : ''}`;
     return { test: join(resultsDir(), `${base}.jsonl`), train: join(resultsDir(), `small-${method}.${tag}-train.jsonl`) };
   }
   return {
@@ -289,12 +295,16 @@ export function runOutputs(method: Method, repeat: boolean, out?: string, tag?: 
 }
 
 /** Refuses to write a result file that scripts/facts.json pins (a pinned run is evidence; re-run into another file). */
-export function assertNotPinned(files: string[], factsFile = join(evalRoot, '..', 'scripts', 'facts.json')): void {
+export function assertNotPinned(
+  files: string[],
+  factsFile = join(evalRoot, '..', 'scripts', 'facts.json'),
+  hint = 'pass --out (or a new --run-tag) to write another file',
+): void {
   if (!existsSync(factsFile)) return;
   const pins = Object.keys((JSON.parse(readFileSync(factsFile, 'utf8')) as { eval?: { pins?: Record<string, string> } }).eval?.pins ?? {});
   const pinned = new Set(pins.map((p) => resolve(dirname(factsFile), '..', p).toLowerCase()));
   for (const f of files) {
-    if (pinned.has(resolve(f).toLowerCase())) throw new Error(`${f} is pinned in scripts/facts.json: pass --out (or a new --run-tag) to write another file`);
+    if (pinned.has(resolve(f).toLowerCase())) throw new Error(`${f} is pinned in scripts/facts.json: ${hint}`);
   }
 }
 export const budgetPath = (): string => join(evalRoot, '.cache', 'budget.json');

@@ -74,6 +74,8 @@ read). Nothing was tuned for it: the prompts, caps, scorer and grounding check a
 the R3 freeze (79b163a). The harness around them is not the small tier's, though: see "What differs from the small
 tier" below. `eval/src/strong.ts` holds the runner; `npx tsx --tsconfig eval/tsconfig.json eval/src/cli.ts run --tier
 strong --method T1|T2|F` runs it. The T1, T2 and first F runs used Claude Code 2.1.339 (F v2: see its amendment).
+The runner starts `claude` without a shell, so on Windows an npm-installed Claude Code (a `claude.cmd` shim) is not
+found: pass `--claude <path>` with a native executable (the native installer's `claude.exe`).
 
 **Same prompts.** T1: no system prompt, the T1 prompt (`eval/prompts/t1.txt` with the question) as the user message.
 T2: `T2_SYSTEM` as the system prompt, the question as the user message. F (first run): the agent's `SYSTEM_PROMPT`

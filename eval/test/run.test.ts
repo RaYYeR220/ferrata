@@ -155,6 +155,17 @@ describe('runEval', () => {
     expect(c!.trace).toEqual(writes.map((statement) => ({ tool: 'read_cypher', statement, ok: false, error: READ_ONLY_REJECTION })));
   });
 
+  it('resume refuses a results file of another method or model', async () => {
+    const out = join(dir, 'resume-other.jsonl');
+    const { llm } = fake(() => ({ text: 'done' }));
+    await runEval(base({ method: 'T2', llm, out, questions: [Q[1]!] }));
+    await expect(runEval(base({ method: 'T1', llm, out, questions: [Q[1]!] }))).rejects.toThrow(/holds T2 llama-3.2-3b lines; this run is T1 llama-3.2-3b/);
+    const other = fake(() => ({ text: 'done' }), undefined, 'qwen-4-35b-a3b');
+    await expect(runEval(base({ method: 'T2', llm: other.llm, out, questions: [Q[1]!] }))).rejects.toThrow(/--fresh/);
+    // the same method and model resumes
+    expect(await runEval(base({ method: 'T2', llm, out, questions: [Q[1]!] }))).toHaveLength(1);
+  });
+
   it('T2 stops after 6 tool calls', async () => {
     const { llm, seen } = fake(() => ({ call: ['read_cypher', { statement: 'MATCH (i:Intermediary) RETURN count(i) AS n' }] }));
     const [c] = await runEval(base({ method: 'T2', llm, out: join(dir, 't2cap.jsonl'), questions: [Q[1]!] }));
@@ -303,6 +314,8 @@ describe('writeSummary', () => {
     writeFileSync(join(res, 'small-T1.v3.jsonl'), rows.map((r) => JSON.stringify(r)).join('\n') + '\n');
     writeFileSync(join(res, 'small-T1.v2.r2.jsonl'), [rows[0]!].map((r) => JSON.stringify(r)).join('\n') + '\n');
     writeFileSync(join(res, 'small-T1-repeat.jsonl'), [rows[0]!, { ...rows[1]!, correct: false, reason: 'mismatch' }].map((r) => JSON.stringify(r)).join('\n') + '\n');
+    // the file a tagged repeat run writes (runOutputs) is the one the report pairs with the tagged run
+    writeFileSync(runOutputs('T1', true, undefined, 'v3').test.replace(resultsDir(), res), [rows[0]!].map((r) => JSON.stringify(r)).join('\n') + '\n');
     await writeSummary(res);
     expect(existsSync(join(res, 'summary.json'))).toBe(true);
     const s = JSON.parse(readFileSync(join(res, 'summary.json'), 'utf8'));
@@ -320,6 +333,7 @@ describe('writeSummary', () => {
     expect(s.results['small-T1.v2'].headline.correct).toBe(2);
     expect(s.variance['small-T1.v2.r2'].agreement).toBe(1);
     expect(s.results['small-T1.v3'].headline.correct).toBe(2);
+    expect(s.variance['small-T1.v3']).toMatchObject({ common: 1, agreement: 1 });
   });
 
   it('is byte-identical when regenerated from the same results, dated by the newest result line', async () => {
@@ -372,6 +386,8 @@ describe('run tags and pinned files', () => {
     const pinned = join(dir, 'eval', 'results', 'small-F.v2.jsonl');
     expect(() => assertNotPinned([pinned], facts)).toThrow(/pinned/);
     expect(() => assertNotPinned([join(dir, 'eval', 'results', 'small-F.v2.r2.jsonl')], facts)).not.toThrow();
+    // the strong tier's output ignores --run-tag, so its hint names --out only
+    expect(() => assertNotPinned([pinned], facts, 'pass --out <file> to write another file')).toThrow(/pinned in scripts\/facts.json: pass --out <file> to write another file$/);
   });
 });
 
