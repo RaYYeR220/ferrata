@@ -74,10 +74,10 @@ const parse = (v: unknown) => {
  * ("-v2"), the results by their file (`small-F.v2`, and `small-FR` for the first FR run, which ran on the v2 engine).
  */
 export function evalRunOf(runId: string | null | undefined): { run: string; qid: string | null } | null {
-  const m = /^eval-(small|strong)-(T1|T2|F|FR)(-v2)?(?:-train)?(?:\.(.+))?$/.exec(runId ?? '');
+  const m = /^eval-(small|strong)-(T1|T2|F|FR)(-v\d+)?(?:-train)?(?:\.(.+))?$/.exec(runId ?? '');
   if (!m || /-train/.test(runId!.split('.')[0]!)) return null;
   const [, tier, method, v2, qid] = m;
-  const run = method === 'FR' ? `${tier}-FR` : `${tier}-${method}${v2 ? '.v2' : ''}`;
+  const run = method === 'FR' ? `${tier}-FR` : `${tier}-${method}${v2 ? `.${v2.slice(1)}` : ''}`;
   return { run, qid: qid ?? null };
 }
 

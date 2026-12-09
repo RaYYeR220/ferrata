@@ -86,7 +86,7 @@ export function Scoreboard({ data, error, onOpenWalk }: { data: ResultsIndex | n
   const [hops, setHops] = useState<number | 'all'>('all');
   const [set, setSet] = useState<'all' | 'headline'>('all');
   const cols = useMemo(() => columnsOf(data), [data]);
-  const [colKey, setColKey] = useState<string>('v1');
+  const [colKey, setColKey] = useState<string>('');
   const [open, setOpen] = useState<string | null>(null);
 
   if (error)

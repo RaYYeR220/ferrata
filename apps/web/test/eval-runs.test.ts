@@ -9,6 +9,8 @@ describe('eval runs in the workbench', () => {
     expect(evalRunOf('eval-small-F')).toEqual({ run: 'small-F', qid: null });
     expect(evalRunOf('eval-small-F-v2')).toEqual({ run: 'small-F.v2', qid: null });
     // The first FR run ran on the v2 engine and is results/small-FR; the train pass has no Eval-tab view.
+    expect(evalRunOf('eval-small-F-v3')).toEqual({ run: 'small-F.v3', qid: null });
+    expect(evalRunOf('eval-strong-F-v3.instance_id_1')).toEqual({ run: 'strong-F.v3', qid: 'instance_id_1' });
     expect(evalRunOf('eval-small-FR-v2')).toEqual({ run: 'small-FR', qid: null });
     expect(evalRunOf('eval-small-FR-v2-train')).toBeNull();
     expect(evalRunOf('eval-small-FR-v2-train.instance_id_1')).toBeNull();

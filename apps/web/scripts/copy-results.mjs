@@ -10,9 +10,9 @@ import { fileURLToPath } from 'node:url';
 const root = fileURLToPath(new URL('../../../', import.meta.url));
 const evalDir = join(root, 'eval');
 const out = fileURLToPath(new URL('../public/results/', import.meta.url));
-// The test-split runs: small and strong, first run and `.v2`. small-FR-train answers the train sample, which the
+// The test-split runs: small and strong, first run and every `.vN`. small-FR-train answers the train sample, which the
 // Eval tab has no view of, so it is skipped on purpose.
-const RUN_FILE = /^(small|strong)-(T1|T2|F|FR)(?:\.v2)?\.jsonl$/;
+const RUN_FILE = /^(small|strong)-(T1|T2|F|FR)(?:\.v\d+)?\.jsonl$/;
 
 const readJson = (p, fallback) => {
   try {
