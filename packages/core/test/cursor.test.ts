@@ -603,7 +603,8 @@ describe('large frontiers', () => {
     expect(m.at).toEqual({ v: 'e0', label: 'Entity', size: 5 });
     expect(m.sampled).toEqual({ of: 5, used: 4 });
     expect(m.props.length).toBeGreaterThan(0);
-    expect(m.props.every((p) => p.approx === true)).toBe(true);
+    // A sampled menu says so once (m.sampled), not on every key (8e round 1).
+    expect(m.props.every((p) => p.approx === undefined)).toBe(true);
     expect(m.hops.length).toBeGreaterThan(0);
     expect(m.hops.every((h) => h.approx === true)).toBe(true);
     e.log.length = 0;

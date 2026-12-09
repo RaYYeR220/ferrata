@@ -805,13 +805,22 @@ export class Cursor {
     }
 
     const filter: Filter = nullOp ? { key, op: op as Op } : { key, op: op as Op, value: op === 'IN' ? vals : vals[0]! };
+    // A key no node of this frontier holds (the menu's `absent`, read off every node): a non-empty value can
+    // match nothing. Refused at once, with the keys the frontier does hold.
+    const menu = this.cur.menu;
+    const matching = op === '=' || op === 'IN' || op === 'CONTAINS' || op === 'STARTS WITH';
+    if (kind === 'node' && matching && !menu.sampled && menu.absent?.includes(key) && vals.length && vals.every((v) => v !== '')) {
+      return this.absentKey(owner, key);
+    }
     // One value on a filtered frontier: a non-empty candidate proves it real there, so grounding runs only
     // when the candidate is empty (on a large frontier a presence scan alone costs over a second).
     let late = op === '=' && !(owner.kind === 'node' && isWholeLabel(p));
     // A relationship value has no index: when the type's first edges do not show it, an empty candidate
     // would cost a fruitless full pass (2+ s on the full store), so it is checked exactly first instead.
+    // The same on a frontier whose candidate menu is costly (read hop by hop, or large): a value the label
+    // does not hold is refused before that menu is built (one label lookup, 0.4 s on 802k entities).
     let known: { has: Set<Scalar>; sure: boolean } | undefined;
-    if (late && owner.kind === 'rel') {
+    if (late && (owner.kind === 'rel' || this.cur.staged || this.isLarge())) {
       known = await this.ownerHas(owner, prop, vals);
       if (!vals.every((v) => known!.has.has(v))) late = false;
     }
@@ -883,6 +892,18 @@ export class Cursor {
     }
     const why = op === '<>' ? 'so excluding it changes nothing' : 'drop it from the list';
     return refuse('unknown_value', `${show(missing[0])} is a real ${prop.key} of ${owner.name}, but no ${noun} in the current frontier has it; ${why}.${values}`, here.list);
+  }
+
+  /** A key the label has but no node of this (exact) frontier holds: say so, with the keys it does hold. */
+  private absentKey(owner: Owner, key: string): Refused {
+    const here = (this.cur?.menu.props ?? []).map((f) => ({ key: f.key, fill: f.fill }));
+    const shown = here.slice(0, 12).map((k) => k.key).join(', ');
+    return refuse(
+      'empty_frontier',
+      `no node here has ${key}: it is a key of ${owner.name}, but none of the ${this.sizeText()} ${owner.name} nodes here holds a value for it, ` +
+        `so the walk would be empty. Keys here: ${shown}${here.length > 12 ? `, and ${here.length - 12} more` : ''}.`,
+      here,
+    );
   }
 
   /** The current frontier is too large to scan on every refusal: suggestions come from its first nodes. */

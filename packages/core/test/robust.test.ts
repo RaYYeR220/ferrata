@@ -1,5 +1,5 @@
 import { beforeAll, describe, expect, it } from 'vitest';
-import { buildCatalog, checkGrounding, compile, Cursor, ensureLedgerSchema, executeQuery, fitMenu, recordWalk, VALUES_NOTE, splitFinalReturn, stagedFrontierCypher, type Catalog, type Engine, type Pattern } from '@ferrata/core';
+import { buildCatalog, checkGrounding, compile, Cursor, ensureLedgerSchema, executeQuery, fitMenu, fitMenuStage, recordWalk, VALUES_NOTE, splitFinalReturn, stagedFrontierCypher, type Catalog, type Engine, type Menu, type Pattern } from '@ferrata/core';
 // Test-only: small synthetic stores, through the workspace alias (as fixture/open.ts does).
 import { openNative } from '@ferrata/engine-native';
 import { openFixture } from './fixture/open';
@@ -151,6 +151,24 @@ describe('a multi-hop frontier through a hub is built hop by hop (8c: 30692, 308
     const r = await cur.hop('registered_address', 'out', 'Address');
     if (!r.ok) throw new Error(r.refusal.message);
     expect(r.menu.at).toEqual({ v: 'a3', label: 'Address', size: 2, sizeCapped: true });
+  });
+
+  it('on a hop-by-hop frontier a value the label lacks is refused before the candidate menu is built (8e round 1)', async () => {
+    const log = wrapped(e);
+    const cur = new Cursor(log, c);
+    await cur.start('Entity');
+    await cur.filter('jurisdiction', '=', 'SAM');
+    await cur.hop('intermediary_of', 'in', 'Intermediary');
+    expect((await cur.hop('intermediary_of', 'out', 'Entity')).ok).toBe(true);
+    log.log.length = 0;
+    const r = await cur.filter('name', '=', 'NO SUCH COMPANY');
+    if (r.ok) throw new Error('expected a refusal');
+    expect(r.refusal.code).toBe('unknown_value');
+    expect(log.log).toContain('MATCH (x:Entity)\nWHERE x.name IN $fvals\nRETURN DISTINCT x.name AS v\nLIMIT 1');
+    // No candidate menu: no statement filters the hop's entities by the invented name.
+    expect(log.log.some((q) => q.includes('e2.name = $'))).toBe(false);
+    // A real value still goes through the candidate menu and is accepted.
+    expect((await cur.filter('name', '=', 'E2')).ok).toBe(true);
   });
 
   it('a stage the engine cannot hold falls back to the single MATCH, as before (8c: 31405 third hop)', async () => {
@@ -510,5 +528,113 @@ describe('every key of the label is in the menu, a low-fill one too (8e)', () =>
     expect(m.props[0]!.top?.length).toBeGreaterThan(0);
     expect(m.props.at(-1)!.top).toBeUndefined();
     expect(m.values).toBe(VALUES_NOTE);
+  });
+});
+
+describe('menus: fill, absent keys and the values note (8e round 1)', () => {
+  /** 300 entities: `rare` on 1, `former_name` '' on all but 3, `gone` only on PMA ones, `code` text everywhere. */
+  let e: Engine;
+  let c: Catalog;
+  beforeAll(async () => {
+    e = openNative(':memory:');
+    await e.query(
+      "UNWIND range(1, 300) AS i CREATE (:Entity {node_id: i, name: 'E' + toString(i), jurisdiction: CASE WHEN i % 2 = 0 THEN 'BVI' ELSE 'PMA' END, " +
+        "former_name: CASE WHEN i <= 6 AND i % 2 = 0 THEN 'OLD ' + toString(i) ELSE '' END, code: 'C' + toString(i)})",
+    );
+    await e.query("MATCH (x:Entity {node_id: 2}) SET x.rare = 'yes'");
+    await e.query("MATCH (x:Entity) WHERE x.node_id % 2 = 1 SET x.gone = 'here'");
+    c = await buildCatalog(e, { enumMaxDistinct: 2 });
+  });
+
+  it('a key on one node shows fill 0.01, never 0; an empty string is no value', async () => {
+    const cur = new Cursor(e, c);
+    const start = await cur.start('Entity');
+    if (!start.ok) throw new Error(start.refusal.message);
+    expect(start.menu.props.find((p) => p.key === 'rare')?.fill).toBe(0.01);
+    const bvi = await cur.filter('jurisdiction', '=', 'BVI');
+    if (!bvi.ok) throw new Error(bvi.refusal.message);
+    expect(bvi.menu.props.find((p) => p.key === 'rare')?.fill).toBe(0.01); // 1 of 150
+    expect(bvi.menu.props.find((p) => p.key === 'former_name')?.fill).toBe(0.02); // 3 of 150 hold a non-empty one
+    // '' is still a value a filter can use.
+    expect((await cur.filter('former_name', '=', '')).ok).toBe(true);
+  });
+
+  it('keys no node holds are one compact `absent` list (`notInSample` when sampled), and no key says approx', async () => {
+    const cur = new Cursor(e, c);
+    await cur.start('Entity');
+    const bvi = await cur.filter('jurisdiction', '=', 'BVI');
+    if (!bvi.ok) throw new Error(bvi.refusal.message);
+    expect(bvi.menu.sampled).toBeUndefined();
+    expect(bvi.menu.absent).toEqual(['gone']);
+    expect(bvi.menu.props.some((p) => p.key === 'gone')).toBe(false);
+    const small = new Cursor(e, c, { sampleAbove: 50 });
+    await small.start('Entity');
+    const s = await small.filter('jurisdiction', '=', 'BVI');
+    if (!s.ok) throw new Error(s.refusal.message);
+    expect(s.menu.sampled).toEqual({ of: 150, used: 50 });
+    // Only the sample was read: the other nodes may hold it, so it is not called absent.
+    expect(s.menu.absent).toBeUndefined();
+    expect(s.menu.notInSample).toContain('gone');
+    expect(s.menu.props.some((p) => p.key === 'gone')).toBe(false);
+    expect(s.menu.props.every((p) => p.approx === undefined)).toBe(true);
+  });
+
+  it('a key with one value on the frontier ranks after the keys that split it', async () => {
+    const cur = new Cursor(e, c);
+    await cur.start('Entity');
+    const bvi = await cur.filter('jurisdiction', '=', 'BVI');
+    if (!bvi.ok) throw new Error(bvi.refusal.message);
+    // jurisdiction is all BVI here: filtering on it again changes nothing.
+    expect(bvi.menu.props.map((p) => p.key)).toEqual(['code', 'name', 'jurisdiction', 'former_name', 'rare']);
+  });
+
+  it('values a coarse trim stage left room for come back, best keys first', () => {
+    const top = Array.from({ length: 3 }, (_, j) => ({ value: `v${j}`, count: 9 - j }));
+    const props = Array.from({ length: 16 }, (_, i) => ({ key: `k${String(i).padStart(2, '0')}`, fill: 1, kind: 'enum' as const, top: structuredClone(top) }));
+    const link = { key: 'link', top: Array.from({ length: 5 }, (_, j) => ({ value: `a long relationship value number ${j}`, count: 5 - j })) };
+    const hops = Array.from({ length: 6 }, (_, i) => ({ type: `T${i}`, dir: 'out' as const, label: 'X', nodes: 1, edges: 1, relProps: [structuredClone(link)] }));
+    const full: Menu = { at: { v: 'n', label: 'X', size: 10 }, hops, props, samples: [], cypher: 'MATCH (n:X)' };
+    const bare = structuredClone(full);
+    for (const h of bare.hops) h.relProps = [];
+    // Only dropping every relationship value (stage 6) fits; the keys past MAX_PROPS lost theirs at stage 1.
+    // (+100: room for the values note while some key still lacks values.)
+    const { menu, stage } = fitMenuStage(full, JSON.stringify(bare).length + 100);
+    expect(stage).toBe(6);
+    expect(menu.hops.every((h) => h.relProps.length === 0)).toBe(true);
+    expect(menu.props.map((p) => p.top?.length)).toEqual(props.map(() => 3));
+    expect(menu.values).toBeUndefined();
+    // With less room, the best-ranked of them get theirs back first.
+    const tight = fitMenuStage(full, JSON.stringify(bare).length - 100).menu;
+    expect(tight.props.map((p) => p.top?.length ?? 0)).toEqual([...props.slice(0, 13).map(() => 3), 0, 0, 0]);
+    expect(tight.values).toBeDefined();
+  });
+
+  it('a filter on an absent key is refused at once, naming the keys the frontier holds; IS NULL still passes', async () => {
+    const log = wrapped(e);
+    const cur = new Cursor(log, c);
+    await cur.start('Entity');
+    await cur.filter('jurisdiction', '=', 'BVI');
+    log.log.length = 0;
+    const r = await cur.filter('gone', '=', 'here');
+    if (r.ok) throw new Error('expected a refusal');
+    expect(r.refusal.code).toBe('empty_frontier');
+    expect(r.refusal.message).toMatch(/^no node here has gone: it is a key of Entity, but none of the 150 Entity nodes here holds a value for it/);
+    expect(r.refusal.message).toContain('Keys here: ');
+    expect(r.refusal.suggestions).toContainEqual({ key: 'jurisdiction', fill: 1 });
+    expect(log.log).toEqual([]);
+    expect((await cur.filter('gone', 'IS NULL')).ok).toBe(true);
+  });
+
+  it("the values note's refusal returns a key's real values", async () => {
+    const cur = new Cursor(e, c);
+    await cur.start('Entity');
+    const bvi = await cur.filter('jurisdiction', '=', 'BVI');
+    if (!bvi.ok) throw new Error(bvi.refusal.message);
+    // code is text: listed without values beyond the examples; a guess is refused with real ones.
+    const r = await cur.filter('code', '=', 'C-guess');
+    if (r.ok) throw new Error('expected a refusal');
+    expect(r.refusal.code).toBe('unknown_value');
+    expect((r.refusal.suggestions as { value: string }[]).every((x) => /^C\d+$/.test(x.value))).toBe(true);
+    expect(r.refusal.suggestions.length).toBeGreaterThan(0);
   });
 });
