@@ -175,7 +175,7 @@ call reached the server is an infrastructure failure, not an attempt: the run st
 question counts as wrong.
 
 **Amendments (after the strong-tier runs).** Added after the runs, none of them changing a run: the F run tag
-`eval-strong-F.<question id>` and the Store paragraph's wording (3f4963e, before the F run); then, in review, "What
+`eval-strong-F.<question id>` and the Store paragraph's wording (3f4963e, before the F run); then, after a methodology check, "What
 differs from the small tier", the sampling line, the answer-rule note on repeated answers, the trace and `/runs`
 wording, the Claude Code version, the environment allowlist, the login and infrastructure stops, the walk check for
 T1 and T2, and batch refusal in the gateway. The runs in `eval/results` were made before those last guards; the

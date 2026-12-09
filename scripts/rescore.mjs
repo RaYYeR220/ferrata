@@ -29,7 +29,7 @@ const store = resolve(root, arg('store', 'stores/offshoreleaks'));
 const outDir = resolve(root, arg('out-dir', 'eval/results'));
 const limit = Number(arg('limit', 'Infinity'));
 const errorsOnly = process.argv.includes('--errors-only');
-const EXECUTOR = 'core executeQuery (Task 8c fix round 1: paging over the 256 MB value limit)';
+const EXECUTOR = 'core executeQuery with paging fallback';
 
 const readJson = (p) => JSON.parse(readFileSync(join(root, p), 'utf8'));
 const gold = new Map([...readJson('eval/gold/offshoreleaks-test.json'), ...readJson('eval/gold/offshoreleaks-train-sample.json')].map((g) => [g.id, g]));
