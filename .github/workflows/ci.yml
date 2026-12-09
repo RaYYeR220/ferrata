@@ -1,6 +1,7 @@
-# Every push and pull request: install, build, the unit and integration suite, the eval summary regenerated from the
-# committed results, and the docs check. No test in the suite opens the full store: the ≈8 GB checks
-# (scripts/smoke-full.mjs, eval/scripts/parity.ts) run by hand. The suite uses the fixture store and the committed slice.
+# Every push and pull request, on Linux, macOS and Windows with Node 22 and 24: install, build, the unit and
+# integration suite, the eval summary regenerated from the committed results, and the docs check. No test in the
+# suite opens the full store: the ≈8 GB checks (scripts/smoke-full.mjs, eval/scripts/parity.ts) run by hand. The suite
+# uses the fixture store and the committed slice, through Relate's native binding for each platform. No secrets.
 name: ci
 
 on:
@@ -12,11 +13,18 @@ permissions:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    name: test (${{ matrix.os }}, Node ${{ matrix.node }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
         node: [22, 24]
+    defaults:
+      run:
+        # One shell on every runner (Git Bash on Windows), so each step reads the same everywhere.
+        shell: bash
     env:
       RELATE_TELEMETRY: '0'
     steps:
