@@ -1,6 +1,7 @@
 // Which engine this page talks to. `ferrata ui` answers GET /meta: then the full store (or whatever store it
 // holds) runs natively behind /query. Any other host (GitHub Pages, `vite preview`) has no /meta, so the page
-// boots Relate WASM in a worker over the seed slice that ships with the build.
+// boots Relate WASM in a worker over the seed slice that ships with the build. `ferrata ui` binds 127.0.0.1 only,
+// so a page on any other host never asks for /meta (no 404 in the console on GitHub Pages).
 import { loadCatalog, prepareNames, type Catalog, type Engine, type NameIndex } from '@ferrata/core';
 import { fetchMeta, openHttp, type UiMeta } from '@ferrata/engine-http';
 import type { BootProgress } from '@ferrata/engine-wasm';
@@ -39,8 +40,15 @@ export interface OpenedEngine {
 const base = import.meta.env.BASE_URL;
 export const BASE = new URL(base.startsWith('/') ? base : '../', new URL('./', window.location.href)).href;
 
+/** A loopback host name: where `ferrata ui` can be (it binds 127.0.0.1). */
+export function isLoopback(hostname: string): boolean {
+  const h = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  return h === 'localhost' || h.endsWith('.localhost') || h === '::1' || /^127(\.\d{1,3}){3}$/.test(h);
+}
+
 /** `ferrata ui`'s description of its store, or null on a static host. */
-export async function probeServer(): Promise<UiMeta | null> {
+export async function probeServer(hostname: string = window.location.hostname): Promise<UiMeta | null> {
+  if (!isLoopback(hostname)) return null;
   try {
     const meta = await fetchMeta(BASE, { timeoutMs: 3000 });
     if ((meta.mode === 'full' || meta.mode === 'slice') && typeof meta.nodes === 'number' && typeof meta.banner === 'string') return meta;
