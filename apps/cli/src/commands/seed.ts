@@ -364,18 +364,27 @@ export async function pickWalks(engine: Engine, o: PickWalks): Promise<{ id: str
   }
   const rows = (
     await engine.query(
-      `MATCH (w:Walk) WHERE (w.runId = $run OR w.runId STARTS WITH $dotted) AND w.outcome = 'answered' AND w.steps <= $max
-       MATCH (w)-[:STEP]->(s:Step)
+      `MATCH (w:Walk) WHERE w.runId = $run OR w.runId STARTS WITH $dotted
+       OPTIONAL MATCH (w)-[:STEP]->(s:Step)
        WITH w, collect(s.op) AS ops, sum(CASE WHEN s.ok THEN 0 ELSE 1 END) AS bad
-       WHERE bad = 0 AND 'hop' IN ops
-       RETURN w.id AS id, coalesce(w.questionId, substring(w.runId, $skip)) AS q, w.goal AS goal, w.steps AS steps`,
-      { run: o.runId, dotted: `${o.runId}.`, skip: o.runId.length + 1, max: o.maxSteps },
+       RETURN w.id AS id, coalesce(w.questionId, substring(w.runId, $skip)) AS q, w.goal AS goal, w.steps AS steps,
+              w.outcome AS outcome, w.startedAt AS at, bad, 'hop' IN ops AS hops`,
+      { run: o.runId, dotted: `${o.runId}.`, skip: o.runId.length + 1 },
     )
-  ).rows
+  ).rows;
+  // A resumed run records a question twice: the latest walk is the one the results' last line scored.
+  const latest = new Map<string, (typeof rows)[number]>();
+  for (const r of rows) {
+    const q = String(r.q);
+    const cur = latest.get(q);
+    if (!cur || String(r.at) > String(cur.at)) latest.set(q, r);
+  }
+  const picked = [...latest.values()]
+    .filter((r) => r.outcome === 'answered' && num(r.steps) <= o.maxSteps && num(r.bad) === 0 && r.hops === true)
     .map((r) => ({ id: String(r.id), questionId: String(r.q), goal: String(r.goal), steps: num(r.steps) }))
     .filter((w) => correct.has(w.questionId))
     .sort((a, b) => a.steps - b.steps || (a.questionId < b.questionId ? -1 : a.questionId > b.questionId ? 1 : 0));
-  return rows.slice(0, o.max);
+  return picked.slice(0, o.max);
 }
 
 /** Fixed, so the same store and options give the same seed bytes. */

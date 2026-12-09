@@ -261,6 +261,23 @@ describe('seed replays', () => {
     expect(STORY_WALK_ID).toBe('w_story_canonical');
   });
 
+  it('judges a question by its latest walk when a resumed run recorded it twice', async () => {
+    const dup = await openFixture();
+    await ensureLedgerSchema(dup);
+    const rec = (q: string, ms: number, ops: [string, boolean?][]) => recordWalk(dup, walk(q, ops, { runId: `eval-dup.${q}`, ms }));
+    // q1: an old walk that hops, then a newer one that does not. q2: an old one that does not, then a newer one that hops.
+    const hop: [string, boolean?][] = [['start'], ['hop'], ['answer']];
+    const flat: [string, boolean?][] = [['start'], ['filter'], ['answer']];
+    await rec('q1', 100_000, hop);
+    await rec('q1', 1, flat);
+    await rec('q2', 100_000, flat);
+    const q2 = (await rec('q2', 1, hop)).walkId;
+    const file = join(tmp(), 'dup.jsonl');
+    writeFileSync(file, [{ qid: 'q1', correct: true }, { qid: 'q2', correct: true }].map((x) => JSON.stringify(x)).join('\n') + '\n');
+    expect((await pickWalks(dup, { runId: 'eval-dup', correctFile: file, max: 5, maxSteps: 6 })).map((w) => w.id)).toEqual([q2]);
+    await dup.close();
+  });
+
   it('fails on an unknown walk id', async () => {
     const err = await exportSeed({ ...quiet, engine: e, out: join(tmp(), 'seed'), sliceStore: null, top: 1, walkIds: ['w_nope'] }).catch((x) => x);
     expect(err.message).toMatch(/walkIds not in the ledger: w_nope/);

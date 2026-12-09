@@ -1,54 +1,55 @@
 {
   "format": "ferrata-seed/1",
-  "nodes": 111215,
-  "rels": 94730,
+  "nodes": 111255,
+  "rels": 94780,
   "labels": {
-    "Entity": 72665,
+    "Entity": 72671,
     "Intermediary": 26768,
-    "Officer": 9856,
+    "Officer": 9880,
     "Other": 2919,
-    "Route": 6,
-    "Step": 27,
-    "Walk": 6,
+    "Route": 7,
+    "Step": 31,
+    "Walk": 7,
     "FLabel": 4,
-    "FProp": 86,
-    "FRelType": 16,
+    "FProp": 89,
+    "FRelType": 17,
     "FerrataCatalog": 1
   },
   "relTypes": {
-    "connected_to": 3,
-    "FOLLOWED": 6,
-    "intermediary_of": 72662,
-    "officer_of": 13626,
+    "ANSWERED_WITH": 25,
+    "connected_to": 4,
+    "FOLLOWED": 7,
+    "intermediary_of": 72666,
+    "officer_of": 13627,
     "same_as": 1,
     "same_company_as": 564,
     "same_intermediary_as": 4,
     "same_name_as": 7617,
-    "SAW": 80,
+    "SAW": 90,
     "similar": 28,
     "similar_company_as": 4,
-    "STEP": 27,
+    "STEP": 31,
     "underlying": 2,
-    "HAS": 106
+    "HAS": 110
   },
-  "bytes": 3146390,
+  "bytes": 3153845,
   "catalog": true,
   "source": {
     "nodes": 1969309,
     "rels": 3273524
   },
-  "banner": "browser slice · story-centred 111,069 of 1,969,309 nodes",
+  "banner": "browser slice · story-centred 111,099 of 1,969,309 nodes",
   "slice": {
-    "rule": "S = (a) every Intermediary and Other; (b) every ledger node (Walk, Step, Route) and the data nodes their SAW/ANSWERED_WITH edges point at; (c) story pins: each pinned intermediary with all its intermediary_of Entities and those Entities' officer_of Officers and registered_address Addresses, and each story-named node with its 1-hop neighbourhood; (d) then the top intermediaries by intermediary_of degree, each with its Entities and their Officers and Addresses, in rank order, stopping at the first that does not fit the node cap. Relationships: the induced subgraph (both ends in S). Of the ledger, (b) keeps only the 5 chosen walks and adds the canonical story walk.",
+    "rule": "S = (a) every Intermediary and Other; (b) every ledger node (Walk, Step, Route) and the data nodes their SAW/ANSWERED_WITH edges point at; (c) story pins: each pinned intermediary with all its intermediary_of Entities and those Entities' officer_of Officers and registered_address Addresses, and each story-named node with its 1-hop neighbourhood; (d) then the top intermediaries by intermediary_of degree, each with its Entities and their Officers and Addresses, in rank order, stopping at the first that does not fit the node cap. Relationships: the induced subgraph (both ends in S). Of the ledger, (b) keeps only the 6 chosen walks and adds the canonical story walk.",
     "maxNodes": 120000,
     "counts": {
       "base": 29687,
-      "ledger": 33,
+      "ledger": 63,
       "story": 4757,
       "top": 76592,
-      "total": 111069,
-      "ledgerNodes": 31,
-      "catalogNodes": 107
+      "total": 111099,
+      "ledgerNodes": 37,
+      "catalogNodes": 111
     },
     "catalogBuiltAt": "2026-12-08T10:40:35.895Z",
     "story": {
@@ -105,7 +106,7 @@
       "rank": 5,
       "nodeId": 23000156,
       "degree": 8286,
-      "wouldBe": 122874
+      "wouldBe": 122910
     },
     "cut": 0,
     "storyWalk": {
@@ -132,21 +133,21 @@
       "kind": "nodes",
       "name": "Entity",
       "count": 25000,
-      "bytes": 675209
+      "bytes": 675958
     },
     {
       "path": "nodes-entity-001.json.gz",
       "kind": "nodes",
       "name": "Entity",
       "count": 25000,
-      "bytes": 576173
+      "bytes": 576377
     },
     {
       "path": "nodes-entity-002.json.gz",
       "kind": "nodes",
       "name": "Entity",
-      "count": 22665,
-      "bytes": 483918
+      "count": 22671,
+      "bytes": 484041
     },
     {
       "path": "nodes-intermediary-000.json.gz",
@@ -173,8 +174,8 @@
       "path": "nodes-officer-000.json.gz",
       "kind": "nodes",
       "name": "Officer",
-      "count": 8717,
-      "bytes": 54046
+      "count": 8741,
+      "bytes": 54756
     },
     {
       "path": "nodes-other-000.json.gz",
@@ -187,22 +188,22 @@
       "path": "nodes-route-000.json.gz",
       "kind": "nodes",
       "name": "Route",
-      "count": 6,
-      "bytes": 23612
+      "count": 7,
+      "bytes": 27350
     },
     {
       "path": "nodes-step-000.json.gz",
       "kind": "nodes",
       "name": "Step",
-      "count": 27,
-      "bytes": 868
+      "count": 31,
+      "bytes": 965
     },
     {
       "path": "nodes-walk-000.json.gz",
       "kind": "nodes",
       "name": "Walk",
-      "count": 6,
-      "bytes": 1129
+      "count": 7,
+      "bytes": 1251
     },
     {
       "path": "nodes-flabel-000.json.gz",
@@ -215,57 +216,71 @@
       "path": "nodes-fprop-000.json.gz",
       "kind": "nodes",
       "name": "FProp",
-      "count": 86,
-      "bytes": 8924
+      "count": 89,
+      "bytes": 9484
     },
     {
       "path": "nodes-freltype-000.json.gz",
       "kind": "nodes",
       "name": "FRelType",
-      "count": 16,
-      "bytes": 314
+      "count": 17,
+      "bytes": 320
     },
     {
       "path": "nodes-ferratacatalog-000.json.gz",
       "kind": "nodes",
       "name": "FerrataCatalog",
       "count": 1,
-      "bytes": 9412
+      "bytes": 9950
+    },
+    {
+      "path": "rels-answered_with-walk-officer-000.json.gz",
+      "kind": "rels",
+      "name": "ANSWERED_WITH",
+      "count": 25,
+      "bytes": 207
     },
     {
       "path": "rels-connected_to-other-entity-000.json.gz",
       "kind": "rels",
       "name": "connected_to",
-      "count": 3,
-      "bytes": 218
+      "count": 4,
+      "bytes": 247
     },
     {
       "path": "rels-followed-walk-route-000.json.gz",
       "kind": "rels",
       "name": "FOLLOWED",
-      "count": 6,
-      "bytes": 120
+      "count": 7,
+      "bytes": 124
     },
     {
       "path": "rels-intermediary_of-intermediary-entity-000.json.gz",
       "kind": "rels",
       "name": "intermediary_of",
       "count": 25000,
-      "bytes": 80849
+      "bytes": 80912
     },
     {
       "path": "rels-intermediary_of-intermediary-entity-001.json.gz",
       "kind": "rels",
       "name": "intermediary_of",
       "count": 25000,
-      "bytes": 76006
+      "bytes": 76004
     },
     {
       "path": "rels-intermediary_of-intermediary-entity-002.json.gz",
       "kind": "rels",
       "name": "intermediary_of",
-      "count": 22662,
-      "bytes": 63455
+      "count": 22666,
+      "bytes": 63465
+    },
+    {
+      "path": "rels-officer_of-intermediary-entity-000.json.gz",
+      "kind": "rels",
+      "name": "officer_of",
+      "count": 1,
+      "bytes": 226
     },
     {
       "path": "rels-officer_of-officer-entity-000.json.gz",
@@ -341,29 +356,29 @@
       "path": "rels-saw-step-entity-000.json.gz",
       "kind": "rels",
       "name": "SAW",
-      "count": 36,
-      "bytes": 266
+      "count": 42,
+      "bytes": 298
     },
     {
       "path": "rels-saw-step-intermediary-000.json.gz",
       "kind": "rels",
       "name": "SAW",
-      "count": 20,
-      "bytes": 186
+      "count": 22,
+      "bytes": 189
     },
     {
       "path": "rels-saw-step-officer-000.json.gz",
       "kind": "rels",
       "name": "SAW",
-      "count": 21,
-      "bytes": 187
+      "count": 23,
+      "bytes": 197
     },
     {
       "path": "rels-saw-step-other-000.json.gz",
       "kind": "rels",
       "name": "SAW",
       "count": 3,
-      "bytes": 115
+      "bytes": 118
     },
     {
       "path": "rels-similar-intermediary-intermediary-000.json.gz",
@@ -390,8 +405,8 @@
       "path": "rels-step-walk-step-000.json.gz",
       "kind": "rels",
       "name": "STEP",
-      "count": 27,
-      "bytes": 208
+      "count": 31,
+      "bytes": 222
     },
     {
       "path": "rels-underlying-officer-intermediary-000.json.gz",
@@ -411,15 +426,15 @@
       "path": "rels-has-ferratacatalog-fprop-000.json.gz",
       "kind": "rels",
       "name": "HAS",
-      "count": 86,
-      "bytes": 267
+      "count": 89,
+      "bytes": 274
     },
     {
       "path": "rels-has-ferratacatalog-freltype-000.json.gz",
       "kind": "rels",
       "name": "HAS",
-      "count": 16,
-      "bytes": 142
+      "count": 17,
+      "bytes": 144
     }
   ]
 }
