@@ -16,6 +16,13 @@ const menu = (over: Partial<Menu> = {}): Menu =>
     ...over,
   }) as Menu;
 
+describe('workbench cursor budget', () => {
+  it('is built with a human-sized menu budget, so keys keep their values', () => {
+    const s = new WalkSession({ engine: {} as never, catalog: { labels: [], props: [] } as unknown as Catalog, remote: null });
+    expect((s as unknown as { cursor: { maxChars: number } }).cursor.maxChars).toBe(50_000);
+  });
+});
+
 describe('namesake pin guard', () => {
   const catalog = { labels: [], props: [{ ownerKind: 'node', owner: 'Intermediary', key: 'name', kind: 'text', fill: 1 }] } as unknown as Catalog;
   const hit = { nodeId: 7, label: 'Intermediary', name: 'X', props: { countries: 'Panama' } } as unknown as FindHit;
@@ -61,6 +68,11 @@ describe('MenuPanel absent keys', () => {
     render(menu({ absent: ['a', 'b', 'c'] }));
     expect(el.querySelector('[data-testid="absent-keys"]')?.textContent).toBe('not on this frontier: a, b, c');
     expect(el.querySelector('[data-testid="not-in-sample-keys"]')).toBeNull();
+  });
+
+  it('shows how to get the values of keys listed without them', () => {
+    render(menu({ values: 'filter a key with = to see its real values' }));
+    expect(el.querySelector('[data-testid="menu-values-hint"]')?.textContent).toBe('filter a key with = to see its real values');
   });
 
   it('on a sampled frontier says so, and keeps the "facets from the first N of M" note', () => {

@@ -365,6 +365,11 @@ export function MenuPanel({ catalog, frames, menu, refused, busy, readOnly, onSt
             <Facet key={f.key} f={f} size={size} onStep={onStep} disabled={disabled} />
           ))}
         </div>
+        {menu.values && (
+          <p className="muted" data-testid="menu-values-hint">
+            {menu.values}
+          </p>
+        )}
         {menu.absent && menu.absent.length > 0 && (
           <p className="muted" data-testid="absent-keys">
             not on this frontier: {menu.absent.join(', ')}

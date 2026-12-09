@@ -128,8 +128,6 @@ export function specFor(shape: Shape, p: Pattern, cat: Catalog): AnswerSpec {
   return countSpec(p);
 }
 
-/** Extra keys counted per step, and values kept per key. */
-
 const samePattern = (a: Pattern | null | undefined, b: Pattern | null | undefined) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
 export class WalkSession {
