@@ -20,5 +20,5 @@
     "typescript": "^5.6.0",
     "vitest": "^5.1.2"
   },
-  "allowScripts": { "esbuild": true, "koffi": true, "onnxruntime-node": true, "protobufjs": true }
+  "allowScripts": { "esbuild": true, "fsevents": true, "koffi": true, "onnxruntime-node": true, "protobufjs": true }
 }

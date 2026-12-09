@@ -66,10 +66,12 @@ Ask: *How many BVI shelf companies did the Panama Mossack Fonseca intermediary r
 ```
 
 ```sh
-claude -p "How many BVI shelf companies did the Panama Mossack Fonseca intermediary register?"   --mcp-config ferrata.json --strict-mcp-config --allowedTools "mcp__ferrata"
+claude -p "How many BVI shelf companies did the Panama Mossack Fonseca intermediary register?" \n  --mcp-config ferrata.json --strict-mcp-config --allowedTools "mcp__ferrata"
 ```
 
 Headless mode cannot ask for permission, so without the `--allowedTools` allow-list every Ferrata call is denied; `mcp__ferrata` allows all of that server's tools, and `--strict-mcp-config` keeps any other configured MCP server out of the run.
+
+On Windows, if the client cannot start `npx` directly, use `"command": "cmd", "args": ["/c", "npx", "ferrata", "mcp", "--store", "./stores/offshoreleaks-slice"]` (or `"command": "node"` with `apps/cli/dist/bin.js` as the first argument).
 
 ## 4. Where the ledger is
 
