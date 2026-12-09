@@ -192,8 +192,8 @@ their generation files with the current executor (`runQuery` with core's paging 
 `routes()` matches on) was set when the route was first created, not when it first won. So 15 of the 27 won routes
 carried a goal other than their winning train walk's: 13 a test question's text (9 set verbatim when a v1 small-tier F
 test walk first created the route, 3 verbatim by the ledger backfill, 1 the strong-tier F agent's paraphrase of test
-30555) and 2 other train questions'. Effect on the reported FR run (`small-FR.jsonl`): none measurable. On all 14
-test questions whose text a won route carried, FR scored the same as F v2, which uses no routes, and its agent made at
-most one `routes` call in the whole test pass, on a question outside those 14. Fixed after the run: a route's first win
+30555) and 2 other train questions'. Effect on the reported FR run (`small-FR.jsonl`): none measurable. FR scored the same
+as F v2, which uses no routes, on all 14 exposed questions (the test questions whose text a won route carried), and
+the FR run made one `routes` call in total. Fixed after the run: a route's first win
 sets its goal (08bf95b), the backfill never touches won routes, and the 15 were relabelled in the committed store
 (30eaeb9). FR was not re-run.
