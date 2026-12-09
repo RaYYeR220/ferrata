@@ -4,7 +4,8 @@
 //   fetch-gold [--split test|train-sample|all]
 //   pilot [--store <dir>] [--fresh]
 //   run --tier small --method T1|T2|F|FR [--model <id>] [--record] [--store <dir>] [--fresh] [--repeat] [--limit <n>] [--ids a,b]
-//       [--run-tag <t>]  walks get runId eval-small-<method>-<t>.<qid> (a later run in a store that already holds earlier walks)
+//       [--run-tag <t>]  walks get runId eval-small-<method>-<t>.<qid>; output defaults to small-<method>.<t>.jsonl;
+//                        letters, digits, - _ only; a file pinned in scripts/facts.json is never written
 //       [--out <file>]   a scratch re-run: write there, not over the committed eval/results run
 //   run --tier strong --method T1|T2|F [--store <dir>] [--record] [--fresh] [--limit <n>] [--ids a,b] [--out <file>]
 //       [--concurrency 3] [--cwd <dir>] [--claude <bin>] [--relate <bin>] [--run-tag <t>] (F: walks get runId eval-strong-F-<t>.<qid>)
@@ -23,7 +24,7 @@ import { fetchGold } from './gold';
 import { evalRoot, goldPath, loadQuestions, TUNE_SEED, TUNE_SIZE, tuningSubset, type Split } from './questions';
 import { loadT1Prompt } from './methods/t1';
 import type { GoldEntry, Question } from './types';
-import { budgetPath, CAP_USD, loadHeadline, openBudget, readBudgetFile, resultsDir, runEval, runOutputs, runPilot, SMALL_MODELS, type Candidate, type Method } from './run';
+import { budgetPath, CAP_USD, loadHeadline, openBudget, readBudgetFile, resultsDir, runEval, runOutputs, runPilot, assertNotPinned, validRunTag, SMALL_MODELS, type Candidate, type Method } from './run';
 import { writeSummary } from './report';
 import { veniceBalance, veniceKey, veniceLlm } from './llm';
 import { claudeVersionOf, MIN_FREE_RAM, rawPathFor, runStrong, spawnClaude, startFerrataArm, startRelateArm, STRONG_METHODS, strongCwd, waitForRam, type StrongMethod } from './strong';
@@ -53,6 +54,8 @@ const flag = (args: string[], name: string): string | undefined => {
   return i >= 0 ? args[i + 1] : undefined;
 };
 const has = (args: string[], name: string) => args.includes(name);
+/** `--run-tag <t>`: absent is fine; present without a valid value (or last on the line) is an error. */
+const tagArg = (args: string[]): string | undefined => (has(args, '--run-tag') ? validRunTag(flag(args, '--run-tag') ?? '') : undefined);
 const usd = (x: number | null | undefined) => (x == null ? 'n/a' : `$${x.toFixed(6)}`);
 const loadGold = (split: Split) => JSON.parse(readFileSync(goldPath(split), 'utf8')) as GoldEntry[];
 const listPrice = (model: string) => {
@@ -132,7 +135,9 @@ async function run(args: string[]): Promise<number> {
   const record = has(args, '--record');
   if (record && !(method === 'F' || method === 'FR')) throw new Error('--record applies to F and FR');
   const repeat = has(args, '--repeat');
-  const outs = runOutputs(method, repeat, flag(args, '--out'));
+  const runTag = tagArg(args);
+  const outs = runOutputs(method, repeat, flag(args, '--out'), runTag);
+  assertNotPinned(method === 'FR' && !repeat ? [outs.test, outs.train] : [outs.test]);
   mkdirSync(dirname(outs.test), { recursive: true });
   console.log(`writing ${outs.test}${method === 'FR' && !repeat ? ` (train pass: ${outs.train})` : ''}`);
   const model = flag(args, '--model') ?? chosenModel();
@@ -143,7 +148,6 @@ async function run(args: string[]): Promise<number> {
   const writable = record || method === 'FR';
   const { engine, catalog } = await openStore(resolve(flag(args, '--store') ?? join(evalRoot, '..', 'stores', 'offshoreleaks')), !writable);
   const llm = veniceLlm({ model, apiKey: key, toolChoice: method === 'F' || method === 'FR' ? 'required' : 'auto' });
-  const runTag = flag(args, '--run-tag');
   const common = { tier: 'small' as const, method, ...(runTag ? { runTag } : {}), engine, catalog, llm, budget, resume: !has(args, '--fresh'), onCandidate: progress };
   let stopped = false;
   if (method === 'FR' && !repeat) {
@@ -177,10 +181,11 @@ async function runStrongCmd(args: string[]): Promise<number> {
   if (!method || !STRONG_METHODS.includes(method)) throw new Error('--tier strong runs --method T1, T2 or F');
   const record = has(args, '--record');
   if (record && method !== 'F') throw new Error('--record applies to F');
-  const runTag = flag(args, '--run-tag');
-  if (runTag !== undefined && (method !== 'F' || !/^[A-Za-z0-9_-]+$/.test(runTag))) throw new Error('--run-tag applies to F and is letters, digits, - or _');
+  const runTag = tagArg(args);
+  if (runTag !== undefined && method !== 'F') throw new Error('--run-tag applies to F');
   const store = resolve(flag(args, '--store') ?? join(evalRoot, '..', 'stores', 'offshoreleaks'));
   const out = flag(args, '--out') ? resolve(flag(args, '--out')!) : join(resultsDir(), `strong-${method}.jsonl`);
+  assertNotPinned([out]);
   const cwd = strongCwd(flag(args, '--cwd') ?? join(tmpdir(), 'ferrata-strong-cwd'), method);
   const concurrency = Number(flag(args, '--concurrency') ?? 3);
   if (!Number.isInteger(concurrency) || concurrency < 1) throw new Error('--concurrency is a whole number >= 1');

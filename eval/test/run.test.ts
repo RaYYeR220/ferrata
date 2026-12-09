@@ -1,13 +1,13 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { buildCatalog, type Catalog, type Engine } from '@ferrata/core';
 import { ANSWER_SHAPE, SYSTEM_PROMPT, type LlmClient, type LlmTurn } from '@ferrata/agent';
 import { T1_INSTRUCTION, loadT1Prompt } from '../src/methods/t1';
 import { T2_SYSTEM } from '../src/methods/t2';
 import { openFixture } from '../../packages/core/test/fixture/open';
-import { openBudget, resultsDir, runEval, runOutputs, type Candidate, type Method } from '../src/run';
+import { assertNotPinned, openBudget, resultsDir, runEval, runOutputs, validRunTag, type Candidate, type Method } from '../src/run';
 import { writeSummary } from '../src/report';
 import { veniceFetch } from '../src/llm';
 import { schemaFromCatalog } from '../src/methods/t2';
@@ -321,6 +321,40 @@ describe('writeSummary', () => {
     await writeSummary(res);
     expect(readFileSync(join(res, 'summary.json'), 'utf8')).toBe(first);
     expect(JSON.parse(first).generatedAt).toBe('2026-12-08T15:01:38.111Z');
+  });
+});
+
+describe('run tags and pinned files', () => {
+  it('rejects empty, flag-like and unsafe tags; accepts letters, digits, - and _', () => {
+    expect(validRunTag(undefined)).toBeUndefined();
+    expect(validRunTag('v2')).toBe('v2');
+    expect(validRunTag('v2_a-b')).toBe('v2_a-b');
+    for (const bad of ['', '--record', '--', 'a.b', 'a/b', 'a b', 'v2\n']) expect(() => validRunTag(bad)).toThrow(/--run-tag/);
+  });
+
+  it('a tag moves the default output files, with a train file the report reads as train-sample', async () => {
+    expect(runOutputs('F', false, undefined, 'v2')).toEqual({ test: join(resultsDir(), 'small-F.v2.jsonl'), train: join(resultsDir(), 'small-F.v2-train.jsonl') });
+    expect(runOutputs('FR', false, undefined, 'v2').train).toBe(join(resultsDir(), 'small-FR.v2-train.jsonl'));
+    expect(runOutputs('F', false, undefined, 'v2').test).not.toBe(runOutputs('F', false).test);
+    // the report treats `small-FR-train` and `small-FR.v2-train` as train-sample runs
+    const res = join(dir, 'results-train');
+    mkdirSync(res, { recursive: true });
+    const line = JSON.stringify({ qid: 'x', method: 'FR', tier: 'small', model: 'm', cypher: null, columns: [], rows: [], calls: 1, tokensIn: 1, tokensOut: 1, usd: 0, ms: 1, violations: [], correct: false, reason: 'no_candidate', at: '2026-12-08T15:01:38.111Z' });
+    writeFileSync(join(res, 'small-FR-train.jsonl'), line + '\n');
+    writeFileSync(join(res, 'small-FR.v2-train.jsonl'), line + '\n');
+    await writeSummary(res);
+    const s = JSON.parse(readFileSync(join(res, 'summary.json'), 'utf8'));
+    expect(s.results['small-FR-train'].split).toBe('train-sample');
+    expect(s.results['small-FR.v2-train'].split).toBe('train-sample');
+  });
+
+  it('refuses to write a file pinned in facts.json', () => {
+    const facts = join(dir, 'scripts', 'facts.json');
+    mkdirSync(dirname(facts), { recursive: true });
+    writeFileSync(facts, JSON.stringify({ eval: { pins: { 'eval/results/small-F.v2.jsonl': 'abc' } } }));
+    const pinned = join(dir, 'eval', 'results', 'small-F.v2.jsonl');
+    expect(() => assertNotPinned([pinned], facts)).toThrow(/pinned/);
+    expect(() => assertNotPinned([join(dir, 'eval', 'results', 'small-F.v2.r2.jsonl')], facts)).not.toThrow();
   });
 });
 

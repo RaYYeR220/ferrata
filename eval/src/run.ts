@@ -92,8 +92,12 @@ export interface RunOptions {
   embed?: (text: string) => Promise<Float32Array | undefined>;
   t1Template?: string;
   maxSteps?: number;
+  /** Explicit runId for every walk (the pilot's `eval-pilot-<model>`). Wins over `runTag`; no per-question suffix. */
   runId?: string;
-  /** Names this run's walks apart from an earlier run's in the same store: runId `eval-<tier>-<method>-<tag>[-train].<qid>`. */
+  /**
+   * Names this run's walks apart from an earlier run's in the same store: runId `eval-<tier>-<method>-<tag>[-train].<qid>`
+   * (one runId per question). Validate a CLI value with `validRunTag` first. Ignored when `runId` is set.
+   */
   runTag?: string;
   onCandidate?: (c: Candidate, i: number, n: number) => void;
 }
@@ -254,20 +258,44 @@ export async function runEval(o: RunOptions): Promise<Candidate[]> {
 
 export const resultsDir = (): string => join(evalRoot, 'results');
 
+/** A `--run-tag` value: letters, digits, `-` and `_`, not empty and not a swallowed flag. Both tiers use it. */
+export function validRunTag(tag: string | undefined): string | undefined {
+  if (tag === undefined) return undefined;
+  if (tag === '' || tag.startsWith('--') || !/^[A-Za-z0-9_-]+$/.test(tag)) {
+    throw new Error(`--run-tag needs a value of letters, digits, - or _ (got ${JSON.stringify(tag)})`);
+  }
+  return tag;
+}
+
 /**
  * Where `eval run` writes. By default the committed runs in eval/results (`--fresh` truncates them), which is how the
  * reported runs were made. `out` (the `--out <file>` flag) sends a re-run to a scratch file instead, relative paths
- * from the current directory; FR's train pass goes next to it as `<name>-train.jsonl`.
+ * from the current directory; FR's train pass goes next to it as `<name>-train.jsonl`. A run tag without `out`
+ * writes `small-<method>.<tag>.jsonl` (train: `small-<method>.<tag>-train.jsonl`), never the untagged file.
  */
-export function runOutputs(method: Method, repeat: boolean, out?: string): { test: string; train: string } {
+export function runOutputs(method: Method, repeat: boolean, out?: string, tag?: string): { test: string; train: string } {
   if (out) {
     const test = resolve(out);
     return { test, train: test.replace(/(\.jsonl)?$/i, '-train.jsonl') };
+  }
+  if (tag) {
+    const base = `small-${method}${repeat ? '-repeat' : ''}.${tag}`;
+    return { test: join(resultsDir(), `${base}.jsonl`), train: join(resultsDir(), `small-${method}.${tag}-train.jsonl`) };
   }
   return {
     test: join(resultsDir(), `small-${method}${repeat ? '-repeat' : ''}.jsonl`),
     train: join(resultsDir(), 'small-FR-train.jsonl'),
   };
+}
+
+/** Refuses to write a result file that scripts/facts.json pins (a pinned run is evidence; re-run into another file). */
+export function assertNotPinned(files: string[], factsFile = join(evalRoot, '..', 'scripts', 'facts.json')): void {
+  if (!existsSync(factsFile)) return;
+  const pins = Object.keys((JSON.parse(readFileSync(factsFile, 'utf8')) as { eval?: { pins?: Record<string, string> } }).eval?.pins ?? {});
+  const pinned = new Set(pins.map((p) => resolve(dirname(factsFile), '..', p).toLowerCase()));
+  for (const f of files) {
+    if (pinned.has(resolve(f).toLowerCase())) throw new Error(`${f} is pinned in scripts/facts.json: pass --out (or a new --run-tag) to write another file`);
+  }
 }
 export const budgetPath = (): string => join(evalRoot, '.cache', 'budget.json');
 export const SMALL_MODELS = ['llama-3.2-3b', 'qwen-4-35b-a3b'] as const;
