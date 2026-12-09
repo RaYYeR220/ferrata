@@ -8,7 +8,7 @@ import { Cursor, ensureLedgerSchema, loadCatalog, recordWalk, type Engine, type 
 import { openNative } from '@ferrata/engine-native';
 import { openFixture } from '../../../packages/core/test/fixture/open';
 import { backfillGoals } from '../src/commands/backfill';
-import { exportSeed, pickWalks, SEED_EPOCH, SeedCapError, SeedStoryError, selectSlice, STORY_WALK_ID, storyWalk, type StoryPins } from '../src/commands/seed';
+import { attribution, exportSeed, pickWalks, SEED_EPOCH, SeedCapError, SeedStoryError, selectSlice, STORY_WALK_ID, storyWalk, type StoryPins } from '../src/commands/seed';
 
 const REPO = fileURLToPath(new URL('../../../', import.meta.url));
 const SLICE_STORE = join(REPO, 'stores', 'offshoreleaks-slice');
@@ -170,6 +170,14 @@ describe('seed slice', () => {
       await slice.close();
     }
   }, 120_000);
+
+  it.skipIf(!hasSlice)('the committed attributions are the ones the seed writes', () => {
+    const m = JSON.parse(readFileSync(join(REPO, 'apps', 'web', 'public', 'seed', 'manifest.json'), 'utf8'));
+    expect(m.labels.Address).toBeUndefined();
+    expect(readFileSync(join(REPO, 'apps', 'web', 'public', 'seed', 'ATTRIBUTION.md'), 'utf8')).toBe(attribution(m, 'This directory'));
+    expect(readFileSync(join(SLICE_STORE, 'ATTRIBUTION.md'), 'utf8')).toBe(attribution(m, 'This directory store'));
+    expect(attribution({ ...m, labels: { ...m.labels, Address: 5 } }, 'This directory')).toContain('and their officers and addresses, the Wintris path');
+  });
 
   it.skipIf(!hasSlice)('a clone of the slice store (its tracked files only) opens read-only', async () => {
     const files = execFileSync('git', ['ls-files', '-z', 'stores/offshoreleaks-slice'], { cwd: REPO, encoding: 'utf8' }).split('\0').filter(Boolean);

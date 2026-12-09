@@ -2,9 +2,10 @@
 // page loads into Relate WASM (apps/web/public/seed/), and as a directory store (stores/offshoreleaks-slice/).
 //
 // The slice is story-centred (see SLICE_RULE): every Intermediary and Other; the walk ledger and the nodes it
-// points at; the story pins (Mossack Fonseca Panama with its companies, their officers and addresses; the Wintris
-// path); then the top intermediaries by intermediary_of degree with their companies, officers and addresses, in
-// rank order until the node cap. Relationships: every one whose two ends are in the slice. The slice's own catalog
+// points at; the story pins (Mossack Fonseca Panama with its companies, their officers and registered addresses; the
+// Wintris path); then the top intermediaries by intermediary_of degree with their companies, officers and registered
+// addresses, in rank order until the node cap. The companies these intermediaries set up have no registered_address
+// edges in the ICIJ data, so the slice holds no Address node; the attribution says so. Relationships: every one whose two ends are in the slice. The slice's own catalog
 // is computed natively here and shipped in the seed, so the page never builds one.
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -490,15 +491,22 @@ const mb = (n: number) => `${(n / 1e6).toFixed(2)} MB`;
 const secs = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 const fmt = (n: number) => n.toLocaleString('en-US');
 
-function attribution(m: SeedManifest, where: string): string {
+/** The ATTRIBUTION.md the seed writes next to the seed files and into the slice store. */
+export function attribution(m: SeedManifest, where: string): string {
   return `# Attribution: Offshore Leaks slice
 
 ${where} holds a slice of the **ICIJ Offshore Leaks Database**: ${fmt(m.nodes)} nodes and
 ${fmt(m.rels)} relationships, cut by \`ferrata seed\` from \`stores/offshoreleaks/\`
 (${m.source ? `${fmt(m.source.nodes)} nodes, ${fmt(m.source.rels)} relationships` : 'the full store'}).
-It is story-centred: every Intermediary and Other, the walk ledger, Mossack Fonseca (Panama) with its companies,
-their officers and addresses, the Wintris path, then the intermediaries with the most companies, while a
-120,000-node slice holds them. The rule is in \`slice\` of the seed's manifest.json.
+It is story-centred: every Intermediary and Other, the walk ledger, Mossack Fonseca (Panama) with its companies
+${
+  m.labels.Address
+    ? 'and their officers and addresses, the Wintris path, then the intermediaries with the most companies, while a\n' +
+      "120,000-node slice holds them. The rule is in `slice` of the seed's manifest.json."
+    : 'and their officers, the Wintris path, then the intermediaries with the most companies, while a 120,000-node slice\n' +
+      "holds them. The rule is in `slice` of the seed's manifest.json; it also names the companies' registered addresses,\n" +
+      'but the cut holds no Address nodes.'
+}
 
 - Data: International Consortium of Investigative Journalists (ICIJ), Offshore Leaks Database,
   <https://offshoreleaks.icij.org>, as pulled from the Neo4j Labs public demo server (see
