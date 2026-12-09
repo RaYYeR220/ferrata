@@ -162,7 +162,6 @@ function Facet({ f, size, onStep, disabled }: { f: PropFacet; size: number; onSt
         <span className="facet-key mono">{f.key}</span>
         <span className="facet-meta">
           {Math.round(f.fill * 100)}% filled · {f.kind}
-          {f.approx ? ' · sampled' : ''}
         </span>
       </div>
       <div className="facet-values">
@@ -298,8 +297,7 @@ export function MenuPanel({ catalog, frames, menu, refused, busy, readOnly, onSt
   const size = menu.at.size;
   const maxEdges = Math.max(1, ...menu.hops.map((h) => h.edges));
   const single = size === 1 ? menu.samples[0] : undefined;
-  const extra = frames.at(-1)?.extra ?? [];
-  const pinned = [...menu.props, ...extra].filter((f) => f.top && f.top.length === 1 && f.top[0]!.count === size);
+  const pinned = menu.props.filter((f) => f.top && f.top.length === 1 && f.top[0]!.count === size);
   return (
     <div className="stage">
       <Breadcrumb frames={frames} onBack={readOnly ? undefined : onBack} busy={busy} />
@@ -367,20 +365,17 @@ export function MenuPanel({ catalog, frames, menu, refused, busy, readOnly, onSt
             <Facet key={f.key} f={f} size={size} onStep={onStep} disabled={disabled} />
           ))}
         </div>
+        {menu.absent && menu.absent.length > 0 && (
+          <p className="muted" data-testid="absent-keys">
+            not on this frontier: {menu.absent.join(', ')}
+          </p>
+        )}
+        {menu.notInSample && menu.notInSample.length > 0 && (
+          <p className="muted" data-testid="not-in-sample-keys">
+            not in the sample: {menu.notInSample.join(', ')}
+          </p>
+        )}
       </section>
-
-      {extra.length > 0 && (
-        <section className="menu-block">
-          <h3 className="block-title">
-            Other keys here <span className="block-meta">enum keys past the menu's twelve, counted over this frontier</span>
-          </h3>
-          <div className="facets">
-            {extra.map((f) => (
-              <Facet key={f.key} f={f} size={size} onStep={onStep} disabled={disabled} />
-            ))}
-          </div>
-        </section>
-      )}
 
       {menu.samples.length > 0 && size > 1 && (
         <section className="menu-block">

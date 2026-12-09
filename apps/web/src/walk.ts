@@ -1,16 +1,11 @@
 // A walk in the workbench: one core Cursor, plus what the page shows about it (the frames a breadcrumb can
 // return to, every step taken with its outcome, the refusal standing in place, the last answer).
-// Every step goes through the cursor. The one read the page adds is the value count for keys past the menu's
-// facet budget ("other keys here"), built from core's own frontier scope.
+// Every step goes through the cursor; the page adds no reads of its own.
 import {
   compile,
   Cursor,
-  frontierScope,
-  ident,
   lastVar,
   propOf,
-  SAMPLE_ABOVE,
-  scanHint,
   type AnswerResult,
   type AnswerSpec,
   type Catalog,
@@ -20,9 +15,7 @@ import {
   type FindResult,
   type Menu,
   type Pattern,
-  type PropFacet,
   type Refusal,
-  type Scalar,
   type StepResult,
   type WalkRecord,
 } from '@ferrata/core';
@@ -41,8 +34,6 @@ export interface Frame {
   text: string;
   pattern: Pattern;
   menu: Menu;
-  /** Value counts for the label's enum keys the menu has no room for (its facets are the 12 best-filled store-wide). */
-  extra?: PropFacet[];
 }
 
 /** Every step, accepted or refused, as the walk ledger lists it. */
@@ -138,8 +129,6 @@ export function specFor(shape: Shape, p: Pattern, cat: Catalog): AnswerSpec {
 }
 
 /** Extra keys counted per step, and values kept per key. */
-const EXTRA_KEYS = 12;
-const EXTRA_TOP = 8;
 
 const samePattern = (a: Pattern | null | undefined, b: Pattern | null | undefined) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
@@ -257,47 +246,7 @@ export class WalkSession {
         r = { ok: false, refusal: { code: 'bad_args', message: `the workbench does not replay '${op}' steps`, suggestions: [] } };
     }
     this.after(op, a, r);
-    const f = this.frames.at(-1);
-    if (r.ok && f && !f.extra) await this.countExtra(f).catch(() => undefined);
     return r;
-  }
-
-  /**
-   * The menu's facets are the label's best-filled keys store-wide; a frontier often lives on others (status is on
-   * 6% of the slice's Entities, on every Mossack Fonseca one). One read counts the remaining enum keys' values over
-   * the frontier, or over its first SAMPLE_ABOVE nodes when larger, through core's frontier scope (catalog keys only).
-   */
-  private async countExtra(f: Frame): Promise<void> {
-    const cat = this.ctx.catalog;
-    const at = lastVar(f.pattern);
-    const shown = new Set(f.menu.props.map((x) => x.key));
-    const keys = cat.props
-      .filter((k) => k.ownerKind === 'node' && k.owner === at.label && (k.kind === 'enum' || k.kind === 'bool') && !shown.has(k.key))
-      .sort((a, b) => b.fill - a.fill || a.key.localeCompare(b.key))
-      .slice(0, EXTRA_KEYS);
-    f.extra = [];
-    if (!keys.length || f.menu.at.size === 0) return;
-    const { text, params } = frontierScope(f.pattern, at.v, undefined, SAMPLE_ABOVE, scanHint(cat, f.pattern, SAMPLE_ABOVE));
-    const r = await this.ctx.engine.query(
-      `${text}
-WITH count(*) AS n, [${keys.map((k) => `collect(x.${ident(k.key)})`).join(', ')}] AS gs
-` +
-        `UNWIND range(0, size(gs) - 1) AS gi
-UNWIND gs[gi] AS v
-RETURN n, gi, v, count(*) AS c`,
-      params,
-    );
-    const n = Number(r.rows[0]?.n ?? 0);
-    const sampled = n >= SAMPLE_ABOVE && (f.menu.at.size > n || !!f.menu.at.sizeCapped);
-    f.extra = keys
-      .map((k, i) => {
-        const vals = r.rows.filter((x) => Number(x.gi) === i).map((x) => ({ value: x.v as Scalar, count: Number(x.c) }));
-        const filled = vals.reduce((t, x) => t + x.count, 0);
-        const top = vals.sort((a, b) => b.count - a.count || String(a.value).localeCompare(String(b.value))).slice(0, EXTRA_TOP);
-        return { key: k.key, kind: k.kind, fill: n ? Math.round((filled / n) * 100) / 100 : 0, top, ...(sampled ? { approx: true as const } : {}) };
-      })
-      .filter((x) => x.top.length > 0)
-      .sort((a, b) => b.fill - a.fill || a.key.localeCompare(b.key));
   }
 
   /** Bookkeeping after any step: frames mirror the cursor's history, refusals stand until the walk moves. */
@@ -355,7 +304,7 @@ RETURN n, gi, v, count(*) AS c`,
           if (v === undefined) continue;
           const facet = menu.props.find((f) => f.key === k);
           const t = facet?.top?.find((x) => x.value === v);
-          if (!facet || facet.approx || !t || t.count !== 1) continue;
+          if (!facet || menu.sampled || !t || t.count !== 1) continue;
           const pinned = await this.step('filter', { key: k, op: '=', value: v });
           if (pinned.ok && 'menu' in pinned && pinned.menu.at.size === 1) return pinned;
           break;
