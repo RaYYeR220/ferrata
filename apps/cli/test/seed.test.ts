@@ -280,18 +280,20 @@ describe('ledger backfill', () => {
     await recordWalk(e, w('eval-strong-F-v2.q1', '(unspecified)'), emb); // same route as q2: the smaller question id names it
     await recordWalk(e, w('eval-strong-F.q9', '(unspecified)'));
     await recordWalk(e, w('eval-small-F-v2.q3', '(unspecified)')); // not a backfilled run
+    await recordWalk(e, w('eval-strong-F-v3.q5', '(unspecified)')); // any strong version tag
     await recordWalk(e, w('eval-strong-F-v2.q4', 'a real goal', 'q4'));
-    const questions = [1, 2, 3, 4, 9].map((n) => ({ id: `q${n}`, question: `question ${n}` }));
+    const questions = [1, 2, 3, 4, 5, 9].map((n) => ({ id: `q${n}`, question: `question ${n}` }));
     const embedText = async (s: string) => new Float32Array(384).map((_, i) => (i + s.length) / 1000);
-    expect(await backfillGoals(e, questions, { dryRun: true, embedText })).toEqual({ walks: 3, routes: 1, missingQuestions: [] });
-    expect((await e.query("MATCH (w:Walk) WHERE w.goal = '(unspecified)' RETURN count(w) AS c")).rows).toEqual([{ c: 4 }]);
-    expect(await backfillGoals(e, questions, { embedText })).toEqual({ walks: 3, routes: 1, missingQuestions: [] });
+    expect(await backfillGoals(e, questions, { dryRun: true, embedText })).toEqual({ walks: 4, routes: 1, missingQuestions: [] });
+    expect((await e.query("MATCH (w:Walk) WHERE w.goal = '(unspecified)' RETURN count(w) AS c")).rows).toEqual([{ c: 5 }]);
+    expect(await backfillGoals(e, questions, { embedText })).toEqual({ walks: 4, routes: 1, missingQuestions: [] });
     const walks = (await e.query('MATCH (w:Walk) RETURN w.runId AS r, w.goal AS g, w.questionId AS q ORDER BY r')).rows;
     expect(walks).toEqual([
       { r: 'eval-small-F-v2.q3', g: '(unspecified)', q: null },
       { r: 'eval-strong-F-v2.q1', g: 'question 1', q: 'q1' },
       { r: 'eval-strong-F-v2.q2', g: 'question 2', q: 'q2' },
       { r: 'eval-strong-F-v2.q4', g: 'a real goal', q: 'q4' },
+      { r: 'eval-strong-F-v3.q5', g: 'question 5', q: 'q5' },
       { r: 'eval-strong-F.q9', g: 'question 9', q: 'q9' },
     ]);
     expect((await e.query('MATCH (r:Route) RETURN r.goal AS g ORDER BY g')).rows).toEqual([{ g: 'question 1' }]);

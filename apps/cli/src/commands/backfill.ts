@@ -5,8 +5,8 @@
 import { embed, type Engine } from '@ferrata/core';
 
 export const UNSPECIFIED = '(unspecified)';
-/** `<run>.<question id>` of the MCP-recorded strong tiers (v1 "first run" and v2). */
-export const BACKFILL_RUN = /^(eval-strong-F(?:-v2)?)\.(.+)$/;
+/** `<run>.<question id>` of the MCP-recorded strong tiers (first run and every -vN). */
+export const BACKFILL_RUN = /^(eval-strong-F(?:-v\d+)?)\.(.+)$/;
 
 export interface BackfillReport {
   walks: number;
