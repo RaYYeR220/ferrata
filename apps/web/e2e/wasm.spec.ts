@@ -43,7 +43,11 @@ test('boots the browser slice and finds both namesakes', async ({ page }) => {
   // Static tabs work while the engine boots.
   await page.getByTestId('tab-eval').click();
   await expect(page.getByTestId('scoreboard')).toBeVisible();
+  // The headline set first (the README's denominators), every question one click away.
+  await expect(page.getByTestId('tile')).toHaveCount(95);
+  await page.getByTestId('set-all').click();
   await expect(page.getByTestId('tile')).toHaveCount(115);
+  await page.getByTestId('set-headline').click();
   // One column per README column (the latest runs first), strong v2 included; the walk's total follows the column.
   await expect(page.locator('[data-testid^="col-"]')).toHaveText(['Small', 'Strong', 'Small · v1', 'Small · v2', 'Strong · v1', 'Strong · v2']);
   await page.getByTestId('col-strongV2').click();

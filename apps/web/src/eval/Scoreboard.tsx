@@ -84,7 +84,8 @@ export function columnsOf(data: ResultsIndex | null): RunColumn[] {
 
 export function Scoreboard({ data, error, onOpenWalk }: { data: ResultsIndex | null; error: string | null; onOpenWalk?: (qid: string, run: string) => void }) {
   const [hops, setHops] = useState<number | 'all'>('all');
-  const [set, setSet] = useState<'all' | 'headline'>('all');
+  // The headline set first, so the totals read as the README's (correct of the 95, not of all 115).
+  const [set, setSet] = useState<'all' | 'headline'>('headline');
   const cols = useMemo(() => columnsOf(data), [data]);
   const [colKey, setColKey] = useState<string>('');
   const [open, setOpen] = useState<string | null>(null);
@@ -137,11 +138,11 @@ export function Scoreboard({ data, error, onOpenWalk }: { data: ResultsIndex | n
             ))}
           </div>
           <div className="segmented" role="group" aria-label="Question set">
-            <button type="button" className={set === 'all' ? 'seg on' : 'seg'} onClick={() => setSet('all')}>
-              all 115
+            <button type="button" className={set === 'headline' ? 'seg on' : 'seg'} data-testid="set-headline" onClick={() => setSet('headline')}>
+              headline{data.sets ? ` ${n0(data.sets.headline)}` : ''}
             </button>
-            <button type="button" className={set === 'headline' ? 'seg on' : 'seg'} onClick={() => setSet('headline')}>
-              headline
+            <button type="button" className={set === 'all' ? 'seg on' : 'seg'} data-testid="set-all" onClick={() => setSet('all')}>
+              all {n0(data.questions.length)}
             </button>
           </div>
           {cols.length > 1 && (
