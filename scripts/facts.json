@@ -1,7 +1,12 @@
 {
- "_about": "Inputs for scripts/render-docs.mjs. `measured` holds timings from a full-store smoke run (scripts/smoke-full.mjs), the MCP startup check and the browser e2e that no committed file records; `counted` holds store counts taken by hand on the full store (the command is in its `_about`); `links` the public URLs. `eval.columns` names the summary and run behind each results column; `eval.pins` holds the sha256 of each run's per-question JSONL, so a column can never silently show a different run. Every other number in the docs is read from the data files themselves.",
+ "_about": "Inputs for scripts/render-docs.mjs. `measured` holds timings and checks from full-store smoke runs (scripts/smoke-full.mjs), the MCP startup check, the headless judge-path check and the browser e2e that no committed file records; `counted` holds store counts taken by hand on the full store (the command is in its `_about`); `links` the public URLs. `eval.columns` names the summary and runs behind each results column (`small` and `strong` are the latest run per tier; v1, v2, strongV1 and strongV2 are Ferrata's earlier versions); `eval.pairs` names two runs to compare question by question; `eval.history` lists the columns whose F runs make up the version history; `eval.pins` holds the sha256 of each run's per-question JSONL, so no column can silently show a different run. Every other number in the docs is read from the data files themselves.",
  "render": {
-  "docs": ["README.md", "JUDGES.md", "CLAIMS.md", "CHALLENGE_CHECKLIST.md"]
+  "docs": [
+   "README.md",
+   "JUDGES.md",
+   "CLAIMS.md",
+   "CHALLENGE_CHECKLIST.md"
+  ]
  },
  "relate": {
   "version": "1.5.0"
@@ -23,7 +28,9 @@
   "wasmBoot": "≈12–18 s",
   "pullMinutes": "≈30 min",
   "mcpFirstCallFull": "≈70 s",
-  "mcpFirstCallSlice": "≈3 s"
+  "mcpFirstCallSlice": "≈3 s",
+  "headlessJudge": "612 in 3 runs of 3",
+  "headlessJudgeWhere": "stock Claude Code, 2026-12-09"
  },
  "counted": {
   "_about": "Counted by hand on the full store, read-only, 2026-12-08: .tools/relate query -d stores/offshoreleaks --read-only \"MATCH (n) WHERE n.name = 'MOSSACK FONSECA & CO.' RETURN labels(n), n.node_id\"",
@@ -39,32 +46,91 @@
    "eval/results/small-T1.v2.jsonl": "90f36121c153dcd2a2c0fa50d0a33c03c08e5642daf84776d49e5af1e1681992",
    "eval/results/small-T2.v2.jsonl": "7ee55b3ca834fa9d3b3434bf9272fa3f4cd6cfdb135ccddc94ef4981fa987ddb",
    "eval/results/small-F.v2.jsonl": "d2ec70acc03554abf001a6210a7b2582cfc38757bf82dc522931325d3ab8ad3c",
-   "eval/results/small-FR.jsonl": "b07bc416d381d9cfbd3203b98c34b2cd6310841d254690966f01266c84d86516"
+   "eval/results/small-FR.jsonl": "b07bc416d381d9cfbd3203b98c34b2cd6310841d254690966f01266c84d86516",
+   "eval/results/small-F.v3.jsonl": "8c67e872531e35bbe7f32a4bc176c406d2699056f6efd9fb3bca546427219d8e",
+   "eval/results/strong-F.v3.jsonl": "0a03a2aaa21d406b35a63828a368f06deaf801527d1b65667bb4f13af2475cfd",
+   "eval/results/strong-F.jsonl": "4d3b9d77c7998164191907bd5c424ac3875815e992d711084067be8d28d25913",
+   "eval/results/strong-F.v2.jsonl": "9af8373db9c75f24cfa53890462343d4413ce82ea4ded87bd8a7cdf8dcb87a50",
+   "eval/results/strong-T1.jsonl": "ed144ef4565a8c18df71982f940feea72d7d9c5c16e2cd8a053de80b0e164ede",
+   "eval/results/strong-T2.jsonl": "d2f587d68b19620b00cf0b8ef0fa3ebbac461eb80e27a43890a9d83490bcc14f"
   },
   "columns": {
+   "small": {
+    "label": "Small",
+    "note": "Menu key-cap fix: menus listed at most 12 property keys and left out low-fill ones (such as `status` once the BVI filter is applied), so a stock agent could not narrow the BVI companies to the shelf companies. Found by a clean-clone check of the judge path, fixed in the cursor core with no prompt, tool or parameter change; F re-run on both tiers. T1 and T2 are the small tier's re-executed baseline runs; FR ran on the v2 engine and was not re-run.",
+    "summary": "eval/results/summary.json",
+    "runs": {
+     "T1": "small-T1.v2",
+     "T2": "small-T2.v2",
+     "F": "small-F.v3",
+     "FR": "small-FR"
+    }
+   },
+   "strong": {
+    "label": "Strong",
+    "note": "Menu key-cap fix: menus listed at most 12 property keys and left out low-fill ones (such as `status` once the BVI filter is applied), so a stock agent could not narrow the BVI companies to the shelf companies. Found by a clean-clone check of the judge path, fixed in the cursor core with no prompt, tool or parameter change; F re-run on both tiers.",
+    "summary": "eval/results/summary.json",
+    "runs": {
+     "T1": "strong-T1",
+     "T2": "strong-T2",
+     "F": "strong-F.v3"
+    }
+   },
    "v1": {
     "label": "Small · v1",
-    "note": "Prompt and tool descriptions frozen after train-only tuning (ruling R3), cursor core as of the freeze.",
+    "note": "The prompt and tool descriptions frozen after train-only tuning (ruling R3), on the cursor engine as it was then.",
     "summary": "eval/results/summary.json",
-    "runs": { "T1": "small-T1", "T2": "small-T2", "F": "small-F" }
+    "runs": {
+     "T1": "small-T1",
+     "T2": "small-T2",
+     "F": "small-F"
+    }
    },
    "v2": {
     "label": "Small · v2",
-    "note": "Same frozen prompt, tools, model and scorer as v1; only cursor-engine fixes for the engine errors v1 exposed. T1 and T2 are the cached v1 candidates re-executed with the shared paging executor (scripts/rescore.mjs, no new LLM calls). FR is the first FR run and ran on this engine.",
+    "note": "Engine robustness fixes for the step timeouts and value-size limits v1 hit; same prompt, tools, model and scorer. T1 and T2 are the v1 candidates re-executed with the shared paging executor (scripts/rescore.mjs, no new model calls); FR is the first FR run, on this engine.",
     "summary": "eval/results/summary.json",
-    "runs": { "T1": "small-T1.v2", "T2": "small-T2.v2", "F": "small-F.v2", "FR": "small-FR" }
+    "runs": {
+     "T1": "small-T1.v2",
+     "T2": "small-T2.v2",
+     "F": "small-F.v2",
+     "FR": "small-FR"
+    }
    },
-   "strong": {
-    "label": "Strong · first run",
+   "strongV1": {
+    "label": "Strong · v1",
+    "note": "The first strong run: Ferrata's MCP server with its own shorter tool text.",
     "summary": "eval/results/summary.json",
-    "runs": { "T1": "strong-T1", "T2": "strong-T2", "F": "strong-F" }
+    "runs": {
+     "T1": "strong-T1",
+     "T2": "strong-T2",
+     "F": "strong-F"
+    }
    },
    "strongV2": {
     "label": "Strong · v2",
-    "note": "Same model, caps and isolation as Strong; Ferrata's MCP server now carries the evaluated agent's own tool descriptions and serves its system prompt as the server instructions. The baselines do not use Ferrata's MCP server, so v2 compares against the same T1 and T2 runs.",
+    "note": "Ferrata's MCP server serves the evaluated agent's tuned tool descriptions, and its system prompt as the server instructions; same model, caps and isolation.",
     "summary": "eval/results/summary.json",
-    "runs": { "T1": "strong-T1", "T2": "strong-T2", "F": "strong-F.v2" }
+    "runs": {
+     "T1": "strong-T1",
+     "T2": "strong-T2",
+     "F": "strong-F.v2"
+    }
    }
-  }
+  },
+  "pairs": {
+   "strongRepeat": {
+    "a": "strong-F",
+    "b": "strong-F.v2"
+   }
+  },
+  "history": [
+   "v1",
+   "v2",
+   "small",
+   "strongV1",
+   "strongV2",
+   "strong"
+  ]
  }
 }
