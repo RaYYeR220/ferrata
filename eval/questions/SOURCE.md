@@ -73,12 +73,13 @@ the model id the run reports and `claudeVersion`) on the logged-in subscription,
 read). Nothing was tuned for it: the prompts, caps, scorer and grounding check are the small tier's, unchanged since
 the R3 freeze (79b163a). The harness around them is not the small tier's, though: see "What differs from the small
 tier" below. `eval/src/strong.ts` holds the runner; `npx tsx --tsconfig eval/tsconfig.json eval/src/cli.ts run --tier
-strong --method T1|T2|F` runs it. Every strong-tier run in `eval/results` used Claude Code 2.1.339.
+strong --method T1|T2|F` runs it. The T1, T2 and first F runs used Claude Code 2.1.339 (F v2: see its amendment).
 
 **Same prompts.** T1: no system prompt, the T1 prompt (`eval/prompts/t1.txt` with the question) as the user message.
-T2: `T2_SYSTEM` as the system prompt, the question as the user message. F: the agent's `SYSTEM_PROMPT` as the
-system prompt, and the small tier's first F turn (the goal, the empty walk, "Nothing yet. Make your first step.") as
-the user message. `--system-prompt` replaces Claude Code's own system prompt; the user message goes on stdin.
+T2: `T2_SYSTEM` as the system prompt, the question as the user message. F (first run): the agent's `SYSTEM_PROMPT`
+as the system prompt, and the small tier's first F turn (the goal, the empty walk, "Nothing yet. Make your first
+step.") as the user message; F v2 differs, see its dated amendment below. `--system-prompt` replaces Claude Code's
+own system prompt (an empty one leaves only its one-line SDK preamble); the user message goes on stdin.
 
 **Tools: one MCP server per arm.** T1 has no tools (`--tools ""` turns every built-in tool off, and no MCP
 server is configured). T2 has Relate's own MCP server (`relate serve -d <store> --read-only --mcp <port> --auth none
@@ -125,8 +126,24 @@ none changes (all five are wrong either way).
   most 50.
 - *Sampling and reasoning.* The small tier runs at temperature 0. `claude -p` sends no temperature, top_p or top_k
   (a captured request carries the model, system prompt, messages, tools, `max_tokens`, `output_config` with the
-  effort, metadata and `stream`), so the strong tier samples at the API's defaults. Thinking is off on both tiers; the effort
-  setting (`medium`) has no small-tier counterpart.
+  effort, metadata and `stream`), so the strong tier samples at the API's defaults. Thinking is off on both tiers;
+  the effort setting (`medium`) has no small-tier counterpart.
+
+*Amendment 2026-12-09, strong F v2.* The bullets above describe the first strong F run (`strong-F.jsonl`). Ferrata's
+MCP server now takes its tool text from the agent itself: every cursor tool's description and argument schema is
+`cursorTools`' (`toolDefs` in `apps/cli/src/mcp/session.ts`), and the server's MCP `instructions` are the agent's
+frozen `SYSTEM_PROMPT` (`mcpInstructions`), verbatim except two deletions (`MCP_DROPPED`), nothing reworded: the
+line that describes the agent's own loop ("Every turn you see the goal, the steps taken so far, the current walk and
+the result of your last step. Call exactly one tool."), and the sentence "Never reply with plain text." (it keeps
+that loop from ending without a tool call; a client that answers a person must be free to present rows or explain a
+refusal in text). Claude Code puts server instructions in the conversation's system note, after its environment
+lines, under "# MCP Server Instructions" and "## ferrata" (captured with Claude Code 2.1.340), so the F arm sends no
+system prompt of its own (`--system-prompt ""`); its user message is unchanged. The second run, `strong-F.v2.jsonl`,
+uses that server with the same model, caps and isolation, its walks tagged `eval-strong-F-v2.<question id>`
+(`--run-tag v2`). Its tool text and guidance are the small tier's but for the two deletions. What still differs: the
+loop (above), the output budget (above), the optional `goal` (above), the two deletions, and where the guidance sits
+(a system note in the conversation, not the system prompt). Claude Code had updated itself to 2.1.340 by then; each
+result line records the version it ran with.
 
 **Isolation.** Each question is its own `claude -p` from an empty directory outside the repo, with
 `--setting-sources project` (no user settings; the directory has no project settings), `--settings
