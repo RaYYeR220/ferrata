@@ -63,6 +63,8 @@ Ask: *How many BVI shelf companies did the Panama Mossack Fonseca intermediary r
 
 In the store, next to the data. A walk recorded with `--record` is a `Walk` node whose `STEP`s point (`SAW`) at the data nodes it passed through, with `ANSWERED_WITH` edges to its answer and a `FOLLOWED` edge to its `Route`. To record your own without touching the committed store, copy the slice first:
 
+Of the 235 strong-tier walks recorded through MCP (where `goal` is optional), 118 first carried goal "(unspecified)" (114 in v2, 4 in the first run); those got their goal and question id from the question set by `scripts/ledger-backfill.mjs`, and their routes were re-goaled and re-embedded. The other 113 first-run walks and 4 v2 walks keep their original agent-written goals, and the 113 first-run ones have no question id.
+
 ```sh
 node -e "require('fs').cpSync('stores/offshoreleaks-slice','../slice-copy',{recursive:true})"
 npx ferrata ui --store ../slice-copy --record

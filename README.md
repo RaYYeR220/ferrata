@@ -204,7 +204,7 @@ Everything is in this repository and on your disk. There is no database server a
 
 The ledger lives with the data. `--record` on `ferrata ui`, `ferrata mcp`, `ferrata ask` or `ferrata walk` writes walks into whichever store it opened; the workbench's Replays tab and `npx ferrata routes` read them back.
 
-The strong tier's walks were recorded through MCP, where a walk's `goal` is optional, so the ledger first held them with goal "(unspecified)"; their goals, question ids and routes' goal text and embeddings were backfilled from the question set by `scripts/ledger-backfill.mjs`.
+Of the 235 strong-tier walks recorded through MCP (where `goal` is optional), 118 first carried goal "(unspecified)" (114 in v2, 4 in the first run); those got their goal and question id from the question set by `scripts/ledger-backfill.mjs`, and their routes were re-goaled and re-embedded. The other 113 first-run walks and 4 v2 walks keep their original agent-written goals, and the 113 first-run ones have no question id.
 
 ## Results
 
