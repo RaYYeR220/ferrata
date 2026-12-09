@@ -185,3 +185,15 @@ environment they had held no `ANTHROPIC_*` variable, no stop condition occurred,
 server, and T1 and T2 ran on a store without walks. Generation lines made before `claudeVersion` existed were stamped
 2.1.339 (the binary was unchanged from 2026-12-07 22:28 through the runs). T1, T2 and F were then all rescored from
 their generation files with the current executor (`runQuery` with core's paging fallback), without new model calls.
+
+# FR: routes learned on train
+
+*Amendment 2026-12-09, route labels.* FR's routes were won only by train walks, but a route's goal (the text
+`routes()` matches on) was set when the route was first created, not when it first won. So 15 of the 27 won routes
+carried a goal other than their winning train walk's: 14 a test question's text (10 set when a v1 small-tier F test
+walk first created the route, 3 by the ledger backfill, 1 the strong-tier F agent's paraphrase of test 30555) and 1
+another train question's. Effect on the reported FR run (`small-FR.jsonl`): none measurable. On the 10 questions labelled by v1
+test walks, FR scored the same as F v2, which uses no routes, and its agent made at most one `routes` call in the
+whole test pass, on a question outside those 10. Fixed after the run: a route's first win
+sets its goal (08bf95b), the backfill never touches won routes, and the 15 were relabelled in the committed store
+(30eaeb9). FR was not re-run.
