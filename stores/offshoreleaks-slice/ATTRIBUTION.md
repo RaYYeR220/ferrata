@@ -3,9 +3,10 @@
 This directory store holds a slice of the **ICIJ Offshore Leaks Database**: 111,255 nodes and
 94,780 relationships, cut by `ferrata seed` from `stores/offshoreleaks/`
 (1,969,309 nodes, 3,273,524 relationships).
-It is story-centred: every Intermediary and Other, the walk ledger, Mossack Fonseca (Panama) with its companies,
-their officers and addresses, the Wintris path, then the intermediaries with the most companies, while a
-120,000-node slice holds them. The rule is in `slice` of the seed's manifest.json.
+It is story-centred: every Intermediary and Other, the walk ledger, Mossack Fonseca (Panama) with its companies
+and their officers, the Wintris path, then the intermediaries with the most companies, while a 120,000-node slice
+holds them. The rule is in `slice` of the seed's manifest.json; it also names the companies' registered addresses,
+but the cut holds no Address nodes.
 
 - Data: International Consortium of Investigative Journalists (ICIJ), Offshore Leaks Database,
   <https://offshoreleaks.icij.org>, as pulled from the Neo4j Labs public demo server (see

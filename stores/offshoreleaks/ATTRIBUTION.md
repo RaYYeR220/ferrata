@@ -12,8 +12,9 @@ Offshore Leaks): 1,969,309 nodes and 3,273,524 relationships.
   `offshoreleaks`, with the read-only credentials Neo4j Labs publishes), pulled on 2026-12-08 with
   `relate pull` (Relate v1.5.0) using the statements in `scripts/pull.cypher`.
 - Ferrata added indexes (fulltext `ferrata_names`, range indexes on `node_id` and `name`), its catalog
-  nodes (`FerrataCatalog`, `FLabel`, `FRelType`, `FProp`) and the walk-ledger schema. The ICIJ nodes,
-  relationships and properties are unchanged.
+  nodes (`FerrataCatalog`, `FLabel`, `FRelType`, `FProp`), the walk-ledger schema, and the ledger itself:
+  the walks recorded during the evaluation (`Walk`, `Step` and `Route` nodes, linked to the data nodes they
+  passed through and answered with). The ICIJ nodes, relationships and properties are unchanged.
 
 ## License
 
@@ -23,7 +24,7 @@ under [Creative Commons Attribution-ShareAlike (CC BY-SA)](https://creativecommo
 This store is a derived database and is shared under the same terms. Credit: ICIJ Offshore Leaks Database.
 
 The evaluation questions elsewhere in this repository derive from Neo4j's `text2cypher-2025v1` dataset,
-licensed under Apache-2.0.
+licensed under Apache-2.0 (full text: `LICENSES/Apache-2.0.txt`).
 
 ## ICIJ disclaimer
 
