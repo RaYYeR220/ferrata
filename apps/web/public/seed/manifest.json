@@ -32,7 +32,7 @@
     "underlying": 2,
     "HAS": 110
   },
-  "bytes": 3153845,
+  "bytes": 3153853,
   "catalog": true,
   "source": {
     "nodes": 1969309,
@@ -189,7 +189,7 @@
       "kind": "nodes",
       "name": "Route",
       "count": 7,
-      "bytes": 27350
+      "bytes": 27358
     },
     {
       "path": "nodes-step-000.json.gz",
