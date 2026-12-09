@@ -305,7 +305,9 @@ export async function startMcp(o: McpOptions): Promise<{ close(): Promise<void>;
     if (req.method === 'POST') {
       const body = await readBody(req);
       if (existing) return existing.transport.handleRequest(req, res, body);
-      if (sid || !isInitializeRequest(body)) return rpcError(res, 400, sid ? 'unknown session' : 'no session id; send initialize first');
+      // An unknown session id is 404, so the client starts a new session (MCP Streamable HTTP); a missing one is 400.
+      if (sid) return rpcError(res, 404, 'unknown session; send initialize again');
+      if (!isInitializeRequest(body)) return rpcError(res, 400, 'no session id; send initialize first');
       const runId = url.searchParams.get('run') ?? undefined;
       if (runId && runs.get(runId)?.session) return rpcError(res, 409, `run ${runId} is already live`);
       const session = slot(runId);
@@ -326,7 +328,7 @@ export async function startMcp(o: McpOptions): Promise<{ close(): Promise<void>;
       return transport.handleRequest(req, res, body);
     }
     if (req.method === 'GET' || req.method === 'DELETE') {
-      if (!existing) return rpcError(res, 400, 'unknown or missing session id');
+      if (!existing) return sid ? rpcError(res, 404, 'unknown session; send initialize again') : rpcError(res, 400, 'no session id');
       return existing.transport.handleRequest(req, res);
     }
     return send(res, 405, { error: 'method not allowed' });

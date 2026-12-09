@@ -253,6 +253,16 @@ describe('mcp hardening', () => {
       const huge = await fetch(`${base}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: 'x'.repeat(4_100_000) });
       expect(huge.status).toBe(413);
 
+      // An unknown session id is 404 (the client re-initializes); a missing one is 400.
+      const list = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' });
+      const json = { 'content-type': 'application/json', accept: 'application/json, text/event-stream' };
+      const stale = { ...json, 'mcp-session-id': 'gone-after-restart' };
+      expect((await fetch(`${base}/mcp`, { method: 'POST', headers: stale, body: list })).status).toBe(404);
+      expect((await fetch(`${base}/mcp`, { method: 'POST', headers: json, body: list })).status).toBe(400);
+      expect((await fetch(`${base}/mcp`, { method: 'GET', headers: stale })).status).toBe(404);
+      expect((await fetch(`${base}/mcp`, { method: 'DELETE', headers: stale })).status).toBe(404);
+      expect((await fetch(`${base}/mcp`, { method: 'GET' })).status).toBe(400);
+
       const status = await new Promise<number>((resolve, reject) => {
         const rq = request(`${base}/runs/x`, { headers: { origin: 'https://evil.example' } }, (res) => { res.resume(); resolve(res.statusCode ?? 0); });
         rq.on('error', reject);
