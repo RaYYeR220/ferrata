@@ -31,7 +31,7 @@
     "underlying": 2,
     "HAS": 106
   },
-  "bytes": 3146447,
+  "bytes": 3146390,
   "catalog": true,
   "source": {
     "nodes": 1969309,
@@ -188,7 +188,7 @@
       "kind": "nodes",
       "name": "Route",
       "count": 6,
-      "bytes": 23694
+      "bytes": 23612
     },
     {
       "path": "nodes-step-000.json.gz",
@@ -202,7 +202,7 @@
       "kind": "nodes",
       "name": "Walk",
       "count": 6,
-      "bytes": 1104
+      "bytes": 1129
     },
     {
       "path": "nodes-flabel-000.json.gz",
