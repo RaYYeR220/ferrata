@@ -1,7 +1,7 @@
 # Attribution: Offshore Leaks slice
 
-This directory store holds a slice of the **ICIJ Offshore Leaks Database**: 111,133 nodes and
-94,546 relationships, cut by `ferrata seed` from `stores/offshoreleaks/`
+This directory store holds a slice of the **ICIJ Offshore Leaks Database**: 111,215 nodes and
+94,730 relationships, cut by `ferrata seed` from `stores/offshoreleaks/`
 (1,969,309 nodes, 3,273,524 relationships).
 It is story-centred: every Intermediary and Other, the walk ledger, Mossack Fonseca (Panama) with its companies,
 their officers and addresses, the Wintris path, then the intermediaries with the most companies, while a

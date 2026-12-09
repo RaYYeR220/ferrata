@@ -1,23 +1,23 @@
 {
   "format": "ferrata-seed/1",
-  "nodes": 111133,
-  "rels": 94546,
-  "banner": "browser slice · story-centred 111,037 of 1,969,309 nodes",
+  "nodes": 111215,
+  "rels": 94730,
+  "banner": "browser slice · story-centred 111,069 of 1,969,309 nodes",
   "source": {
     "nodes": 1969309,
     "rels": 3273524
   },
   "slice": {
-    "rule": "S = (a) every Intermediary and Other; (b) every ledger node (Walk, Step, Route) and the data nodes their SAW/ANSWERED_WITH edges point at; (c) story pins: each pinned intermediary with all its intermediary_of Entities and those Entities' officer_of Officers and registered_address Addresses, and each story-named node with its 1-hop neighbourhood; (d) then the top intermediaries by intermediary_of degree, each with its Entities and their Officers and Addresses, in rank order, stopping at the first that does not fit the node cap. Relationships: the induced subgraph (both ends in S).",
+    "rule": "S = (a) every Intermediary and Other; (b) every ledger node (Walk, Step, Route) and the data nodes their SAW/ANSWERED_WITH edges point at; (c) story pins: each pinned intermediary with all its intermediary_of Entities and those Entities' officer_of Officers and registered_address Addresses, and each story-named node with its 1-hop neighbourhood; (d) then the top intermediaries by intermediary_of degree, each with its Entities and their Officers and Addresses, in rank order, stopping at the first that does not fit the node cap. Relationships: the induced subgraph (both ends in S). Of the ledger, (b) keeps only the 5 chosen walks and adds the canonical story walk.",
     "maxNodes": 120000,
     "counts": {
       "base": 29687,
-      "ledger": 0,
-      "story": 4758,
+      "ledger": 33,
+      "story": 4757,
       "top": 76592,
-      "total": 111037,
-      "ledgerNodes": 0,
-      "catalogNodes": 96
+      "total": 111069,
+      "ledgerNodes": 31,
+      "catalogNodes": 107
     },
     "catalogBuiltAt": "2026-12-08T10:40:35.895Z",
     "story": {
@@ -74,9 +74,9 @@
       "rank": 5,
       "nodeId": 23000156,
       "degree": 8286,
-      "wouldBe": 122811
+      "wouldBe": 122874
     },
-    "cut": 619129,
+    "cut": 0,
     "storyWalk": {
       "canonical": 612,
       "officers": [
