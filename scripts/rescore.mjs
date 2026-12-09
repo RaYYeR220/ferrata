@@ -9,7 +9,8 @@
 //       [--errors-only] [--limit N] [--out-dir eval/results]
 //
 // --errors-only re-executes only candidates whose v1 run ended in an exec/timeout error (the others are copied).
-// The store is opened read-only; it needs ~7 GB of RAM for the full store, so check free memory first.
+// The store is opened read-only; it needs ~8.3 GB of RAM at peak for the full store, so check free memory first.
+// A results file pinned in scripts/facts.json is never written: pass --out-dir to rescore into another directory.
 process.env.RELATE_TELEMETRY = '0';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
@@ -17,6 +18,7 @@ import { fileURLToPath } from 'node:url';
 import { openNative } from '@ferrata/engine-native';
 import { errText, isTimeout, runQuery } from '../eval/src/exec.ts';
 import { compactEntry, score } from '../eval/src/score.ts';
+import { assertNotPinned } from '../eval/src/run.ts';
 import { DIGEST_THRESHOLD } from '../eval/src/types.ts';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -29,6 +31,12 @@ const store = resolve(root, arg('store', 'stores/offshoreleaks'));
 const outDir = resolve(root, arg('out-dir', 'eval/results'));
 const limit = Number(arg('limit', 'Infinity'));
 const errorsOnly = process.argv.includes('--errors-only');
+try {
+  assertNotPinned(methods.map((m) => join(outDir, `small-${m}.v2.jsonl`)), undefined, 'pass --out-dir <dir> to write elsewhere');
+} catch (e) {
+  console.error(`rescore: ${e instanceof Error ? e.message : e}`);
+  process.exit(2);
+}
 const EXECUTOR = 'core executeQuery with paging fallback';
 
 const readJson = (p) => JSON.parse(readFileSync(join(root, p), 'utf8'));

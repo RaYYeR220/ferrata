@@ -102,7 +102,7 @@ export interface RunOptions {
   onCandidate?: (c: Candidate, i: number, n: number) => void;
 }
 
-/** Candidates already in a results file; budget-stopped lines are dropped (they are run again). */
+/** Every line of a results file, budget-stopped ones included (runEval drops those and runs them again). */
 export function readCandidates(file: string): Candidate[] {
   if (!existsSync(file)) return [];
   const out: Candidate[] = [];
