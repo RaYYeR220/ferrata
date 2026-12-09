@@ -97,13 +97,9 @@ export function GraphCanvas({ frames, menu, onStep, busy }: { frames: Frame[]; m
           const fy = y + R * Math.sin(a) * 1.15;
           const [op, args] = f.step;
           return (
-            <g
-              key={f.key}
-              className={busy ? 'g-fan' : 'g-fan live'}
-              onClick={() => !busy && onStep?.(op, args as Record<string, unknown>)}
-              role="button"
-              aria-label={f.text}
-            >
+            // A pointer shortcut only: the same step is a real button in the menu, so the drawing stays out of the
+            // accessibility tree (the svg is one image) and out of the tab order.
+            <g key={f.key} className={busy ? 'g-fan' : 'g-fan live'} onClick={() => !busy && onStep?.(op, args as Record<string, unknown>)} aria-hidden="true">
               <line x1={lx} y1={y} x2={fx} y2={fy} className="g-spoke" />
               <circle cx={fx} cy={fy} r={2.6} className="g-sample" />
               <text x={fx + 7} y={fy + 3.5} className="g-sample-label">

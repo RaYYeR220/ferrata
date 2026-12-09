@@ -303,14 +303,14 @@ function cardHTML(k: number | 'c', fork: string | null, narrow: boolean): string
     const list = narrow ? MF_JUR_TOP.slice(0, 5) : MF_JUR_TOP;
     const restN = MF_JUR.length - list.length;
     const restCount = MF_JUR.slice(list.length).reduce((a, r) => a + r.count, 0);
-    const rows: CardRow[] = list.map((r) => ({ label: r.value, count: fmt(r.count), pick: r.value === j }));
+    const rows: CardRow[] = list.map((r) => ({ label: esc(r.value), count: fmt(r.count), pick: r.value === j }));
     rows.push(
       narrow
         ? { label: `${restN} more values`, count: fmt(restCount), kind: 'gap', wide: true }
-        : { label: MF_OTHER.map((r) => r.value).join(' · '), count: fmt(restCount), kind: 'gap', wide: true },
+        : { label: esc(MF_OTHER.map((r) => r.value).join(' · ')), count: fmt(restCount), kind: 'gap', wide: true },
     );
     rows.push({ label: "'British Virgin Islands'", count: 'refused', kind: 'ref', wide: true });
-    rows.push({ label: "a jurisdiction_description · real value 'BVI' (1,372)", count: '', kind: 'note', wide: true });
+    rows.push({ label: `a jurisdiction_description · real value '${esc(PICKED_JUR)}' (${fmt(mfIn(PICKED_JUR)!)})`, count: '', kind: 'note', wide: true });
     return head(`<em>${fmt(SIZES[2]!)} Entity</em> · value menu · e1.jurisdiction`) + rowsHTML(rows, !narrow);
   }
   if (k === 3) {
@@ -321,7 +321,7 @@ function cardHTML(k: number | 'c', fork: string | null, narrow: boolean): string
   }
   if (k === 4) {
     const rows: CardRow[] = WALK.shelfHops.map((h) => ({
-      label: `${h.type} ${h.dir === 'in' ? '←' : '→'} ${h.label}`,
+      label: `${esc(h.type)} ${h.dir === 'in' ? '←' : '→'} ${esc(h.label)}`,
       count: fmt(h.nodes),
       pick: h.type === 'officer_of' && h.dir === 'in',
     }));

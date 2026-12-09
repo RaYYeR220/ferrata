@@ -81,7 +81,7 @@ export function Landing() {
           </h1>
           <p className="sub rv d1">
             Ferrata serves an agent the real menu at every node (relationship types, counts, actual values) and compiles its walk into one Cypher
-            query over the whole graph. Runs in this tab on Relate.
+            query. Runs in this tab on Relate WASM, over a slice of the graph.
           </p>
           <div className="ctas rv d2">
             <a className="btn primary" href={APP} data-testid="cta-walk">

@@ -31,7 +31,8 @@
   --c-refuse-soft: #2b1314;
   --c-ok: #62c08f;
   --c-ok-soft: #13241b;
-  --c-pending: #5e5a54;
+  /* pending: text and marks for results not in yet (4.77:1 on --c-sunken) */
+  --c-pending: #88847d;
   --c-bar: #a8741d;
 
   /* type */

@@ -94,7 +94,7 @@ function BootPanel({ boot }: { boot: Boot }) {
                   </li>
                 ))}
               </ol>
-              <p className="muted small">About 12–15 s. Replays and the eval scoreboard work meanwhile.</p>
+              <p className="muted small">About 12–18 s. Replays and the eval scoreboard work meanwhile.</p>
             </>
           )}
         </>
