@@ -9,8 +9,10 @@ export interface AskOptions {
   maxSteps?: number;
   /** Hard spend cap for this question, USD. */
   budget?: number;
-  rows?: number;
 }
+
+/** Rows `ask` prints of the answer. */
+const SHOWN_ROWS = 20;
 
 const DEFAULT_MODEL = 'qwen-4-35b-a3b';
 
@@ -52,7 +54,7 @@ export async function ask(question: string, o: AskOptions): Promise<number> {
       console.log(r.answer.cypher.replace(/^/gm, '  '));
       console.log(`params: ${JSON.stringify(r.answer.params, jsonSafe)}`);
       if (r.answer.paged) console.log(pagedLine(r.answer.paged));
-      const c = capAnswer(r.answer, { rows: o.rows ?? 20, chars: 6000 });
+      const c = capAnswer(r.answer, { rows: SHOWN_ROWS, chars: 6000 });
       console.log(`rows (${c.rowCount}${c.truncated ? ', truncated' : ''}):`);
       for (const row of c.rows) console.log(`  ${JSON.stringify(row, jsonSafe)}`);
       if (c.note) console.log(`  ${c.note}`);

@@ -10,7 +10,8 @@ import { openNative } from '@ferrata/engine-native';
 import { writeRefusal } from '@ferrata/engine-wasm';
 import { repoRoot } from './repo';
 
-export const DEFAULT_UI_PORT = 4747;
+/** The same default as `ferrata ui --port`. */
+export const DEFAULT_UI_PORT = 7400;
 /** The header /query and /ledger/* need; the server puts its value in the page as <meta name="ferrata-token">. */
 export const TOKEN_HEADER = 'x-ferrata-token';
 /** Per-statement bound on the store the server opens itself. */
@@ -27,7 +28,7 @@ export interface UiOptions {
   engine?: Engine;
   /** Open the store writable and accept /ledger writes. */
   record?: boolean;
-  /** 0 picks a free port. Default 4747. */
+  /** 0 picks a free port. Default 7400. */
   port?: number;
   /** The built web app. Default <repo>/apps/web/dist. */
   webDir?: string;
@@ -154,7 +155,10 @@ async function dataSize(engine: Engine, cat: Catalog | null): Promise<{ nodes: n
 
 const OUTCOMES = new Set(['answered', 'gave_up', 'step_cap', 'error']);
 
-/** The walk a page sends, checked enough that recordWalk sees the shape it expects. */
+/**
+ * The walk a page sends, checked enough that recordWalk sees the shape it expects. Only the fields a page may set
+ * are kept: never win, runId, questionId or spend (a win takes /ledger/confirm).
+ */
 function walkFrom(body: unknown): WalkRecord {
   if (!isObject(body)) throw new HttpError(400, 'expected a JSON object');
   const { goal, steps, outcome, ms, pattern } = body;
@@ -168,14 +172,19 @@ function walkFrom(body: unknown): WalkRecord {
   const method = body.method ?? 'human';
   if (method !== 'human' && method !== 'ferrata') throw new HttpError(400, "method must be 'human' or 'ferrata'");
   const answerNodeIds = Array.isArray(body.answerNodeIds) ? body.answerNodeIds.filter((x): x is number => Number.isInteger(x)) : undefined;
+  const model = typeof body.model === 'string' && body.model.length <= 200 ? body.model : undefined;
+  const cypher = typeof body.cypher === 'string' && body.cypher.length <= MAX_CYPHER ? body.cypher : undefined;
+  const params = isObject(body.params) ? body.params : undefined;
   return {
-    ...(body as unknown as WalkRecord),
     goal,
     method,
     outcome: outcome as WalkRecord['outcome'],
     ms,
     pattern: (pattern ?? null) as WalkRecord['pattern'],
     steps: steps as unknown as WalkRecord['steps'],
+    ...(model ? { model } : {}),
+    ...(cypher ? { cypher } : {}),
+    ...(params ? { params } : {}),
     ...(answerNodeIds ? { answerNodeIds } : {}),
   };
 }
@@ -298,7 +307,8 @@ export async function startUi(o: UiOptions = {}): Promise<UiServer> {
     }
     const type = TYPES[extname(file).toLowerCase()] ?? 'application/octet-stream';
     if (extname(file).toLowerCase() === '.html') {
-      res.writeHead(200, { 'content-type': type, 'cache-control': 'no-store' });
+      // The page carries the token: no other site may frame it (clickjacking a --record UI).
+      res.writeHead(200, { 'content-type': type, 'cache-control': 'no-store', 'x-frame-options': 'DENY', 'content-security-policy': "frame-ancestors 'none'" });
       res.end(withToken(readFileSync(file, 'utf8'), token));
       return;
     }

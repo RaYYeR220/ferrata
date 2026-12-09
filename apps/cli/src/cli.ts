@@ -2,9 +2,21 @@ import { Command, CommanderError, InvalidArgumentError } from 'commander';
 import { describeError, err, UsageError } from './commands/common';
 import { loadDotEnv } from './env';
 
-const FULL_NOTE = 'Default store: <repo>/stores/offshoreleaks (open takes ~30 s and ~7 GB RAM). stores/offshoreleaks-slice is the low-RAM fallback.';
+const FULL_NOTE = 'Default store: <repo>/stores/offshoreleaks (open takes ~30 s, ~8.3 GB RAM at peak). stores/offshoreleaks-slice is the low-RAM fallback.';
 const storeOpt = '--store <dir>';
 const storeDesc = 'store directory (default: <repo>/stores/offshoreleaks; stores/offshoreleaks-slice for low RAM)';
+
+/** A number option: anything else is a usage error (exit 2) naming the option. */
+const numberOpt = (name: string, o: { int?: boolean; min: number; minText: string }) => (v: string): number => {
+  const n = Number(v);
+  if (v.trim() === '' || !Number.isFinite(n) || (o.int && !Number.isInteger(n)) || n < o.min) {
+    throw new InvalidArgumentError(`${name} must be ${o.int ? 'a whole number' : 'a number'} ${o.minText}, got ${JSON.stringify(v)}`);
+  }
+  return n;
+};
+const stepsOpt = numberOpt('--max-steps', { int: true, min: 1, minText: '>= 1' });
+const budgetOpt = numberOpt('--budget', { min: Number.MIN_VALUE, minText: '> 0 (USD)' });
+const topOpt = numberOpt('--top', { int: true, min: 1, minText: '>= 1' });
 
 /** The `ferrata` command tree. Commands load their code on use, so --help stays instant. */
 export function buildProgram(run: (code: number) => void, argv: string[] = []): Command {
@@ -29,8 +41,8 @@ export function buildProgram(run: (code: number) => void, argv: string[] = []): 
     .option(storeOpt, storeDesc)
     .option('--model <id>', 'model id (env FERRATA_MODEL; default qwen-4-35b-a3b)')
     .option('--record', 'record the walk in the store ledger (never counts as a win)')
-    .option('--max-steps <n>', 'step cap', (v) => Number(v))
-    .option('--budget <usd>', 'hard spend cap for this question, USD (default 0.25)', (v) => Number(v))
+    .option('--max-steps <n>', 'step cap (default 20)', stepsOpt)
+    .option('--budget <usd>', 'hard spend cap for this question, USD (default 0.25)', budgetOpt)
     .addHelpText('after', '\nEnv: FERRATA_BASE_URL (default https://api.venice.ai/api/v1), FERRATA_API_KEY (default VENICE_API_KEY), FERRATA_MODEL.')
     .action(act(async (q: string, o) => (await import('./commands/ask')).ask(q, { store: o.store, model: o.model, record: o.record, maxSteps: o.maxSteps, budget: o.budget })));
 
@@ -71,7 +83,7 @@ export function buildProgram(run: (code: number) => void, argv: string[] = []): 
     .command('routes')
     .description('list recorded routes, most confirmed wins first')
     .option(storeOpt, storeDesc)
-    .option('--top <n>', 'how many', (v) => Number(v), 20)
+    .option('--top <n>', 'how many', topOpt, 20)
     .option('--json', 'machine-readable output')
     .action(act(async (o) => (await import('./commands/routes')).routes(o)));
 

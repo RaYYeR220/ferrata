@@ -43,7 +43,7 @@ afterAll(async () => {
 /** Raw request, so Host, Origin and the token can be forged. Sends the server's token unless `headers` sets one. */
 function raw(port: number, method: string, path: string, body?: unknown, headers: Record<string, string> = {}) {
   const token = servers.get(port);
-  return new Promise<{ status: number; type: string; text: string }>((resolve, reject) => {
+  return new Promise<{ status: number; type: string; text: string; headers: Record<string, unknown> }>((resolve, reject) => {
     const data = body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body);
     const all: Record<string, string> = { ...(data ? { 'content-type': 'application/json' } : {}), ...(token ? { 'x-ferrata-token': token } : {}), ...headers };
     for (const [k, v] of Object.entries(all)) if (v === '') delete all[k];
@@ -53,7 +53,7 @@ function raw(port: number, method: string, path: string, body?: unknown, headers
         let text = '';
         res.setEncoding('utf8');
         res.on('data', (c) => (text += c));
-        res.on('end', () => resolve({ status: res.statusCode ?? 0, type: String(res.headers['content-type'] ?? ''), text }));
+        res.on('end', () => resolve({ status: res.statusCode ?? 0, type: String(res.headers['content-type'] ?? ''), text, headers: res.headers }));
       },
     );
     req.on('error', reject);
@@ -176,6 +176,9 @@ describe('ui server', () => {
     expect(index.text).toContain('<title>ferrata</title>');
     // The page carries the token, where the http engine finds it.
     expect(index.text).toContain(`<meta name="ferrata-token" content="${ui.token}">`);
+    // A page with the token is never framed by another site.
+    expect(index.headers['x-frame-options']).toBe('DENY');
+    expect(index.headers['content-security-policy']).toBe("frame-ancestors 'none'");
     expect((await raw(ui.port, 'GET', '/app')).text).toContain('<title>ferrata</title>');
     const js = await raw(ui.port, 'GET', '/assets/app.js');
     expect(js.type).toMatch(/javascript/);
@@ -207,8 +210,9 @@ describe('ui server --record', () => {
       for (const cypher of ['MATCH (n:Entity) DETACH DELETE n', 'MATCH (n:Entity) SET n.x = 1 RETURN n', 'CREATE (:X)', 'INSERT (:X)', 'MATCH (a:Entity) INSERT (a)-[:R]->(:Y)']) {
         expect((await raw(rec.port, 'POST', '/query', { cypher })).status, cypher).toBe(403);
       }
+      // Fields a page may not set (a win, an eval run id, spend) are dropped: a win takes /ledger/confirm.
       const { walkId, routeId } = await postWalk(rec.url, {
-        goal: 'shelf companies of Mossack', outcome: 'answered', ms: 5,
+        goal: 'shelf companies of Mossack', outcome: 'answered', ms: 5, win: true, runId: 'eval-small-F.q1', questionId: 'q1', usd: 9,
         steps: [{ i: 0, op: 'focus', args: { nodeId: 3001 }, ok: true, frontier: 1, menuSize: 3, sawNodeIds: [3001], ms: 1 }],
         pattern: { anchor: { v: 'i0', label: 'Intermediary', filters: [], nodeId: 3001 }, hops: [] },
         answerNodeIds: [3001],
@@ -217,6 +221,8 @@ describe('ui server --record', () => {
       expect(routeId).toMatch(/^r_/);
       const saw = await w.query('MATCH (w:Walk {id: $id})-[:STEP]->(:Step)-[:SAW]->(n) RETURN w.method AS m, n.node_id AS id', { id: walkId });
       expect(saw.rows).toEqual([{ m: 'human', id: 3001 }]);
+      const kept = await w.query('MATCH (w:Walk {id: $id})-[:FOLLOWED]->(r:Route) RETURN w.confirmed AS c, w.runId AS run, w.questionId AS q, w.usd AS usd, r.wins AS wins', { id: walkId });
+      expect(kept.rows).toEqual([{ c: false, run: null, q: null, usd: null, wins: 0 }]);
       expect(await confirmWalkAt(rec.url, walkId, auth)).toEqual({ walkId, confirmed: true });
       expect((await w.query('MATCH (r:Route) RETURN r.wins AS wins')).rows).toEqual([{ wins: 1 }]);
       const missing = await raw(rec.port, 'POST', '/ledger/confirm/w_nope');

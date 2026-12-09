@@ -7,7 +7,7 @@ import { repoRootOrNull } from '../ui/repo';
 export const EVAL_COMMANDS = ['fetch-gold', 'pilot', 'run', 'report', 'tune', 'balance'] as const;
 
 /**
- * `ferrata eval <fetch-gold|pilot|run|report> [...]`. The eval's CLI (eval/src/cli.ts) is a script that runs on
+ * `ferrata eval <fetch-gold|pilot|run|report|tune|balance> [...]`. The eval's CLI (eval/src/cli.ts) is a script that runs on
  * import, so this spawns it under tsx with the repo's eval tsconfig and passes the arguments through verbatim
  * (--tier, --method, --model, --store, --record, --fresh, --limit ...). Needs the repo checkout and `npm ci`.
  */

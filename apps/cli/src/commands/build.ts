@@ -10,7 +10,7 @@ export async function build(o: { store?: string }): Promise<number> {
   if (!existsSync(path)) throw new UsageError(`no store at ${path}; pull it first (see README) or pass --store <dir>`);
   const secs = (t: number) => `${((performance.now() - t) / 1000).toFixed(1)} s`;
   const t0 = performance.now();
-  err('opening store writable… (≈30 s on the full store, ≈7 GB RAM)');
+  err('opening store writable… (≈30 s on the full store, ≈8.3 GB RAM at peak)');
   // Catalog queries scan whole labels; the bound is generous but finite.
   const engine = openNative(path, { readOnly: false, timeoutMs: 30 * 60 * 1000 });
   try {

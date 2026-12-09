@@ -41,14 +41,14 @@ export interface OpenOptions {
   timeoutMs?: number;
 }
 
-/** Opens the store once. A full store takes ~30 s and ~7 GB, so say so before blocking. */
+/** Opens the store once. A full store takes ~30 s and ~8.3 GB at peak, so say so before blocking. */
 export async function openStore(o: OpenOptions): Promise<OpenedStore> {
   const path = resolveStore(o.store);
   process.env.RELATE_TELEMETRY = '0';
   if (!existsSync(path)) {
     throw new UsageError(`no store at ${path}; run \`npm run setup\` and pull it, or pass --store <dir> (e.g. --store stores/offshoreleaks-slice)`);
   }
-  if (!isSlice(path)) err('opening store… (≈30 s, ≈7 GB RAM; use --store stores/offshoreleaks-slice on smaller machines)');
+  if (!isSlice(path)) err('opening store… (≈30 s, ≈8.3 GB RAM at peak; use --store stores/offshoreleaks-slice on smaller machines)');
   const engine = openNative(path, { readOnly: o.readOnly, timeoutMs: o.timeoutMs });
   let catalog: Catalog | null;
   try {
