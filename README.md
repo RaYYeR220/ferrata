@@ -19,7 +19,7 @@ Latest run per tier, on the same <!-- num:headline.size -->95<!-- /num --> quest
 | Off-schema queries | <!-- num:strong.F.offSchema -->0 / 95<!-- /num --> | <!-- num:strong.T1.offSchema -->0 / 95<!-- /num --> | <!-- num:small.F.offSchema -->0 / 95<!-- /num --> | <!-- num:small.T1.offSchema -->3 / 95<!-- /num --> |
 | Ran but silently returned nothing | <!-- num:strong.F.empty -->0 / 95<!-- /num --> | <!-- num:strong.T1.empty -->1 / 95<!-- /num --> | <!-- num:small.F.empty -->0 / 95<!-- /num --> | <!-- num:small.T1.empty -->9 / 95<!-- /num --> |
 
-Across all <!-- num:history.runs -->6<!-- /num --> Ferrata runs, off-schema queries turned up in <!-- num:history.offSchemaRuns -->0<!-- /num --> and silently empty results in <!-- num:history.emptyRuns -->0<!-- /num -->.
+Across every Ferrata run (the <!-- num:history.runs -->6<!-- /num --> F runs, and FR), off-schema queries turned up in <!-- num:history.offSchemaRuns -->0<!-- /num --> and silently empty results in <!-- num:history.emptyRuns -->0<!-- /num -->.
 
 ![The workbench after the story walk: each step picked from a menu of what the store holds, the walk compiled to one parameterised Cypher statement, and its rows grouped by officer with PROFILE totals from Relate.](docs/shots/workbench-walk.png)
 
@@ -143,7 +143,7 @@ The tools are `find`, `start`, `focus`, `look`, `filter`, `hop`, `filter_rel`, `
 
 ## Setup and run
 
-Needs Node 22.12+ and git, on macOS, Linux or Windows (every script is Node). The full graph peaks at <!-- num:measured.ramFull -->≈8.3 GB<!-- /num --> of RAM (a 16 GB machine); the slice runs anywhere. No API key is needed to explore. The clone is ≈220 MB, because the whole graph is in it. Setup takes a few minutes: the npm install, the build and a 37 MB download.
+Needs Node 22.12+ and git, on macOS, Linux or Windows (every script is Node). The full graph peaks at <!-- num:measured.ramFull -->≈8.3 GB<!-- /num --> of RAM (a 16 GB machine); the slice runs anywhere. No API key is needed to explore. The clone downloads about 250 MB, because the whole graph is in it. Setup takes a few minutes: the npm install, the build and a 37 MB download.
 
 ```sh
 git clone https://github.com/RaYYeR220/ferrata
@@ -286,7 +286,7 @@ v3 changed the cursor's menus: they had hidden low-fill property keys such as `s
 
 </details>
 
-Off-schema queries turned up in <!-- num:history.offSchemaRuns -->0<!-- /num --> of the <!-- num:history.runs -->6<!-- /num --> Ferrata runs, and silently empty results in <!-- num:history.emptyRuns -->0<!-- /num -->.
+Off-schema queries turned up in <!-- num:history.offSchemaRuns -->0<!-- /num --> of the <!-- num:history.runs -->6<!-- /num --> F runs (and not in FR), and silently empty results in <!-- num:history.emptyRuns -->0<!-- /num -->.
 
 <details>
 <summary>What each latest run produced: queries, failures, empty results, model calls, tokens and spend</summary>
@@ -313,7 +313,7 @@ How Ferrata's v3 walks ended: small, <!-- num:small.F.outcomes -->77 of 95 produ
 
 - **Accuracy is the open problem.** On the strong tier the walk is <!-- num:strong.verdictShort -->on par with one-shot text2cypher<!-- /num -->; on the small tier it scored <!-- num:small.verdictShort -->lower than one-shot text2cypher<!-- /num --> ([Results](#results)). On the small tier <!-- num:small.F.stepCap -->18 / 95<!-- /num --> walks hit the 20-step cap without an answer, and <!-- num:small.F.wrongColumns -->20<!-- /num --> of the <!-- num:small.F.wrongCount -->53<!-- /num --> wrong answers return a different number of columns from the gold. Grounding rules out invented schema and silent empties; it does not make a wrong answer right.
 - **The latest runs follow a fix found after the test runs.** v3 fixes a menu bug that a clean-clone run of JUDGES.md exposed (menus capped at 12 property keys, hiding low-fill ones). It changed the cursor's menus, not the prompt, the tools or any parameter, and every earlier version stays in the tables above. The small-tier v3 run also carried a one-byte fix to how the agent's state ends a truncated query ([CLAIMS.md](CLAIMS.md), E5).
-- **FR's route labels were not all from train.** A route's goal was set when the route was first created, not when it won, so 15 of the <!-- num:counted.ledger.routesWon -->27<!-- /num --> won routes carried another question's text, 14 of them a test question's. No measurable effect on the FR run (its agent made at most one `routes` call); fixed and relabelled after the run, FR not re-run ([SOURCE.md](eval/questions/SOURCE.md), FR amendment).
+- **FR's route labels were not all from train.** A route's goal was set when the route was first created, not when it won, so 15 of the <!-- num:counted.ledger.routesWon -->27<!-- /num --> won routes carried another question's text, 13 of them a test question's. No measurable effect on the FR run (its agent made at most one `routes` call); fixed and relabelled after the run, FR not re-run ([SOURCE.md](eval/questions/SOURCE.md), FR amendment).
 - **No off-schema queries is not the same as correct.** It means every label, relationship type, direction, key and value in a compiled query exists in the store. A grounded query can still answer a different question (a wrong hop, a property instead of nodes). It is also counted over the queries a method produced: in the latest small-tier run, Ferrata produced a query for <!-- num:small.F.produced -->77 / 95<!-- /num --> questions and one-shot text2cypher for <!-- num:small.T1.produced -->95 / 95<!-- /num -->, which is why both columns use the same denominator.
 - **The benchmark's gold is imperfect.** <!-- num:gold.excluded -->11<!-- /num --> of <!-- num:gold.questions -->115<!-- /num --> gold queries answer nothing on Neo4j's own server (<!-- num:gold.empty -->9<!-- /num --> return no rows, <!-- num:gold.timeout -->2<!-- /num --> time out), and <!-- num:gold.reversedOfficerOf -->3<!-- /num --> walk `officer_of` the wrong way. The headline set also leaves out the questions where Relate's answer differs from Neo4j's gold (<!-- num:parity.different -->2<!-- /num --> different, <!-- num:parity.error -->1<!-- /num --> error, <!-- num:parity.timeout -->1<!-- /num --> timeout), so engine differences never count for or against a method, and <!-- num:parity.unverifiable -->5<!-- /num --> whose answer cannot be verified. The score covers <!-- num:headline.size -->95<!-- /num --> of <!-- num:gold.questions -->115<!-- /num --> questions.
 - **One run per method and version.** The small tier runs at temperature 0; the strong tier uses Claude Code's default sampling (`claude -p` sends no temperature, so the API default applies). There are no repeated runs of the same configuration; the closest pair, two strong Ferrata runs that differ only in tool text, disagrees on <!-- num:pair.strongRepeat.flips -->9<!-- /num --> of <!-- num:headline.size -->95<!-- /num --> questions, which is the scale of noise to read the strong-tier gap against.

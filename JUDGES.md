@@ -8,7 +8,7 @@ Open <!-- num:links.pagesApp.link -->[https://rayyer220.github.io/ferrata/app/](
 
 ## 1. Set up (a few minutes)
 
-Node 22.12+ and git; macOS, Linux or Windows. The clone is ≈220 MB, because the whole graph is in it. Setup is the npm install, the build and a 37 MB download.
+Node 22.12+ and git; macOS, Linux or Windows. The clone downloads about 250 MB, because the whole graph is in it. Setup is the npm install, the build and a 37 MB download.
 
 ```sh
 git clone https://github.com/RaYYeR220/ferrata
