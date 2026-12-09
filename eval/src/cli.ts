@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// `ferrata eval` until the CLI wraps it. Run from the repo root:
+// The eval's CLI: `ferrata eval <command>` runs this file under tsx. Directly, from the repo root:
 //   npx tsx --tsconfig eval/tsconfig.json eval/src/cli.ts <command>
 //   fetch-gold [--split test|train-sample|all]
 //   pilot [--store <dir>] [--fresh]

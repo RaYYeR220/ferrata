@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Cuts the browser seed slice out of the full store: apps/web/public/seed/ (gzipped JSON for Relate WASM) and
 // stores/offshoreleaks-slice/ (the same slice as a directory store). Exits 1 when a cap is broken.
-// Opens the full store read-only exactly once. Temporary runner until the CLI grows `ferrata seed`.
+// Opens the full store read-only exactly once. `ferrata seed` cuts the same slice with the whole ledger; the replay
+// options below (--walks-run, --walk-ids, --story-walk) are only here, and the committed seed uses them.
 //
 //   node scripts/seed.mjs [--store stores/offshoreleaks] [--out apps/web/public/seed] [--slice stores/offshoreleaks-slice] [--top 300]
 //        [--walks-run eval-strong-F-v2 --walks-correct eval/results/strong-F.v2.jsonl [--walks-max 6] [--walks-max-steps 6]]
