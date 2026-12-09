@@ -26,8 +26,7 @@ export interface HopOption {
 
 /**
  * `fill`: the share of frontier nodes holding a non-empty value (never shown as 0 when any node holds one).
- * `approx`: computed over a sample (catalog-built whole-label menus never set it; a filtered menu says so once,
- * in Menu.sampled).
+ * A filtered menu computed over a sample says so once, in Menu.sampled, not per key.
  */
 export interface PropFacet {
   key: string;
@@ -35,7 +34,6 @@ export interface PropFacet {
   kind: PropKind;
   top?: ValueCount[];
   examples?: Scalar[];
-  approx?: true;
 }
 
 export interface Menu {
@@ -348,12 +346,6 @@ export function estimateNodes(cat: Catalog, n: NodeVar): number {
 }
 
 /**
- * `USING SCAN` for the anchor when no node of the pattern is selective. Relate 1.5.0's RANGE index seek
- * materializes every match before a LIMIT applies (165k rows, ~1.1 s for Entity.jurisdiction = 'BVI' on the
- * full store, per statement), while a label scan stops at the sample's LIMIT (~0.2 s). With any selective
- * filter (or a focus) the planner's own choice stays.
- */
-/**
  * Every filter of the walk is an `=`, which the engine pushes into the scan/expand so a LIMIT stops it
  * early. Any other predicate runs as a separate filter that reads every row before LIMIT applies.
  */
@@ -362,6 +354,12 @@ export function pushedDown(p: Pattern): boolean {
   return filters.every((f) => f.op === '=');
 }
 
+/**
+ * `USING SCAN` for the anchor when no node of the pattern is selective. Relate 1.5.0's RANGE index seek
+ * materializes every match before a LIMIT applies (165k rows, ~1.1 s for Entity.jurisdiction = 'BVI' on the
+ * full store, per statement), while a label scan stops at the sample's LIMIT (~0.2 s). With any selective
+ * filter (or a focus) the planner's own choice stays.
+ */
 export function scanHint(cat: Catalog, p: Pattern, sample: number): string {
   const vars = [p.anchor, ...p.hops.map((h) => h.target)];
   // Without early exit a scan would just add a whole-label pass (1.7 s vs 0.8 s for an IN on the full store).
@@ -389,7 +387,8 @@ export function catalogSize(cat: Catalog, p: Pattern): number | undefined {
 }
 
 /**
- * Filtered frontier, three queries:
+ * Filtered frontier, three queries (a multi-hop walk can add two: a path check, then the frontier re-read hop by
+ * hop when its paths multiply):
  *  1. size and node facets over the first `sampleAbove` frontier nodes, with static property access only:
  *     count() per key for fill, min/max for number and date keys, collect() of enum/bool values (text values
  *     never enter a grouping; their examples come from the catalog);
@@ -603,7 +602,10 @@ async function exactHops(
   return hops;
 }
 
-/** The menu at the walk's frontier. A whole label never scans (catalog samples, or one node_id lookup for goal-ranked ones); a filtered frontier takes at most three queries. */
+/**
+ * The menu at the walk's frontier. A whole label never scans (catalog samples, or one node_id lookup for goal-ranked
+ * ones); a filtered frontier takes three queries, up to five on a multi-hop walk (see filteredMenu).
+ */
 export function buildMenu(engine: Engine, cat: Catalog, p: Pattern, o: MenuOptions): Promise<BuiltMenu> {
   return isWholeLabel(p) ? wholeLabelMenu(engine, cat, p, o) : filteredMenu(engine, cat, p, o);
 }

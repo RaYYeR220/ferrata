@@ -148,6 +148,7 @@ export async function loadSeed(
       for (const [ks, at] of byKeys) {
         const keys = ks ? ks.split(SEP) : [];
         if (keys.includes('name')) for (const l of all) named.add(l);
+        // id() (deprecated, supported by Relate 1.5): a number per new node for the relationship pass to match on.
         const r = await engine.query(`UNWIND $rows AS r CREATE (n:${labels} ${literalMap('r', keys, file.types)}) RETURN id(n) AS i`, {
           rows: at.map((j) => rows[j]),
         });

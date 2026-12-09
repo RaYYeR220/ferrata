@@ -161,6 +161,10 @@ describe('cursor', () => {
     expect(r.code).toBe('empty_frontier');
     expect(c.state().pattern).toEqual(before);
     expect(r.suggestions).toContainEqual({ key: 'status', value: 'Shelf company', count: 5 });
+    // `<>` a real value the frontier lacks would drop only the nodes without the key: the refusal says so.
+    const ne = refusalOf(await c.filter('status', '<>', 'Active'));
+    expect(ne.code).toBe('unknown_value');
+    expect(ne.message).toContain('removes only the nodes without status');
   });
 
   it('wrong direction', async () => {
@@ -604,7 +608,7 @@ describe('large frontiers', () => {
     expect(m.sampled).toEqual({ of: 5, used: 4 });
     expect(m.props.length).toBeGreaterThan(0);
     // A sampled menu says so once (m.sampled), not on every key.
-    expect(m.props.every((p) => p.approx === undefined)).toBe(true);
+    expect(m.props.every((p) => !('approx' in p))).toBe(true);
     expect(m.hops.length).toBeGreaterThan(0);
     expect(m.hops.every((h) => h.approx === true)).toBe(true);
     e.log.length = 0;

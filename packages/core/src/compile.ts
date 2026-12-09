@@ -108,6 +108,8 @@ export function compile(p: Pattern, a?: AnswerSpec, opts: CompileOptions = {}): 
   if (opts.keyset) {
     const it = items[0]!;
     if (items.length !== 1 || it.key !== undefined || it.agg !== undefined || a?.orderBy?.length) throw new Error('keyset pages need one whole node per row');
+    // id(), deprecated in Cypher 5 and still supported by Relate 1.5, is kept: integer ids order the keyset pages,
+    // and the eval's runs used this compiled form.
     const cond = `id(${it.v}) > $__after`;
     const at = head.length - 1;
     if (head[at]!.startsWith('WHERE ')) head[at] += ` AND ${cond}`;
@@ -154,7 +156,8 @@ function edgeEnds(p: Pattern, i: number): [string, string] {
 /**
  * No two hops at least two apart can be the same edge (same type, same end labels). One MATCH never uses an
  * edge twice; the hop-by-hop form enforces that only between neighbouring hops, so it is the same frontier
- * exactly when this holds.
+ * exactly when this holds. That assumes one label per node: on a store with multi-label nodes (ICIJ has
+ * Intermediary:Officer ones) two hops with different end labels can still share an edge.
  */
 export function stagedExact(p: Pattern): boolean {
   for (let i = 0; i < p.hops.length; i++) {
@@ -174,10 +177,11 @@ export function stagedExact(p: Pattern): boolean {
  * hub intermediary has |e0| x |e2| paths but |e0| + |e2| edges; the single MATCH with DISTINCT timed out or hit
  * Relate's 256 MB value limit on those). Rows are (previous node, last edge, last node), each edge once.
  *
- * The same last nodes as the single MATCH when `stagedExact`: one MATCH never uses an edge twice, and two
- * neighbouring hops of one type could (there and straight back), so the previous hop's edges are carried as
- * min/max id and a next edge is excluded only when it is the one and only edge that reached its node. The
- * last MATCH always has a WHERE line, so callers can AND to it.
+ * The same last nodes as the single MATCH when `stagedExact` (and its one-label-per-node assumption) holds:
+ * one MATCH never uses an edge twice, and two neighbouring hops of one type could (there and straight back), so
+ * the previous hop's edges are carried as min/max id and a next edge is excluded only when it is the one and only
+ * edge that reached its node (id() is kept for that equality, as the eval's runs compiled it). The last MATCH
+ * always has a WHERE line, so callers can AND to it.
  */
 function stagedMatch(p: Pattern, params: Params): string[] {
   const rel = (h: Hop) => `[${h.r}:${ident(h.type)}]`;

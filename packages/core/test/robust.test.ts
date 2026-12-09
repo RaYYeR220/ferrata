@@ -427,7 +427,7 @@ describe('a statement the engine stops is a refusal, and the walk stays put', ()
     const r = await cur.hop('officer_of', 'in', 'Officer');
     if (r.ok) throw new Error('expected a refusal');
     expect(r.refusal.code).toBe('too_costly');
-    expect(r.refusal.message).toContain("hop could not finish: its query ran past the engine's statement time limit");
+    expect(r.refusal.message).toContain('hop could not finish: its query timed out.');
     const after = cur.state();
     expect(after.pattern).toEqual(before.pattern);
     expect(after.frontier).toBe(before.frontier);
@@ -576,7 +576,7 @@ describe('menus: fill, absent keys and the values note', () => {
     expect(s.menu.absent).toBeUndefined();
     expect(s.menu.notInSample).toContain('gone');
     expect(s.menu.props.some((p) => p.key === 'gone')).toBe(false);
-    expect(s.menu.props.every((p) => p.approx === undefined)).toBe(true);
+    expect(s.menu.props.every((p) => !('approx' in p))).toBe(true);
   });
 
   it('a key with one value on the frontier ranks after the keys that split it', async () => {

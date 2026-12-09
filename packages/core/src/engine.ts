@@ -20,7 +20,10 @@ const text = (e: unknown): string => {
   return `${typeof x?.code === 'string' ? x.code : ''} ${typeof x?.message === 'string' ? x.message : String(e)}`;
 };
 
-/** The statement ran past the engine's statement timeout (Relate: TransactionTimedOutClientConfiguration). */
+/**
+ * A statement timed out: the engine's statement timeout (Relate: TransactionTimedOutClientConfiguration) or a
+ * client's (the HTTP engine's request timeout, the WASM watchdog), in which case the server may still be running it.
+ */
 export function isTimeoutError(e: unknown): boolean {
   return /TransactionTimedOut|timed out/i.test(text(e));
 }

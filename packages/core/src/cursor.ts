@@ -379,7 +379,8 @@ export class Cursor {
 
   /** The refusal for a step whose statement the engine stopped (timeout) or refused (value limit). */
   private tooCostly(op: string, e: unknown): Refused {
-    const why = isTimeoutError(e) ? "ran past the engine's statement time limit" : "built a value over the engine's memory limit (256 MB)";
+    // A timeout may be the engine's statement limit or a client's (HTTP request, WASM watchdog): say only that it timed out.
+    const why = isTimeoutError(e) ? 'timed out' : "built a value over the engine's memory limit (256 MB)";
     const fix =
       op === 'answer'
         ? 'Return keys instead of whole nodes, count or use distinct, add a limit, or narrow the walk first (filter, focus).'
@@ -890,7 +891,10 @@ export class Cursor {
         here.list,
       );
     }
-    const why = op === '<>' ? 'so excluding it changes nothing' : 'drop it from the list';
+    const why =
+      op === '<>'
+        ? `so excluding it removes only the nodes without ${prop.key} (a missing value never compares); for that, use IS NOT NULL`
+        : 'drop it from the list';
     return refuse('unknown_value', `${show(missing[0])} is a real ${prop.key} of ${owner.name}, but no ${noun} in the current frontier has it; ${why}.${values}`, here.list);
   }
 
