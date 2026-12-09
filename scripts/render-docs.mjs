@@ -68,14 +68,21 @@ export function collect(root) {
   const facts = readJson('scripts/facts.json') ?? {};
 
   // ---------------------------------------------------------------- measured facts and links (typed once, here)
-  for (const group of ['measured', 'counted', 'links', 'relate']) {
-    for (const [k, v] of Object.entries(facts[group] ?? {})) {
+  // Nested blocks (e.g. counted.ledger) become dotted keys; `_about` notes say where the numbers came from.
+  const facts1 = (group, obj, prefix) => {
+    for (const [k, v] of Object.entries(obj ?? {})) {
       if (k.startsWith('_')) continue;
-      set(`${group}.${k}`, typeof v === 'number' ? int(v) : String(v), 'scripts/facts.json');
+      const key = `${prefix}.${k}`;
+      if (v && typeof v === 'object' && !Array.isArray(v)) {
+        facts1(group, v, key);
+        continue;
+      }
+      set(key, typeof v === 'number' ? int(v) : String(v), 'scripts/facts.json');
       // A bare URL right after a marker is not autolinked, so links also come as a Markdown link.
-      if (group === 'links') set(`${group}.${k}.link`, `[${v}](${v})`, 'scripts/facts.json');
+      if (group === 'links') set(`${key}.link`, `[${v}](${v})`, 'scripts/facts.json');
     }
-  }
+  };
+  for (const group of ['measured', 'counted', 'links', 'relate']) facts1(group, facts[group], group);
 
   // ---------------------------------------------------------------- eval columns
   const setName = facts.eval?.set ?? 'headline';

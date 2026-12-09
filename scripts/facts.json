@@ -35,7 +35,25 @@
  "counted": {
   "_about": "Counted by hand on the full store, read-only, 2026-12-08: .tools/relate query -d stores/offshoreleaks --read-only \"MATCH (n) WHERE n.name = 'MOSSACK FONSECA & CO.' RETURN labels(n), n.node_id\"",
   "exactAllFull": 5,
-  "exactOfficersFull": 3
+  "exactOfficersFull": 3,
+  "ledger": {
+   "_about": "Counted on the full store, read-only, after the v3 data commit (2026-12-09): .tools/relate query -d stores/offshoreleaks --read-only -c \"MATCH (w:Walk) RETURN split(w.runId, '.')[0] AS run, count(*) AS walks ORDER BY run; MATCH (s:Step) RETURN count(s); MATCH (r:Route) RETURN count(r), count(CASE WHEN r.wins >= 1 THEN 1 END)\". The backfilled counts are the strong-tier walks that carry a question id (only scripts/ledger-backfill.mjs sets it on MCP walks): \"MATCH (w:Walk) WHERE w.runId STARTS WITH 'eval-strong' RETURN split(w.runId, '.')[0], count(*), count(w.questionId)\".",
+   "walks": 968,
+   "steps": 6671,
+   "routes": 256,
+   "routesWon": 27,
+   "smallF": 115,
+   "smallFv2": 115,
+   "smallFv3": 115,
+   "smallFRv2": 115,
+   "smallFRv2train": 150,
+   "strongF": 117,
+   "strongFv2": 118,
+   "strongFv3": 123,
+   "backfilledV1": 4,
+   "backfilledV2": 114,
+   "backfilledV3": 119
+  }
  },
  "eval": {
   "set": "headline",

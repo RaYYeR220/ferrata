@@ -280,3 +280,14 @@ test('wrong answers, and how many of them return a different set of columns from
   // F: q2, q3, q4 wrong; q2 and q3 carry an extra column. T1: q3, q4 wrong; q3 carries one.
   assert.equal(plain(root).trim(), '3 / 4|2|2 / 4|1');
 });
+
+test('nested facts render as dotted keys; their _about notes do not', (t) => {
+  const root = fixture({ readme: '<!-- num:counted.ledger.walks -->?<!-- /num -->|<!-- num:counted.ledger.routesWon -->?<!-- /num -->\n' });
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const facts = JSON.parse(readFileSync(join(root, 'scripts/facts.json'), 'utf8'));
+  facts.counted = { ledger: { _about: 'counted by hand', walks: 968, routesWon: 27 } };
+  writeFileSync(join(root, 'scripts/facts.json'), JSON.stringify(facts));
+  assert.equal(run(root).code, 0);
+  assert.equal(readme(root).replace(/<!--[^>]*-->/g, '').trim(), '968|27');
+  assert.equal(run(root, '--show', 'counted.ledger._about').code, 1);
+});
