@@ -59,8 +59,10 @@ test('the landing loads, the field moves, a tooltip sits above its island', asyn
   await expect(page.locator('h1')).toHaveText(/Agents that walk the graph\s*can’t make it up\./);
   await expect(page.getByTestId('proof')).toContainText('1,969,309');
   await expect(page.getByTestId('proof')).toContainText('ferrata ui');
-  // Pending until the final eval is committed (src/landing/eval.ts), whatever results sit in this working copy.
-  await expect(page.getByTestId('eval-slot')).toHaveText('eval pending');
+  // No numbers on the landing: one line pointing at the workbench's Eval tab.
+  const evalLine = page.getByTestId('eval-slot');
+  await expect(evalLine).toHaveText('Scored on Neo4j’s own text2cypher benchmark — see the results, including where walking loses.');
+  await expect(evalLine).toHaveAttribute('href', 'app/#eval');
   await expect(page.locator('footer')).toContainText('legitimate uses for offshore companies');
 
   // The object is alive: the menu card opens, its number rolls, the canvas changes.

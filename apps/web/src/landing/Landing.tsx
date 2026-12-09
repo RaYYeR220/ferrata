@@ -1,13 +1,10 @@
 // The landing at /: one claim, two calls to action, one proof line, and one living object (the field, field.ts).
-// Every number on the page comes from data.json or, for the eval, from the committed final eval summary at build time
-// (eval.ts: pending until then).
+// Every number on the page comes from data.json; the eval gets one quiet line pointing at the workbench's Eval tab.
 import { useEffect, useRef } from 'react';
 import { mountField } from './field';
 import { GRAPH, JURISDICTIONS, MF_JUR, OFFICERS, QUESTION, SIZES, SLICE, WALK, fmt, showParam } from './facts';
-import { describeSide, type EvalHeadline } from './eval';
 import { APP, APP_EVAL, APP_REPLAYS, REPO_URL } from './links';
 
-const EVAL: EvalHeadline | null = typeof __FERRATA_EVAL__ === 'undefined' ? null : __FERRATA_EVAL__;
 const drawn = JURISDICTIONS.reduce((a, j) => a + j.count, 0);
 
 function Mark() {
@@ -18,20 +15,6 @@ function Mark() {
       <circle cx="17" cy="12" r="2.2" fill="#f5a524" />
       <path d="M3 15 L10 5 L17 12" stroke="#f1ece3" strokeOpacity=".55" strokeWidth="1" />
     </svg>
-  );
-}
-
-function EvalSlot() {
-  if (!EVAL) return <code data-testid="eval-slot">eval pending</code>;
-  const { walked, oneShot, agentic, tier } = EVAL;
-  const title =
-    `${walked.scored} headline questions, ${tier} model. ${describeSide('Walked:', walked)}. ${describeSide('One-shot text2cypher:', oneShot)}` +
-    (agentic ? `. ${describeSide('Agentic text2cypher:', agentic)}` : '') +
-    '. Off-schema = a produced query with a label, type, direction, key, value or syntax the graph does not have.';
-  return (
-    <a href={APP_EVAL} data-testid="eval-slot" className="eval" title={title}>
-      {describeSide('walked', walked)} · {describeSide('one-shot text2cypher', oneShot)}
-    </a>
   );
 }
 
@@ -111,7 +94,12 @@ export function Landing() {
           </div>
           <p className="proof rv d3" data-testid="proof">
             Workbench in this tab: Relate WASM over a story-centred slice of <b>{fmt(SLICE.nodes)}</b> nodes · full graph (
-            <b>{fmt(GRAPH.nodes)}</b> nodes) via <code>ferrata ui</code> · Neo4j’s text2cypher questions: <EvalSlot />
+            <b>{fmt(GRAPH.nodes)}</b> nodes) via <code>ferrata ui</code>
+          </p>
+          <p className="proof evalline rv d3">
+            <a href={APP_EVAL} data-testid="eval-slot">
+              Scored on Neo4j’s own text2cypher benchmark — see the results, including where walking loses.
+            </a>
           </p>
         </div>
 
